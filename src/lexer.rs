@@ -135,7 +135,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                         .map_err(|e| format!("{}:{}: invalid integer literal: {}", sl, sc, e))?,
                 )
             };
-            toks.push(Token { kind, line: sl, col: sc });
+            toks.push(Token {
+                kind,
+                line: sl,
+                col: sc,
+            });
             continue;
         }
 
@@ -148,7 +152,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             }
             let word: String = chars[start..i].iter().collect();
             let kind = lexicon::lookup(&word).unwrap_or(Tok::Ident(word));
-            toks.push(Token { kind, line: sl, col: sc });
+            toks.push(Token {
+                kind,
+                line: sl,
+                col: sc,
+            });
             continue;
         }
 
@@ -182,7 +190,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                         '\\' => '\\',
                         '"' => '"',
                         other => {
-                            return Err(format!("{}:{}: unknown escape sequence `\\{}`", el, ec, other))
+                            return Err(format!(
+                                "{}:{}: unknown escape sequence `\\{}`",
+                                el, ec, other
+                            ))
                         }
                     };
                     s.push(out);
@@ -202,12 +213,20 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             if !closed {
                 return Err(format!("{}:{}: unterminated string literal", sl, sc));
             }
-            toks.push(Token { kind: Tok::Str(s), line: sl, col: sc });
+            toks.push(Token {
+                kind: Tok::Str(s),
+                line: sl,
+                col: sc,
+            });
             continue;
         }
 
         // operators / punctuation (two-char first)
-        let next = if i + 1 < chars.len() { Some(chars[i + 1]) } else { None };
+        let next = if i + 1 < chars.len() {
+            Some(chars[i + 1])
+        } else {
+            None
+        };
         let (kind, len): (Tok, usize) = match (c, next) {
             ('-', Some('>')) => (Tok::Arrow, 2),
             ('.', Some('.')) => (Tok::DotDot, 2),
@@ -235,6 +254,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             (')', _) => (Tok::RParen, 1),
             ('{', _) => (Tok::LBrace, 1),
             ('}', _) => (Tok::RBrace, 1),
+            ('[', _) => (Tok::LBracket, 1),
+            (']', _) => (Tok::RBracket, 1),
             (',', _) => (Tok::Comma, 1),
             (':', _) => (Tok::Colon, 1),
             (';', _) => (Tok::Semi, 1),
@@ -244,10 +265,18 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
         };
         i += len;
         col += len;
-        toks.push(Token { kind, line: sl, col: sc });
+        toks.push(Token {
+            kind,
+            line: sl,
+            col: sc,
+        });
     }
 
-    toks.push(Token { kind: Tok::Eof, line, col });
+    toks.push(Token {
+        kind: Tok::Eof,
+        line,
+        col,
+    });
     Ok(toks)
 }
 
@@ -273,10 +302,27 @@ mod tests {
         assert_eq!(
             kinds("let x = 1; let mut y = 2; dhruva z = 3; cara w = 4;"),
             vec![
-                Tok::Let, Tok::Ident("x".into()), Tok::Eq, Tok::Int(1), Tok::Semi,
-                Tok::Let, Tok::Mut, Tok::Ident("y".into()), Tok::Eq, Tok::Int(2), Tok::Semi,
-                Tok::Dhruva, Tok::Ident("z".into()), Tok::Eq, Tok::Int(3), Tok::Semi,
-                Tok::Cara, Tok::Ident("w".into()), Tok::Eq, Tok::Int(4), Tok::Semi,
+                Tok::Let,
+                Tok::Ident("x".into()),
+                Tok::Eq,
+                Tok::Int(1),
+                Tok::Semi,
+                Tok::Let,
+                Tok::Mut,
+                Tok::Ident("y".into()),
+                Tok::Eq,
+                Tok::Int(2),
+                Tok::Semi,
+                Tok::Dhruva,
+                Tok::Ident("z".into()),
+                Tok::Eq,
+                Tok::Int(3),
+                Tok::Semi,
+                Tok::Cara,
+                Tok::Ident("w".into()),
+                Tok::Eq,
+                Tok::Int(4),
+                Tok::Semi,
                 Tok::Eof
             ]
         );

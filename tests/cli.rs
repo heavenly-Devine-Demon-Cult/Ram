@@ -69,7 +69,10 @@ fn find_cc() -> Option<&'static str> {
 /// Returns None when no C compiler is available on this machine.
 fn build_and_run(name: &str, file: &Path) -> Option<(bool, String, String)> {
     if find_cc().is_none() {
-        eprintln!("note: skipping native test `{}` (no C compiler found)", name);
+        eprintln!(
+            "note: skipping native test `{}` (no C compiler found)",
+            name
+        );
         return None;
     }
     let dir = workdir(&format!("build_{}", name));
@@ -97,7 +100,9 @@ fn build_and_run(name: &str, file: &Path) -> Option<(bool, String, String)> {
 }
 
 fn example(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("examples")
+        .join(name)
 }
 
 const FIB_OUT: &str = "0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n";
@@ -139,7 +144,10 @@ fn pure_english_program_matches_sanskrit_program() {
     let (ok_en, out_en, err_en) = run_file(&example("tour_en.ram"));
     assert!(ok_en, "tour_en.ram failed: {}", err_en);
     assert_eq!(out_en, TOUR_OUT);
-    assert_eq!(out_sa, out_en, "English and Sanskrit programs must produce identical output");
+    assert_eq!(
+        out_sa, out_en,
+        "English and Sanskrit programs must produce identical output"
+    );
 }
 
 #[test]
@@ -168,7 +176,11 @@ fn native_build_matches_interpreter_on_all_examples() {
             continue;
         };
         assert!(n_ok, "native binary failed on {}: {}", file, n_err);
-        assert_eq!(n_out, i_out, "native and interpreter outputs differ for {}", file);
+        assert_eq!(
+            n_out, i_out,
+            "native and interpreter outputs differ for {}",
+            file
+        );
     }
 }
 
@@ -182,12 +194,23 @@ fn static_checks_reject_bad_programs() {
     // Type annotation mismatch.
     let (ok, _, err) = check_src("type_mismatch", "dhruva x: purnanka = \"vakya\"\n");
     assert!(!ok);
-    assert!(err.contains("annotated as Int"), "unexpected error: {}", err);
+    assert!(
+        err.contains("annotated as Int"),
+        "unexpected error: {}",
+        err
+    );
 
     // Wrong argument type.
-    let (ok, _, err) = check_src("arg_type", "kriya f(a: purnanka) -> purnanka { phala a }\nf(\"x\")\n");
+    let (ok, _, err) = check_src(
+        "arg_type",
+        "kriya f(a: purnanka) -> purnanka { phala a }\nf(\"x\")\n",
+    );
     assert!(!ok);
-    assert!(err.contains("argument of type"), "unexpected error: {}", err);
+    assert!(
+        err.contains("argument of type"),
+        "unexpected error: {}",
+        err
+    );
 
     // Float remainder is rejected.
     let (ok, _, err) = check_src("float_mod", "likh_pankti(5.0 % 2.0)\n");
@@ -197,7 +220,11 @@ fn static_checks_reject_bad_programs() {
     // Undefined variable.
     let (ok, _, err) = check_src("undef", "likh_pankti(ghost)\n");
     assert!(!ok);
-    assert!(err.contains("undefined variable"), "unexpected error: {}", err);
+    assert!(
+        err.contains("undefined variable"),
+        "unexpected error: {}",
+        err
+    );
 }
 
 #[test]
@@ -220,7 +247,11 @@ fn runtime_errors_are_reported_in_both_modes() {
     let src = "cara x = 1\nx = x / 0\n";
     let (ok, _, err) = run_src("divzero_run", src);
     assert!(!ok);
-    assert!(err.contains("division by zero"), "unexpected error: {}", err);
+    assert!(
+        err.contains("division by zero"),
+        "unexpected error: {}",
+        err
+    );
 
     if find_cc().is_some() {
         let dir = workdir("divzero_native");
@@ -234,11 +265,19 @@ fn runtime_errors_are_reported_in_both_modes() {
             .arg(&exe)
             .output()
             .unwrap();
-        assert!(b.status.success(), "build failed: {}", String::from_utf8_lossy(&b.stderr));
+        assert!(
+            b.status.success(),
+            "build failed: {}",
+            String::from_utf8_lossy(&b.stderr)
+        );
         let r = Command::new(&exe).output().unwrap();
         assert!(!r.status.success());
         let err = String::from_utf8_lossy(&r.stderr);
-        assert!(err.contains("division by zero"), "unexpected stderr: {}", err);
+        assert!(
+            err.contains("division by zero"),
+            "unexpected stderr: {}",
+            err
+        );
     }
 }
 
@@ -247,7 +286,11 @@ fn syntax_errors_are_clear_english_diagnostics() {
     let (ok, _, err) = run_src("syntax", "kriya f( -> {\n");
     assert!(!ok);
     assert!(err.contains("expected"), "unexpected error: {}", err);
-    assert!(err.contains("main.ram"), "error should name the file: {}", err);
+    assert!(
+        err.contains("main.ram"),
+        "error should name the file: {}",
+        err
+    );
 }
 
 #[test]
@@ -273,4 +316,226 @@ fn string_sandhi_and_unicode_length() {
     let (ok, out, err) = run_src("unicode_len", src);
     assert!(ok, "failed: {}", err);
     assert_eq!(out, "11\nनमस्ते जगत्\n");
+}
+
+fn build_and_run_src(name: &str, src: &str) -> Option<(bool, String, String)> {
+    let dir = workdir(&format!("bsrc_{}", name));
+    let file = dir.join("main.ram");
+    fs::write(&file, src).unwrap();
+    build_and_run(name, &file)
+}
+
+const ARRAYS_OUT: &str = "nums = [3, 1, 4, 1, 5, 9, 2, 6]\nlen = 8\nsum = 31\nnums[2] = 4\nafter updates = [3, 10, 10, 1, 5, 9, 2, 6]\npush 7 -> [3, 10, 10, 1, 5, 9, 2, 6, 7]\npop -> 7, now [3, 10, 10, 1, 5, 9, 2, 6]\nname: ram\nname: sita\nname: lakshmana\n[Rama, sita, lakshmana]\nweights = [1.5, 2.25, 0.5] total = 4.25\nflags = [true, false, true, false]\npopped = false, now [true, false, true]\nsquares = [0, 1, 4, 9, 16]\n";
+
+#[test]
+fn arrays_sanskrit_and_english_programs_match() {
+    let (ok_sa, out_sa, err_sa) = run_file(&example("arrays.ram"));
+    assert!(ok_sa, "arrays.ram failed: {}", err_sa);
+    assert_eq!(out_sa, ARRAYS_OUT);
+
+    let (ok_en, out_en, err_en) = run_file(&example("arrays_en.ram"));
+    assert!(ok_en, "arrays_en.ram failed: {}", err_en);
+    assert_eq!(out_en, ARRAYS_OUT);
+    assert_eq!(
+        out_sa, out_en,
+        "Sanskrit and English array programs must agree"
+    );
+}
+
+#[test]
+fn arrays_native_build_matches_interpreter() {
+    for name in ["arrays.ram", "arrays_en.ram"] {
+        let path = example(name);
+        let (i_ok, i_out, i_err) = run_file(&path);
+        assert!(i_ok, "interpreter failed on {}: {}", name, i_err);
+        let Some((n_ok, n_out, n_err)) = build_and_run(name, &path) else {
+            continue;
+        };
+        assert!(n_ok, "native binary failed on {}: {}", name, n_err);
+        assert_eq!(n_out, i_out, "native/interpreter mismatch for {}", name);
+    }
+}
+
+#[test]
+fn arrays_reference_semantics_aliasing_and_live_iteration() {
+    // Arrays are shared reference values: passing or aliasing an array variable
+    // lets the callee mutate the same storage; push inside a `for` loop extends
+    // the live iteration exactly the same way in both modes.
+    let src = r#"
+kriya add_all(xs: [purnanka], v: purnanka) -> purnanka {
+    // Parameters are immutable bindings; alias into a mutable local to mutate
+    // the shared array storage.
+    cara ys = xs
+    cara i = 0
+    yavat i < maap(ys) {
+        ys[i] += v
+        i = i + 1
+    }
+    phala maap(ys)
+}
+
+cara a = [1, 2, 3]
+dhruva b = a
+dhruva n = add_all(a, 10)
+likh_pankti("n = ", n, " a = ", a, " b = ", b)
+
+cara grow = [1, 2]
+prati x madhye grow {
+    yadi maap(grow) < 4 {
+        yojay(grow, x + 10)
+    }
+    likh_pankti("item ", x)
+}
+likh_pankti("grow = ", grow)
+"#;
+    // Note: `cara i` inside a function is fine; `i = i + 1` requires mutability.
+    let expected = "n = 3 a = [11, 12, 13] b = [11, 12, 13]\nitem 1\nitem 2\nitem 11\nitem 12\ngrow = [1, 2, 11, 12]\n";
+    let (ok, out, err) = run_src("arrays_alias", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("arrays_alias", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected, "native semantics differ");
+    }
+}
+
+#[test]
+fn iast_keywords_and_builtins_run() {
+    let src = r#"
+kriyā total(xs: [pūrṇāṅka]) -> pūrṇāṅka {
+    cara t = 0
+    prati x madhye xs {
+        t = t + x
+    }
+    phala t
+}
+
+cara nums = [1, 2, 3]
+yojay(nums, 4)
+likh_paṅkti("māp = ", māp(nums), " total = ", total(nums))
+dhruva last = apanay(nums)
+yadi last == 4 {
+    likh_paṅkti("popped 4, now ", nums)
+} anyathā {
+    likh_paṅkti("unexpected")
+}
+kriyā half(x: daśāṃśa) -> daśāṃśa { phala x / 2.0 }
+likh_paṅkti(half(5.0))
+"#;
+    let expected = "māp = 4 total = 10\npopped 4, now [1, 2, 3]\n2.5\n";
+    let (ok, out, err) = run_src("iast", src);
+    assert!(ok, "IAST program failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("iast", src) {
+        assert!(n_ok, "IAST native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn array_static_errors_are_rejected() {
+    // Index assignment to an immutable binding.
+    let (ok, _, err) = check_src("arr_imm", "dhruva a = [1, 2]\na[0] = 5\n");
+    assert!(!ok);
+    assert!(err.contains("immutable"), "unexpected error: {}", err);
+
+    // Compound index assignment also needs mutability.
+    let (ok, _, err) = check_src("arr_imm_cmp", "dhruva a = [1, 2]\na[0] += 5\n");
+    assert!(!ok);
+    assert!(err.contains("immutable"), "unexpected error: {}", err);
+
+    // push/pop on an immutable array variable.
+    let (ok, _, err) = check_src("arr_push_imm", "dhruva a = [1, 2]\nyojay(a, 3)\n");
+    assert!(!ok);
+    assert!(err.contains("mutable"), "unexpected error: {}", err);
+
+    // push of the wrong element type.
+    let (ok, _, err) = check_src("arr_push_ty", "cara a = [1, 2]\nyojay(a, \"x\")\n");
+    assert!(!ok);
+    assert!(err.contains("cannot push"), "unexpected error: {}", err);
+
+    // Index assignment of the wrong element type.
+    let (ok, _, err) = check_src("arr_set_ty", "cara a = [1, 2]\na[0] = 2.5\n");
+    assert!(!ok);
+    assert!(err.contains("cannot store"), "unexpected error: {}", err);
+
+    // Mixed element types in a literal.
+    let (ok, _, err) = check_src("arr_mixed", "dhruva a = [1, \"two\"]\n");
+    assert!(!ok);
+    assert!(err.contains("same type"), "unexpected error: {}", err);
+
+    // Empty literal without an annotation.
+    let (ok, _, err) = check_src("arr_empty", "cara a = []\n");
+    assert!(!ok);
+    assert!(err.contains("type annotation"), "unexpected error: {}", err);
+
+    // Indexing a non-array.
+    let (ok, _, err) = check_src("arr_index_non", "dhruva x = 5\nlikh_pankti(x[0])\n");
+    assert!(!ok);
+    assert!(err.contains("cannot index"), "unexpected error: {}", err);
+
+    // Non-Int index.
+    let (ok, _, err) = check_src(
+        "arr_index_float",
+        "dhruva a = [1, 2]\nlikh_pankti(a[0.5])\n",
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("index must be Int"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Nested arrays are rejected in compiled mode (check uses the C backend).
+    let (ok, _, err) = check_src(
+        "arr_nested",
+        "dhruva a = [[1, 2], [3, 4]]\nlikh_pankti(a)\n",
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("not supported in compiled mode"),
+        "unexpected error: {}",
+        err
+    );
+}
+
+#[test]
+fn array_runtime_errors_are_reported_in_both_modes() {
+    let cases: [(&str, &str, &str); 3] = [
+        (
+            "oob",
+            "cara a = [1, 2, 3]\nlikh_pankti(a[3])\n",
+            "index out of bounds",
+        ),
+        (
+            "neg_index",
+            "cara a = [1, 2, 3]\nlikh_pankti(a[0 - 1])\n",
+            "index out of bounds",
+        ),
+        (
+            "pop_empty",
+            "cara a: [purnanka] = []\nlikh_pankti(apanay(a))\n",
+            "empty array",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("rt_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+
+        if let Some((n_ok, _, n_err)) = build_and_run_src(&format!("rt_{}", name), src) {
+            assert!(!n_ok, "native binary unexpectedly accepted `{}`", name);
+            assert!(
+                n_err.contains(needle),
+                "native error for {} was: {}",
+                name,
+                n_err
+            );
+        }
+    }
 }

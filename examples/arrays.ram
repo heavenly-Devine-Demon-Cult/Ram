@@ -1,0 +1,58 @@
+// RAM arrays — Romanized Sanskrit (primary style)
+// English aliases are equally valid; see arrays_en.ram for the same program.
+
+kriya sum(xs: [purnanka]) -> purnanka {
+    cara total = 0
+    prati x madhye xs {
+        total = total + x
+    }
+    phala total
+}
+
+kriya fsum(xs: [dashamsha]) -> dashamsha {
+    cara total = 0.0
+    prati x madhye xs {
+        total = total + x
+    }
+    phala total
+}
+
+cara nums = [3, 1, 4, 1, 5, 9, 2, 6]
+likh_pankti("nums = ", nums)
+likh_pankti("len = ", maap(nums))
+likh_pankti("sum = ", sum(nums))
+likh_pankti("nums[2] = ", nums[2])
+
+nums[1] = 10
+nums[2] += 6
+likh_pankti("after updates = ", nums)
+
+yojay(nums, 7)
+likh_pankti("push 7 -> ", nums)
+dhruva last = apanay(nums)
+likh_pankti("pop -> ", last, ", now ", nums)
+
+cara names = ["ram", "sita", "lakshmana"]
+prati n madhye names {
+    likh_pankti("name: ", n)
+}
+names[0] = "Rama"
+likh_pankti(names)
+
+cara weights: [dashamsha] = []
+yojay(weights, 1.5)
+yojay(weights, 2.25)
+yojay(weights, 0.5)
+likh_pankti("weights = ", weights, " total = ", fsum(weights))
+
+cara flags: [tarka] = [satya, asatya, satya]
+yojay(flags, asatya)
+likh_pankti("flags = ", flags)
+dhruva dropped = apanay(flags)
+likh_pankti("popped = ", dropped, ", now ", flags)
+
+cara matrix_line: [purnanka] = []
+prati i madhye 0..5 {
+    yojay(matrix_line, i * i)
+}
+likh_pankti("squares = ", matrix_line)

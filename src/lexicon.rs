@@ -2,15 +2,15 @@
 //!
 //! Every RAM keyword has an English form and (where meaningful) a Sanskrit form.
 //! Sanskrit is recorded in three equivalent renderings:
-//!   - ASCII transliteration: the everyday keyboard form used in source code
-//!   - IAST: scholarly reference with diacritics, used in documentation
-//!   - Devanagari: the native script
+//!   - ASCII transliteration (Romanized Sanskrit): the primary everyday form
+//!   - IAST: scholarly form with diacritics, also accepted by the lexer
+//!   - Devanagari: the native script, also accepted by the lexer
 //!
 //! Lexer support status:
 //!   - English keywords: supported
 //!   - Sanskrit ASCII keywords: supported
+//!   - Sanskrit IAST keywords (with diacritics): supported (exact match)
 //!   - Sanskrit Devanagari keywords: supported (exact code point match)
-//!   - IAST-with-diacritics keywords: planned (the table is ready for it)
 //!
 //! Tiers (accuracy matters - we never present a modern coinage as classical):
 //!   Classical       - attested in classical Sanskrit with the meaning used here.
@@ -29,8 +29,8 @@ pub enum Tier {
     ModernCoinage,
 }
 
-// Table fields such as `sanskrit_iast`, `gloss` and `tier` are documentation
-// metadata consumed by tooling and future IAST support; not all are read yet.
+// `sanskrit_iast` is matched by `lookup`; fields such as `gloss` and `tier`
+// are documentation metadata consumed by tooling; not all are read yet.
 #[allow(dead_code)]
 pub struct KeywordEntry {
     pub tok: Tok,
@@ -240,6 +240,9 @@ pub fn lookup(word: &str) -> Option<Tok> {
         if !e.sanskrit_ascii.is_empty() && word == e.sanskrit_ascii {
             return Some(e.tok.clone());
         }
+        if !e.sanskrit_iast.is_empty() && word == e.sanskrit_iast {
+            return Some(e.tok.clone());
+        }
         if !e.sanskrit_devanagari.is_empty() && word == e.sanskrit_devanagari {
             return Some(e.tok.clone());
         }
@@ -260,6 +263,12 @@ mod tests {
         assert_eq!(lookup("Int"), lookup("purnanka"));
         assert_eq!(lookup("purnanka"), lookup("पूर्णाङ्क"));
         assert_eq!(lookup("if"), lookup("yadi"));
+        // IAST forms with diacritics map to the same token as ASCII/English.
+        assert_eq!(lookup("kriya"), lookup("kriyā"));
+        assert_eq!(lookup("kriyā"), lookup("क्रिया"));
+        assert_eq!(lookup("purnanka"), lookup("pūrṇāṅka"));
+        assert_eq!(lookup("punah"), lookup("punaḥ"));
+        assert_eq!(lookup("shunya"), lookup("śūnya"));
         assert_eq!(lookup("let"), Some(Tok::Let));
         assert_eq!(lookup("dhruva"), Some(Tok::Dhruva));
         assert_eq!(lookup("cara"), Some(Tok::Cara));

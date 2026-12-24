@@ -7,9 +7,14 @@ capabilities. Sanskrit is its native linguistic foundation, English keywords are
 first-class, and both produce exactly the same semantics. The implementation is written
 in Rust and ships with a tree-walking interpreter and a native C backend.
 
-> **Status: Milestone 1 — smallest complete working version.**
-> Everything described under "Implemented" below is implemented and covered by tests.
+> **Status: Milestone 2 in progress — arrays and IAST input are live.**
+> Everything described under "Language at a glance" is implemented and covered by tests.
 > See "Roadmap" for what is not there yet.
+>
+> **Primary style:** RAM is Sanskrit written in English letters (Romanized Sanskrit),
+> e.g. `kriya`, `yadi`, `phala`, `purnanka`. English keywords (`fn`, `if`, `return`,
+> `Int`) are exactly equal. IAST with diacritics and Devanagari are supported as
+> supplementary spellings, not as the face of the language.
 
 ---
 
@@ -36,10 +41,10 @@ cargo build --release
 cargo test
 ```
 
-The same program, in Sanskrit and in English:
+The same program, in Romanized Sanskrit (primary style) and in English:
 
 ```ram
-// Sanskrit
+// Romanized Sanskrit
 kriya fib(n: purnanka) -> purnanka {
     yadi n < 2 { phala n }
     phala fib(n - 1) + fib(n - 2)
@@ -66,7 +71,18 @@ while i < 10 {
 }
 ```
 
-Devanagari keywords, identifiers and digits work too (`examples/devanagari.ram`):
+Arrays in Romanized Sanskrit (`examples/arrays.ram`):
+
+```ram
+cara nums = [3, 1, 4, 1, 5, 9, 2, 6]
+nums[2] += 6
+yojay(nums, 7)          // push
+dhruva last = apanay(nums)  // pop
+prati x madhye nums { likh_pankti(x) }
+```
+
+Supplementary spellings also work: IAST with diacritics (`kriyā`, `yāvat`, `phala`,
+`likh_paṅkti`) and Devanagari keywords, identifiers and digits (`examples/devanagari.ram`):
 
 ```ram
 क्रिया योग(अ: पूर्णाङ्क, ब: पूर्णाङ्क) -> पूर्णाङ्क {
@@ -80,24 +96,33 @@ Devanagari keywords, identifiers and digits work too (`examples/devanagari.ram`)
 ## Language at a glance (implemented)
 
 - **Values/types:** `Int` (64-bit signed), `Float` (IEEE-754 double), `Bool`, `Str` (immutable
-  UTF-8 string), `Unit`.
+  UTF-8 string), `Unit`, and typed arrays `[T]` for `T` = `Int`, `Float`, `Bool`, `Str`.
+- **Arrays:** literals `[1, 2, 3]`, type annotation `[purnanka]`, indexing `a[i]` (bounds
+  checked), element assignment `a[i] = v` and compound `a[i] += v` (requires a mutable
+  binding), `len`/`maap`, `push`/`yojay`, `pop`/`apanay`, iteration with
+  `prati x madhye xs` / `for x in xs` (live length), `print`/`likh_pankti` display as
+  `[a, b, c]`. Arrays are **reference values**: assigning/passing shares storage (no copy).
+  An empty literal `[]` needs a type annotation: `cara xs: [purnanka] = []`.
 - **Declarations:** immutable by default (`dhruva` / `let`), mutable with `cara` /
   `let mut`. Type annotations optional on bindings (inferred from the initializer);
-  required on function parameters.
+  required on function parameters (native mode requires annotations on every parameter).
 - **Functions:** `kriya` / `fn`, recursion, top-level definitions (callable before their
-  definition), expression tail returns.
+  definition), expression tail returns, array parameters and return types.
 - **Control flow:** `yadi`/`if` … `anyatha`/`else` (usable as statements *or* expressions,
   including `else if`), `yavat`/`while`, `prati … madhye`/`for … in` over `a..b` integer
-  ranges, `viram`/`break`, `punah`/`continue`, `phala`/`return`.
+  ranges **or arrays**, `viram`/`break`, `punah`/`continue`, `phala`/`return`.
 - **Operators:** `+ - * / %`, unary `-`, `!`, comparisons `== != < <= > >=` (`<` etc.
   compare strings lexicographically too), short-circuit `&& ||`, assignment `= += -= *=
   /= %=`. `+` on strings is concatenation (*sandhi*). Mixed `Int`/`Float` arithmetic
   promotes to `Float`. Integer `/` truncates toward zero; `/` and `%` by zero raise a
   runtime error.
-- **Builtins:** `print`/`likh`, `println`/`likh_pankti`, `len`/`maap`, `abs`/`shuddha`,
-  `sqrt`/`vargamula`. User functions may shadow builtins.
-- **Lexical:** `//` and `/* */` comments, string escapes (`\n \t \r \0 \\ \"`), Devanagari
-  digits `०`–`९`, Devanagari identifiers, trailing expression of a block as its value.
+- **Builtins:** `print`/`likh`, `println`/`likh_pankti`, `len`/`maap` (string characters
+  or array length), `abs`/`shuddha`, `sqrt`/`vargamula`, `push`/`yojay` (append),
+  `pop`/`apanay` (remove and return last). User functions may shadow builtins.
+  `push`/`pop` require a mutable array variable as their first argument.
+- **Lexical:** `//` and `/* */` comments, string escapes (`\n \t \r \0 \\ \"`), English,
+  Romanized Sanskrit, IAST and Devanagari keywords, Devanagari digits `०`–`९`,
+  Devanagari identifiers, trailing expression of a block as its value.
 - **Errors:** all diagnostics are clear English messages with `file:line:col` where
   available.
 
@@ -152,12 +177,16 @@ The authoritative table lives in `src/lexicon.rs` (with glosses) and `src/builti
 |---|---|---|---|---|
 | `print` | `likh` | likh | लिख् | write (√likh), no newline |
 | `println` | `likh_pankti` | likh_paṅkti | लिख्_पङ्क्ति | write a line (paṅkti), with newline |
-| `len` | `maap` | māp | माप | measure; string length in characters |
+| `len` | `maap` | māp | माप | measure; string length in characters or array length |
 | `abs` | `shuddha` | śuddha | शुद्ध | pure, correct; absolute value |
 | `sqrt` | `vargamula` | vargamūla | वर्गमूल | square root (varga + mūla) |
+| `push` | `yojay` | yojay | योजय | join, attach; append to array |
+| `pop` | `apanay` | apanay | अपनय | take away; remove last element |
 
-Sanskrit ASCII keywords are written without diacritics. IAST keyword matching is planned;
-Devanagari keywords are already matched exactly (see Roadmap).
+Keyword and builtin lookup accepts English, Sanskrit ASCII (primary style), the exact IAST
+form from the table, and the exact Devanagari form. All resolve to one canonical token
+before parsing, so mixed programs cannot diverge in meaning. IAST/Devanagari matching is
+exact code points (no NFC normalization yet).
 
 ---
 
@@ -167,7 +196,7 @@ Devanagari keywords are already matched exactly (see Roadmap).
 source (.ram)
    │
    ▼
-lexer  ──►  lexicon table (English • Sanskrit ASCII • Devanagari • future IAST)
+lexer  ──►  lexicon table (English • Sanskrit ASCII • IAST • Devanagari)
    │        canonical token kinds only
    ▼
 parser ──►  AST (language-neutral)
@@ -215,21 +244,32 @@ Source layout:
    Roadmap).
 5. **Bilingual support lives in the lexer.** Adding a keyword form or script is a table
    edit plus lexer normalization; it never touches parser, AST, semantics or backends.
-6. **Devanagari is already partially live:** Devanagari keywords in the lexicon, Devanagari
-   identifiers, and digits `०`–`९` are lexed and work in both interpreter and native
-   builds. Full Unicode normalization (NFC), IAST-with-diacritics keyword input, and
-   localized diagnostics are planned.
+6. **All four spellings are live:** English, Romanized Sanskrit (primary), IAST with
+   diacritics, and Devanagari keywords all match in the lexer; Devanagari identifiers and
+   digits `०`–`९` work in both interpreter and native builds. Full Unicode normalization
+   (NFC) and localized diagnostics are planned.
 7. **Safety in native code:** integer division/modulo by zero is checked by a runtime
    helper instead of crashing with `SIGFPE`; recursion depth is bounded in the interpreter.
 8. **Interpreter vs native parity:** both modes perform the same type/return/mutability
    checks and are tested against each other for identical output on all examples.
+9. **Arrays are typed and bounds-checked.** The interpreter uses `Rc<RefCell<...>>`;
+   the C backend uses a `RamArr` (`uint64_t` slots + element type known statically),
+   with `ram_arr_get/set` bounds checks and `ram_arr_pop` empty checks. Iteration re-reads
+   the length each step (live semantics) in both modes.
 
-### Known limitations (Milestone 1)
+### Known limitations (Milestone 2, in progress)
 
-- No arrays, structs, strings-with-mutation, closures, modules/imports, generics, or
-  standard library beyond the five builtins.
-- No ownership/borrow checker yet; memory is not managed (string concatenation leaks in
-  native builds).
+- Structs/records, string mutation, closures, modules/imports, generics, and the wider
+  standard library are not implemented yet. No file I/O yet.
+- Array limitations: element arrays may not be nested in native mode (`[[Int]]` works only
+  in the interpreter); arrays are reference values (no copy-on-assignment);
+  `push`/`pop` only accept a plain mutable array variable, not an arbitrary array
+  expression; no array/string slicing yet.
+- Arrays, strings and concatenations are never freed (no memory management yet).
+- Evaluation order note: builtin `print`/`likh_pankti` streams its arguments left-to-right
+  in native code, while the interpreter evaluates all arguments before printing; with
+  shared array references, avoid mutating an array inside the same print call whose value
+  you also print (same for both modes' readability).
 - Native function parameters **must** have type annotations; interpreter permits unannotated
   parameters.
 - Tail `if`/block expressions in the C backend: either every branch returns, or every
@@ -237,8 +277,8 @@ Source layout:
   supported yet).
 - `%` is integer-only; float printing may differ in the last digits between interpreter
   and native (`%.15g`).
-- Devanagari keyword matching is exact code-point matching (no NFC normalization yet);
-  IAST keywords are in the table but not yet matched by the lexer.
+- IAST and Devanagari keyword matching is exact code-point matching (no NFC
+  normalization yet); the IAST form must match the table spelling exactly.
 - Nested functions are rejected by the C backend; definitions are top-level.
 - No parser error recovery (first error stops compilation).
 
@@ -252,27 +292,38 @@ Source layout:
 - Mixed-keyword tour exercises strings/sandhi, if-expressions, for-ranges, continue/break,
   floats, builtins, immutability.
 - Fully Devanagari program (keywords, identifiers, digits) runs.
+- Romanized Sanskrit and pure English array programs (`arrays.ram`, `arrays_en.ram`)
+  produce identical output in interpreter and native builds.
+- Arrays: literals, indexing, element assignment and compound assignment, `push`/`pop`,
+  `for` over arrays, `len`, array parameters, empty annotated literals, aliasing/reference
+  semantics, and live iteration when the body appends to the iterated array.
+- IAST-with-diacritics program (`kriyā`, `pūrṇāṅka`, `yāvat`, `likh_paṅkti`, `yojay`,
+  `apanay`, `daśāṃśa`) runs identically in both modes.
 - Native `ram build` output matches the interpreter for every example (skipped gracefully
   if no C compiler is installed).
 - Static errors: immutable assignment, annotation mismatch, argument type mismatch, float
-  modulo, undefined variable, wrong return type, syntax errors.
-- Runtime errors: division by zero in interpreter and native binary.
+  modulo, undefined variable, wrong return type, syntax errors, immutable/wrong-typed
+  array element assignment, `push` on immutable array, mixed element types, empty
+  unannotated literal, indexing non-array, non-Int index, nested arrays in compiled mode.
+- Runtime errors: division by zero, out-of-bounds index (positive and negative), pop from
+  empty array — in interpreter and native binary.
 - Unicode string length and concatenation.
 
 ---
 
 ## Roadmap
 
-- **Milestone 2 — real programs:** `Array` and `Struct`/records, string methods,
-  `for` over arrays, `fmt`/`str` conversion, loops with labelled break, standard library
-  modules (`ganita` math, `vakya` text, `patha` I/O), file I/O.
+- **Milestone 2 — real programs:** ~~typed arrays, `for` over arrays, `push`/`pop`, IAST
+  keyword input~~ (done); next: `Struct`/records, string methods, `fmt`/`str` conversion,
+  labelled loops, nested arrays in native mode, standard library modules (`ganita` math,
+  `vakya` text, `patha` I/O), file I/O.
 - **Milestone 3 — language depth:** modules/imports, enums + pattern matching, generics or
   interfaces, option/result error handling, closures.
 - **Milestone 4 — systems:** ownership/move semantics, references/borrowing, memory
   management (arena/RC/GC decision), FFI, `unsafe` boundary.
 - **Milestone 5 — performance & portability:** LLVM backend option, cross-compilation
   recipes (Android NDK, iOS, Windows, Linux, macOS), benchmarks, release packaging.
-- **Milestone 6 — Sanskrit completeness:** IAST keyword input, NFC normalization,
+- **Milestone 6 — Sanskrit completeness:** NFC normalization,
   Devanagari diagnostic mode, expanded verified lexicon, `ram lexicon` documentation
   command, localization framework.
 - **Tooling (ongoing):** REPL, formatter, package manager, editor support (LSP), docs site.

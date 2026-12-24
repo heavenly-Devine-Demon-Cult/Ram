@@ -4,7 +4,8 @@
 //! shadow a builtin. Bilingual builtin support lives here so the interpreter
 //! and the C backend cannot drift apart.
 
-// `sanskrit_iast` and `meaning` are reference metadata (docs / future IAST support).
+// `canonical`, English, ASCII, IAST and Devanagari forms are all matched by
+// `canonical()`; `meaning` is documentation metadata.
 #[allow(dead_code)]
 pub struct Builtin {
     pub canonical: &'static str,
@@ -56,12 +57,32 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "वर्गमूल",
         meaning: "square root (varga 'square' + mula 'root')",
     },
+    Builtin {
+        canonical: "push",
+        english: "push",
+        sanskrit_ascii: "yojay",
+        sanskrit_iast: "yojay",
+        sanskrit_devanagari: "योजय",
+        meaning: "append an element to an array; causative of root yuj 'to join, attach' (modern technical extension)",
+    },
+    Builtin {
+        canonical: "pop",
+        english: "pop",
+        sanskrit_ascii: "apanay",
+        sanskrit_iast: "apanay",
+        sanskrit_devanagari: "अपनय",
+        meaning: "remove and return the last element of an array; apa-ni 'to take away' (modern technical extension)",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
 pub fn canonical(name: &str) -> Option<&'static str> {
     for b in BUILTINS {
-        if name == b.english || name == b.sanskrit_ascii || name == b.sanskrit_devanagari {
+        if name == b.english
+            || name == b.sanskrit_ascii
+            || name == b.sanskrit_iast
+            || name == b.sanskrit_devanagari
+        {
             return Some(b.canonical);
         }
     }
@@ -78,7 +99,12 @@ mod tests {
         assert_eq!(canonical("likh_pankti"), Some("println"));
         assert_eq!(canonical("लिख्_पङ्क्ति"), Some("println"));
         assert_eq!(canonical("maap"), Some("len"));
+        assert_eq!(canonical("māp"), Some("len"));
+        assert_eq!(canonical("likh_paṅkti"), Some("println"));
         assert_eq!(canonical("vargamula"), Some("sqrt"));
+        assert_eq!(canonical("vargamūla"), Some("sqrt"));
+        assert_eq!(canonical("yojay"), Some("push"));
+        assert_eq!(canonical("apanay"), Some("pop"));
         assert_eq!(canonical("nope"), None);
     }
 }

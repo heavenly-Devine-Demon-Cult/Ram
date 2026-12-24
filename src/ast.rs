@@ -1,12 +1,13 @@
 //! Abstract syntax tree for RAM.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
     Float,
     Bool,
     Str,
     Unit,
+    Array(Box<Type>),
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +23,15 @@ pub struct FnDef {
     pub ret: Option<Type>,
     pub body: Vec<Stmt>,
     pub line: usize,
+}
+
+/// What a `for ... in` loop iterates over.
+#[derive(Debug, Clone)]
+pub enum ForIter {
+    /// `for x in start..end`
+    Range { start: Expr, end: Expr },
+    /// `for x in array`
+    Array(Expr),
 }
 
 #[derive(Debug, Clone)]
@@ -45,8 +55,7 @@ pub enum Stmt {
     },
     For {
         var: String,
-        start: Expr,
-        end: Expr,
+        iter: ForIter,
         body: Vec<Stmt>,
         line: usize,
     },
@@ -105,6 +114,8 @@ pub enum Expr {
     Float(f64),
     Bool(bool),
     Str(String),
+    /// Array literal: `[1, 2, 3]`
+    Array(Vec<Expr>),
     Ident {
         name: String,
         line: usize,
@@ -125,8 +136,22 @@ pub enum Expr {
         args: Vec<Expr>,
         line: usize,
     },
+    /// Indexing expression: `arr[i]`
+    Index {
+        target: Box<Expr>,
+        index: Box<Expr>,
+        line: usize,
+    },
     Assign {
         name: String,
+        op: Option<BinOp>,
+        value: Box<Expr>,
+        line: usize,
+    },
+    /// Assignment to an array element: `arr[i] = value` / `arr[i] += value`
+    IndexAssign {
+        name: String,
+        index: Box<Expr>,
         op: Option<BinOp>,
         value: Box<Expr>,
         line: usize,

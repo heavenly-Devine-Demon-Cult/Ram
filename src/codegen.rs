@@ -19,6 +19,10 @@ enum CType {
     Bool,
     Str,
     Unit,
+    ArrInt,
+    ArrFloat,
+    ArrBool,
+    ArrStr,
 }
 
 impl CType {
@@ -29,6 +33,7 @@ impl CType {
             CType::Bool => "bool",
             CType::Str => "const char*",
             CType::Unit => "void",
+            CType::ArrInt | CType::ArrFloat | CType::ArrBool | CType::ArrStr => "RamArr*",
         }
     }
 
@@ -39,11 +44,46 @@ impl CType {
             CType::Bool => "Bool",
             CType::Str => "Str",
             CType::Unit => "Unit",
+            CType::ArrInt => "[Int]",
+            CType::ArrFloat => "[Float]",
+            CType::ArrBool => "[Bool]",
+            CType::ArrStr => "[Str]",
         }
     }
 
     fn is_num(self) -> bool {
         matches!(self, CType::Int | CType::Float)
+    }
+
+    /// Element type for array types.
+    fn elem(self) -> Option<CType> {
+        match self {
+            CType::ArrInt => Some(CType::Int),
+            CType::ArrFloat => Some(CType::Float),
+            CType::ArrBool => Some(CType::Bool),
+            CType::ArrStr => Some(CType::Str),
+            _ => None,
+        }
+    }
+
+    fn from_elem(e: CType) -> Option<CType> {
+        match e {
+            CType::Int => Some(CType::ArrInt),
+            CType::Float => Some(CType::ArrFloat),
+            CType::Bool => Some(CType::ArrBool),
+            CType::Str => Some(CType::ArrStr),
+            _ => None,
+        }
+    }
+
+    fn print_helper(self) -> Option<&'static str> {
+        match self {
+            CType::ArrInt => Some("ram_print_arr_i"),
+            CType::ArrFloat => Some("ram_print_arr_f"),
+            CType::ArrBool => Some("ram_print_arr_b"),
+            CType::ArrStr => Some("ram_print_arr_s"),
+            _ => None,
+        }
     }
 
     fn default_value(self) -> &'static str {
@@ -53,17 +93,23 @@ impl CType {
             CType::Bool => "false",
             CType::Str => "\"\"",
             CType::Unit => "",
+            CType::ArrInt | CType::ArrFloat | CType::ArrBool | CType::ArrStr => "((RamArr*)0)",
         }
     }
 }
 
-fn to_ctype(t: Type) -> CType {
+fn to_ctype(t: &Type) -> Result<CType, String> {
     match t {
-        Type::Int => CType::Int,
-        Type::Float => CType::Float,
-        Type::Bool => CType::Bool,
-        Type::Str => CType::Str,
-        Type::Unit => CType::Unit,
+        Type::Int => Ok(CType::Int),
+        Type::Float => Ok(CType::Float),
+        Type::Bool => Ok(CType::Bool),
+        Type::Str => Ok(CType::Str),
+        Type::Unit => Ok(CType::Unit),
+        Type::Array(inner) => {
+            let inner_ct = to_ctype(inner)?;
+            CType::from_elem(inner_ct)
+                .ok_or_else(|| "nested arrays are not supported in compiled mode yet".to_string())
+        }
     }
 }
 
@@ -117,7 +163,112 @@ static int64_t ram_div(int64_t a, int64_t b, int is_mod) {
     return is_mod ? (a % b) : (a / b);
 }
 
+/* ---- dynamic arrays ---- */
+typedef struct { uint64_t* data; int64_t len; int64_t cap; } RamArr;
+
+static RamArr* ram_arr_new(int64_t cap) {
+    RamArr* a = (RamArr*)malloc(sizeof(RamArr));
+    if (!a) ram_fatal("out of memory");
+    if (cap < 4) cap = 4;
+    a->data = (uint64_t*)malloc((size_t)cap * sizeof(uint64_t));
+    if (!a->data) ram_fatal("out of memory");
+    a->len = 0;
+    a->cap = cap;
+    return a;
+}
+
+static void ram_arr_reserve(RamArr* a, int64_t need) {
+    if (need <= a->cap) return;
+    int64_t cap = a->cap;
+    while (cap < need) cap *= 2;
+    uint64_t* d = (uint64_t*)realloc(a->data, (size_t)cap * sizeof(uint64_t));
+    if (!d) ram_fatal("out of memory");
+    a->data = d;
+    a->cap = cap;
+}
+
+static void ram_arr_push(RamArr* a, uint64_t v) {
+    ram_arr_reserve(a, a->len + 1);
+    a->data[a->len++] = v;
+}
+
+static uint64_t ram_arr_get(RamArr* a, int64_t i) {
+    if (i < 0 || i >= a->len) ram_fatal("index out of bounds");
+    return a->data[i];
+}
+
+static void ram_arr_set(RamArr* a, int64_t i, uint64_t v) {
+    if (i < 0 || i >= a->len) ram_fatal("index out of bounds");
+    a->data[i] = v;
+}
+
+static uint64_t ram_arr_pop(RamArr* a) {
+    if (a->len <= 0) ram_fatal("pop from empty array");
+    return a->data[--a->len];
+}
+
+static uint64_t ram_f2u(double d) { uint64_t u; memcpy(&u, &d, sizeof u); return u; }
+static double ram_u2f(uint64_t u) { double d; memcpy(&d, &u, sizeof d); return d; }
+
+static void ram_print_arr_i(RamArr* a) {
+    printf("[");
+    for (int64_t i = 0; i < a->len; i++) {
+        if (i) printf(", ");
+        printf("%lld", (long long)(int64_t)a->data[i]);
+    }
+    printf("]");
+}
+static void ram_print_arr_f(RamArr* a) {
+    printf("[");
+    for (int64_t i = 0; i < a->len; i++) {
+        if (i) printf(", ");
+        printf("%.15g", ram_u2f(a->data[i]));
+    }
+    printf("]");
+}
+static void ram_print_arr_b(RamArr* a) {
+    printf("[");
+    for (int64_t i = 0; i < a->len; i++) {
+        if (i) printf(", ");
+        printf("%s", a->data[i] ? "true" : "false");
+    }
+    printf("]");
+}
+static void ram_print_arr_s(RamArr* a) {
+    printf("[");
+    for (int64_t i = 0; i < a->len; i++) {
+        if (i) printf(", ");
+        printf("%s", (const char*)(uintptr_t)a->data[i]);
+    }
+    printf("]");
+}
+
 "#;
+
+/// Encode a typed value into a 64-bit array slot.
+fn store_u64(ty: CType, code: &str) -> String {
+    match ty {
+        CType::Int => format!("((uint64_t)(int64_t)({}))", code),
+        CType::Float => format!("ram_f2u({})", code),
+        CType::Bool => format!("((uint64_t)(({}) ? 1 : 0))", code),
+        CType::Str => format!("((uint64_t)(uintptr_t)({}))", code),
+        _ => unreachable!("store_u64 called with non-element type"),
+    }
+}
+
+/// Decode a value from a 64-bit array slot.
+fn load_from(ty: CType, arr_expr: &str, idx_expr: &str) -> String {
+    match ty {
+        CType::Int => format!("((int64_t)ram_arr_get({}, {}))", arr_expr, idx_expr),
+        CType::Float => format!("ram_u2f(ram_arr_get({}, {}))", arr_expr, idx_expr),
+        CType::Bool => format!("(ram_arr_get({}, {}) != 0)", arr_expr, idx_expr),
+        CType::Str => format!(
+            "((const char*)(uintptr_t)ram_arr_get({}, {}))",
+            arr_expr, idx_expr
+        ),
+        _ => unreachable!("load_from called with non-element type"),
+    }
+}
 
 pub fn generate(prog: &[Stmt]) -> Result<String, String> {
     let mut fns: HashMap<String, FnInfo> = HashMap::new();
@@ -125,8 +276,8 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
         if let Stmt::Fn(f) = s {
             let mut params = Vec::new();
             for p in &f.params {
-                let ty = match p.ty {
-                    Some(t) => to_ctype(t),
+                let ty = match &p.ty {
+                    Some(t) => to_ctype(t)?,
                     None => {
                         return Err(format!(
                             "{}: parameter `{}` of function `{}` needs a type annotation in compiled mode (e.g. `{}: Int` or `{}: purnanka`)",
@@ -136,13 +287,22 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
                 };
                 params.push((p.name.clone(), ty));
             }
-            let ret = f.ret.map(to_ctype).unwrap_or(CType::Unit);
+            let ret = match &f.ret {
+                Some(t) => to_ctype(t)?,
+                None => CType::Unit,
+            };
             if fns.insert(f.name.clone(), FnInfo { params, ret }).is_some() {
                 return Err(format!("{}: duplicate function `{}`", f.line, f.name));
             }
         }
     }
-    let mut cg = Cg { fns, scopes: Vec::new(), loop_depth: 0, fn_ret: None, tmp: 0 };
+    let mut cg = Cg {
+        fns,
+        scopes: Vec::new(),
+        loop_depth: 0,
+        fn_ret: None,
+        tmp: 0,
+    };
     cg.gen_program(prog)
 }
 
@@ -178,8 +338,12 @@ fn stmt_has_return(s: &Stmt) -> bool {
         Stmt::Let { value, .. } => expr_has_return(value),
         Stmt::Expr { expr, .. } => expr_has_return(expr),
         Stmt::While { cond, body, .. } => expr_has_return(cond) || stmts_have_return(body),
-        Stmt::For { start, end, body, .. } => {
-            expr_has_return(start) || expr_has_return(end) || stmts_have_return(body)
+        Stmt::For { iter, body, .. } => {
+            let iter_ret = match iter {
+                ForIter::Range { start, end } => expr_has_return(start) || expr_has_return(end),
+                ForIter::Array(e) => expr_has_return(e),
+            };
+            iter_ret || stmts_have_return(body)
         }
         Stmt::Block(stmts) => stmts_have_return(stmts),
         Stmt::Break | Stmt::Continue => false,
@@ -191,14 +355,33 @@ fn expr_has_return(e: &Expr) -> bool {
         Expr::Unary { expr, .. } => expr_has_return(expr),
         Expr::Binary { lhs, rhs, .. } => expr_has_return(lhs) || expr_has_return(rhs),
         Expr::Call { args, .. } => args.iter().any(expr_has_return),
+        Expr::Array(elems) => elems.iter().any(expr_has_return),
+        Expr::Index { target, index, .. } => expr_has_return(target) || expr_has_return(index),
         Expr::Assign { value, .. } => expr_has_return(value),
-        Expr::If { cond, then_body, else_branch } => {
+        Expr::IndexAssign { index, value, .. } => expr_has_return(index) || expr_has_return(value),
+        Expr::If {
+            cond,
+            then_body,
+            else_branch,
+        } => {
             expr_has_return(cond)
                 || stmts_have_return(then_body)
                 || else_branch.as_deref().map(expr_has_return).unwrap_or(false)
         }
         Expr::Block(stmts) => stmts_have_return(stmts),
         _ => false,
+    }
+}
+
+fn params_sig(info: &FnInfo) -> String {
+    if info.params.is_empty() {
+        "void".to_string()
+    } else {
+        info.params
+            .iter()
+            .map(|(n, t)| format!("{} {}", t.c_name(), c_var(n)))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -244,18 +427,6 @@ fn c_escape(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| "\"\"".to_string())
 }
 
-fn params_sig(info: &FnInfo) -> String {
-    if info.params.is_empty() {
-        "void".to_string()
-    } else {
-        info.params
-            .iter()
-            .map(|(n, t)| format!("{} {}", t.c_name(), c_var(n)))
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-}
-
 impl Cg {
     fn gen_program(&mut self, prog: &[Stmt]) -> Result<String, String> {
         let mut out = String::new();
@@ -269,7 +440,12 @@ impl Cg {
             line(
                 &mut out,
                 0,
-                &format!("static {} {}({});", info.ret.c_name(), c_fn(name), params_sig(&info)),
+                &format!(
+                    "static {} {}({});",
+                    info.ret.c_name(),
+                    c_fn(name),
+                    params_sig(&info)
+                ),
             );
         }
         out.push('\n');
@@ -303,11 +479,23 @@ impl Cg {
         line(
             buf,
             0,
-            &format!("static {} {}({}) {{", info.ret.c_name(), c_fn(&f.name), params_sig(&info)),
+            &format!(
+                "static {} {}({}) {{",
+                info.ret.c_name(),
+                c_fn(&f.name),
+                params_sig(&info)
+            ),
         );
         self.scopes.push(HashMap::new());
         for (n, t) in &info.params {
-            self.declare_var(n, Var { ty: *t, mutable: false }, f.line)?;
+            self.declare_var(
+                n,
+                Var {
+                    ty: *t,
+                    mutable: false,
+                },
+                f.line,
+            )?;
         }
         let saved_ret = self.fn_ret;
         let saved_loop = self.loop_depth;
@@ -393,11 +581,57 @@ impl Cg {
 
     fn emit_stmt(&mut self, stmt: &Stmt, buf: &mut String, ind: usize) -> Result<(), String> {
         match stmt {
-            Stmt::Let { name, mutable, ty, value, line: line_no, .. } => {
+            Stmt::Let {
+                name,
+                mutable,
+                ty,
+                value,
+                line: line_no,
+                ..
+            } => {
+                // Empty array literal: element type comes from the annotation.
+                if let Expr::Array(elems) = value {
+                    if elems.is_empty() {
+                        let ct = match ty {
+                            Some(t) => {
+                                let ct = to_ctype(t)?;
+                                if ct.elem().is_none() {
+                                    return Err(format!(
+                                        "{}: `{}` is annotated as {}, which cannot be initialised with an array literal",
+                                        line_no,
+                                        name,
+                                        ct.name()
+                                    ));
+                                }
+                                ct
+                            }
+                            None => {
+                                return Err(format!(
+                                    "{}: empty array literal needs a type annotation, e.g. `[Int]`",
+                                    line_no
+                                ))
+                            }
+                        };
+                        self.declare_var(
+                            name,
+                            Var {
+                                ty: ct,
+                                mutable: *mutable,
+                            },
+                            *line_no,
+                        )?;
+                        line(
+                            buf,
+                            ind,
+                            &format!("{} {} = ram_arr_new(0);", ct.c_name(), c_var(name)),
+                        );
+                        return Ok(());
+                    }
+                }
                 let (code, vt) = self.emit_expr(value)?;
                 let final_ty = match ty {
                     Some(t) => {
-                        let ct = to_ctype(*t);
+                        let ct = to_ctype(t)?;
                         if ct != vt {
                             return Err(format!(
                                 "{}: `{}` is annotated as {} but the value has type {}",
@@ -412,9 +646,19 @@ impl Cg {
                     None => vt,
                 };
                 if final_ty == CType::Unit {
-                    return Err(format!("{}: cannot bind `{}` to a Unit value", line_no, name));
+                    return Err(format!(
+                        "{}: cannot bind `{}` to a Unit value",
+                        line_no, name
+                    ));
                 }
-                self.declare_var(name, Var { ty: final_ty, mutable: *mutable }, *line_no)?;
+                self.declare_var(
+                    name,
+                    Var {
+                        ty: final_ty,
+                        mutable: *mutable,
+                    },
+                    *line_no,
+                )?;
                 line(
                     buf,
                     ind,
@@ -427,9 +671,11 @@ impl Cg {
                 f.line, f.name
             )),
             Stmt::Expr { expr, .. } => match expr {
-                Expr::If { cond, then_body, else_branch } => {
-                    self.emit_if_stmt(cond, then_body, else_branch.as_deref(), buf, ind)
-                }
+                Expr::If {
+                    cond,
+                    then_body,
+                    else_branch,
+                } => self.emit_if_stmt(cond, then_body, else_branch.as_deref(), buf, ind),
                 Expr::Block(stmts) => {
                     line(buf, ind, "{");
                     self.scopes.push(HashMap::new());
@@ -446,7 +692,11 @@ impl Cg {
                     Ok(())
                 }
             },
-            Stmt::While { cond, body, line: line_no } => {
+            Stmt::While {
+                cond,
+                body,
+                line: line_no,
+            } => {
                 let (c, ct) = self.emit_expr(cond)?;
                 if ct != CType::Bool {
                     return Err(format!(
@@ -466,40 +716,102 @@ impl Cg {
                 line(buf, ind, "}");
                 Ok(())
             }
-            Stmt::For { var, start, end, body, line: line_no } => {
-                let (s, st) = self.emit_expr(start)?;
-                let (e, et) = self.emit_expr(end)?;
-                if st != CType::Int || et != CType::Int {
-                    return Err(format!(
-                        "{}: `for` range bounds must be Int, found {} and {}",
-                        line_no,
-                        st.name(),
-                        et.name()
-                    ));
+            Stmt::For {
+                var,
+                iter,
+                body,
+                line: line_no,
+            } => match iter {
+                ForIter::Range { start, end } => {
+                    let (s, st) = self.emit_expr(start)?;
+                    let (e, et) = self.emit_expr(end)?;
+                    if st != CType::Int || et != CType::Int {
+                        return Err(format!(
+                            "{}: `for` range bounds must be Int, found {} and {}",
+                            line_no,
+                            st.name(),
+                            et.name()
+                        ));
+                    }
+                    line(
+                        buf,
+                        ind,
+                        &format!(
+                            "for (int64_t {} = {}; {} < {}; {}++) {{",
+                            c_var(var),
+                            s,
+                            c_var(var),
+                            e,
+                            c_var(var)
+                        ),
+                    );
+                    self.scopes.push(HashMap::new());
+                    self.declare_var(
+                        var,
+                        Var {
+                            ty: CType::Int,
+                            mutable: false,
+                        },
+                        *line_no,
+                    )?;
+                    self.loop_depth += 1;
+                    for body_stmt in body {
+                        self.emit_stmt(body_stmt, buf, ind + 1)?;
+                    }
+                    self.loop_depth -= 1;
+                    self.scopes.pop();
+                    line(buf, ind, "}");
+                    Ok(())
                 }
-                line(
-                    buf,
-                    ind,
-                    &format!(
-                        "for (int64_t {} = {}; {} < {}; {}++) {{",
-                        c_var(var),
-                        s,
-                        c_var(var),
-                        e,
-                        c_var(var)
-                    ),
-                );
-                self.scopes.push(HashMap::new());
-                self.declare_var(var, Var { ty: CType::Int, mutable: false }, *line_no)?;
-                self.loop_depth += 1;
-                for body_stmt in body {
-                    self.emit_stmt(body_stmt, buf, ind + 1)?;
+                ForIter::Array(iter_expr) => {
+                    let (ac, at) = self.emit_expr(iter_expr)?;
+                    let elem = at.elem().ok_or_else(|| {
+                        format!(
+                            "{}: `for`/`prati` expects an array or a range, found {}",
+                            line_no,
+                            at.name()
+                        )
+                    })?;
+                    let atmp = self.fresh("arr");
+                    let itmp = self.fresh("i");
+                    line(buf, ind, &format!("RamArr* {} = {};", atmp, ac));
+                    line(
+                        buf,
+                        ind,
+                        &format!(
+                            "for (int64_t {} = 0; {} < {}->len; {}++) {{",
+                            itmp, itmp, atmp, itmp
+                        ),
+                    );
+                    self.scopes.push(HashMap::new());
+                    self.declare_var(
+                        var,
+                        Var {
+                            ty: elem,
+                            mutable: false,
+                        },
+                        *line_no,
+                    )?;
+                    line(
+                        buf,
+                        ind + 1,
+                        &format!(
+                            "{} {} = {};",
+                            elem.c_name(),
+                            c_var(var),
+                            load_from(elem, &atmp, &itmp)
+                        ),
+                    );
+                    self.loop_depth += 1;
+                    for body_stmt in body {
+                        self.emit_stmt(body_stmt, buf, ind + 1)?;
+                    }
+                    self.loop_depth -= 1;
+                    self.scopes.pop();
+                    line(buf, ind, "}");
+                    Ok(())
                 }
-                self.loop_depth -= 1;
-                self.scopes.pop();
-                line(buf, ind, "}");
-                Ok(())
-            }
+            },
             Stmt::Return(opt) => {
                 let ret = match self.fn_ret {
                     Some(r) => r,
@@ -510,7 +822,7 @@ impl Cg {
                         let (c, t) = self.emit_expr(e)?;
                         if ret == CType::Unit {
                             return Err(
-                                "cannot return a value from a function with no return type".into()
+                                "cannot return a value from a function with no return type".into(),
                             );
                         }
                         if t != ret {
@@ -583,7 +895,11 @@ impl Cg {
             line(buf, ind, "} else {");
             self.scopes.push(HashMap::new());
             match eb {
-                Expr::If { cond: c2, then_body: t2, else_branch: e2 } => {
+                Expr::If {
+                    cond: c2,
+                    then_body: t2,
+                    else_branch: e2,
+                } => {
                     self.emit_if_stmt(c2, t2, e2.as_deref(), buf, ind + 1)?;
                 }
                 Expr::Block(stmts) => {
@@ -618,13 +934,63 @@ impl Cg {
             }
             Expr::Bool(b) => Ok((b.to_string(), CType::Bool)),
             Expr::Str(s) => Ok((c_escape(s), CType::Str)),
-            Expr::Ident { name, line: line_no } => {
-                let v = self.lookup_var(name).ok_or_else(|| {
-                    format!("{}: undefined variable `{}`", line_no, name)
+            Expr::Array(elems) => {
+                if elems.is_empty() {
+                    return Err(
+                        "empty array literal needs a type annotation, e.g. `let a: [Int] = []`"
+                            .to_string(),
+                    );
+                }
+                let mut codes: Vec<(String, CType)> = Vec::with_capacity(elems.len());
+                let mut elem_ty: Option<CType> = None;
+                for e in elems {
+                    let (c, t) = self.emit_expr(e)?;
+                    if t == CType::Unit {
+                        return Err("array elements cannot be Unit".to_string());
+                    }
+                    match elem_ty {
+                        None => elem_ty = Some(t),
+                        Some(et) => {
+                            if et != t {
+                                return Err(format!(
+                                    "array elements must all have the same type: expected {}, found {}",
+                                    et.name(),
+                                    t.name()
+                                ));
+                            }
+                        }
+                    }
+                    codes.push((c, t));
+                }
+                let et = elem_ty.unwrap();
+                let at = CType::from_elem(et).ok_or_else(|| {
+                    format!(
+                        "arrays of {} are not supported in compiled mode yet",
+                        et.name()
+                    )
                 })?;
+                let tmp = self.fresh("arr");
+                let mut s = format!("({{ RamArr* {} = ram_arr_new({}); ", tmp, codes.len());
+                for (c, _) in &codes {
+                    s.push_str(&format!("ram_arr_push({}, {}); ", tmp, store_u64(et, c)));
+                }
+                s.push_str(&format!("{}; }})", tmp));
+                Ok((s, at))
+            }
+            Expr::Ident {
+                name,
+                line: line_no,
+            } => {
+                let v = self
+                    .lookup_var(name)
+                    .ok_or_else(|| format!("{}: undefined variable `{}`", line_no, name))?;
                 Ok((c_var(name), v.ty))
             }
-            Expr::Unary { op, expr, line: line_no } => {
+            Expr::Unary {
+                op,
+                expr,
+                line: line_no,
+            } => {
                 let (c, t) = self.emit_expr(expr)?;
                 match op {
                     UnOp::Neg => {
@@ -653,7 +1019,12 @@ impl Cg {
                     }
                 }
             }
-            Expr::Binary { op, lhs, rhs, line: line_no } => {
+            Expr::Binary {
+                op,
+                lhs,
+                rhs,
+                line: line_no,
+            } => {
                 if matches!(op, BinOp::And | BinOp::Or) {
                     let (lc, lt) = self.emit_expr(lhs)?;
                     let (rc, rt) = self.emit_expr(rhs)?;
@@ -672,11 +1043,51 @@ impl Cg {
                 let (rc, rt) = self.emit_expr(rhs)?;
                 self.binop_code(*op, lt, &lc, rt, &rc, *line_no)
             }
-            Expr::Call { name, args, line: line_no } => self.emit_call(name, args, *line_no),
-            Expr::Assign { name, op, value, line: line_no } => {
-                let var = self.lookup_var(name).ok_or_else(|| {
-                    format!("{}: undefined variable `{}`", line_no, name)
+            Expr::Call {
+                name,
+                args,
+                line: line_no,
+            } => self.emit_call(name, args, *line_no),
+            Expr::Index {
+                target,
+                index,
+                line: line_no,
+            } => {
+                let (tc, tt) = self.emit_expr(target)?;
+                let elem = tt.elem().ok_or_else(|| {
+                    format!("{}: cannot index a value of type {}", line_no, tt.name())
                 })?;
+                let (ic, it) = self.emit_expr(index)?;
+                if it != CType::Int {
+                    return Err(format!(
+                        "{}: array index must be Int, found {}",
+                        line_no,
+                        it.name()
+                    ));
+                }
+                let atmp = self.fresh("arr");
+                let itmp = self.fresh("i");
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; int64_t {} = {}; {}; }})",
+                        atmp,
+                        tc,
+                        itmp,
+                        ic,
+                        load_from(elem, &atmp, &itmp)
+                    ),
+                    elem,
+                ))
+            }
+            Expr::Assign {
+                name,
+                op,
+                value,
+                line: line_no,
+            } => {
+                let var = self
+                    .lookup_var(name)
+                    .ok_or_else(|| format!("{}: undefined variable `{}`", line_no, name))?;
                 if !var.mutable {
                     return Err(format!(
                         "{}: cannot assign to immutable variable `{}` (declare it with `let mut`/`cara`)",
@@ -686,9 +1097,7 @@ impl Cg {
                 let (vc, vt) = self.emit_expr(value)?;
                 let (rhs_code, rhs_ty) = match op {
                     None => (vc, vt),
-                    Some(bop) => {
-                        self.binop_code(*bop, var.ty, &c_var(name), vt, &vc, *line_no)?
-                    }
+                    Some(bop) => self.binop_code(*bop, var.ty, &c_var(name), vt, &vc, *line_no)?,
                 };
                 if rhs_ty != var.ty {
                     return Err(format!(
@@ -701,7 +1110,110 @@ impl Cg {
                 }
                 Ok((format!("({} = {})", c_var(name), rhs_code), var.ty))
             }
-            Expr::If { cond, then_body, else_branch } => {
+            Expr::IndexAssign {
+                name,
+                index,
+                op,
+                value,
+                line: line_no,
+            } => {
+                let var = self
+                    .lookup_var(name)
+                    .ok_or_else(|| format!("{}: undefined variable `{}`", line_no, name))?;
+                if !var.mutable {
+                    return Err(format!(
+                        "{}: cannot assign to immutable variable `{}` (declare it with `let mut`/`cara`)",
+                        line_no, name
+                    ));
+                }
+                let elem = var.ty.elem().ok_or_else(|| {
+                    format!(
+                        "{}: cannot index-assign a value of type {}",
+                        line_no,
+                        var.ty.name()
+                    )
+                })?;
+                let (ic, it) = self.emit_expr(index)?;
+                if it != CType::Int {
+                    return Err(format!(
+                        "{}: array index must be Int, found {}",
+                        line_no,
+                        it.name()
+                    ));
+                }
+                let (vc, vt) = self.emit_expr(value)?;
+                let atmp = self.fresh("arr");
+                let itmp = self.fresh("i");
+                let vtmp = self.fresh("v");
+                match op {
+                    None => {
+                        if vt != elem {
+                            return Err(format!(
+                                "{}: cannot store {} in array of {}",
+                                line_no,
+                                vt.name(),
+                                elem.name()
+                            ));
+                        }
+                        Ok((
+                            format!(
+                                "({{ RamArr* {} = {}; int64_t {} = {}; {} {} = {}; ram_arr_set({}, {}, {}); {}; }})",
+                                atmp,
+                                c_var(name),
+                                itmp,
+                                ic,
+                                elem.c_name(),
+                                vtmp,
+                                vc,
+                                atmp,
+                                itmp,
+                                store_u64(elem, &vtmp),
+                                vtmp
+                            ),
+                            elem,
+                        ))
+                    }
+                    Some(bop) => {
+                        let otmp = self.fresh("old");
+                        let load = load_from(elem, &atmp, &itmp);
+                        let (rhs, rhs_ty) =
+                            self.binop_code(*bop, elem, &otmp, vt, &vc, *line_no)?;
+                        if rhs_ty != elem {
+                            return Err(format!(
+                                "{}: cannot store {} in array of {}",
+                                line_no,
+                                rhs_ty.name(),
+                                elem.name()
+                            ));
+                        }
+                        Ok((
+                            format!(
+                                "({{ RamArr* {} = {}; int64_t {} = {}; {} {} = {}; {} {} = {}; ram_arr_set({}, {}, {}); {}; }})",
+                                atmp,
+                                c_var(name),
+                                itmp,
+                                ic,
+                                elem.c_name(),
+                                otmp,
+                                load,
+                                elem.c_name(),
+                                vtmp,
+                                rhs,
+                                atmp,
+                                itmp,
+                                store_u64(elem, &vtmp),
+                                vtmp
+                            ),
+                            elem,
+                        ))
+                    }
+                }
+            }
+            Expr::If {
+                cond,
+                then_body,
+                else_branch,
+            } => {
                 let (c, ct) = self.emit_expr(cond)?;
                 if ct != CType::Bool {
                     return Err(format!("`if` condition must be Bool, found {}", ct.name()));
@@ -744,10 +1256,7 @@ impl Cg {
                         }
                     }
                     None => Ok((
-                        format!(
-                            "({{ if ({}) {{ (void)({}); }} (void)0; }})",
-                            c, then_code
-                        ),
+                        format!("({{ if ({}) {{ (void)({}); }} (void)0; }})", c, then_code),
                         CType::Unit,
                     )),
                 }
@@ -777,7 +1286,14 @@ impl Cg {
             let (code, ty) = self.emit_expr(t)?;
             let tmp = self.fresh("blk");
             Ok((
-                format!("({{ {} {} {} = {}; {}; }})", buf, ty.c_name(), tmp, code, tmp),
+                format!(
+                    "({{ {} {} {} = {}; {}; }})",
+                    buf,
+                    ty.c_name(),
+                    tmp,
+                    code,
+                    tmp
+                ),
                 ty,
             ))
         } else {
@@ -898,7 +1414,12 @@ impl Cg {
         }
     }
 
-    fn emit_call(&mut self, name: &str, args: &[Expr], line_no: usize) -> Result<(String, CType), String> {
+    fn emit_call(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
         if !self.fns.contains_key(name) {
             if let Some(canon) = builtins::canonical(name) {
                 return self.emit_builtin(canon, args, line_no);
@@ -934,20 +1455,73 @@ impl Cg {
         Ok((format!("{}({})", c_fn(name), codes.join(", ")), info.ret))
     }
 
-    fn emit_builtin(&mut self, canon: &str, args: &[Expr], line_no: usize) -> Result<(String, CType), String> {
+    /// Resolve the first argument of `push`/`pop` to a mutable array variable.
+    fn mutable_array_var(
+        &self,
+        arg: &Expr,
+        builtin: &str,
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        let var_name = match arg {
+            Expr::Ident { name, .. } => name.clone(),
+            _ => {
+                return Err(format!(
+                    "{}: argument to `{}` must be a mutable array variable",
+                    line_no, builtin
+                ))
+            }
+        };
+        let var = self
+            .lookup_var(&var_name)
+            .ok_or_else(|| format!("{}: undefined variable `{}`", line_no, var_name))?;
+        if !var.mutable {
+            return Err(format!(
+                "{}: `{}` needs a mutable array variable (declare it with `let mut`/`cara`)",
+                line_no, builtin
+            ));
+        }
+        let elem = var.ty.elem().ok_or_else(|| {
+            format!(
+                "{}: `{}` expects an array, found {}",
+                line_no,
+                builtin,
+                var.ty.name()
+            )
+        })?;
+        Ok((var_name, elem))
+    }
+
+    fn emit_builtin(
+        &mut self,
+        canon: &str,
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
         match canon {
             "print" | "println" => {
                 let mut s = String::from("({ ");
                 for a in args {
                     let (c, t) = self.emit_expr(a)?;
                     match t {
-                        CType::Int => s.push_str(&format!("printf(\"%lld\", (long long)({})); ", c)),
-                        CType::Float => s.push_str(&format!("printf(\"%.15g\", (double)({})); ", c)),
+                        CType::Int => {
+                            s.push_str(&format!("printf(\"%lld\", (long long)({})); ", c))
+                        }
+                        CType::Float => {
+                            s.push_str(&format!("printf(\"%.15g\", (double)({})); ", c))
+                        }
                         CType::Bool => {
                             s.push_str(&format!("printf(\"%s\", ({}) ? \"true\" : \"false\"); ", c))
                         }
                         CType::Str => s.push_str(&format!("printf(\"%s\", {}); ", c)),
                         CType::Unit => s.push_str("(void)0; "),
+                        CType::ArrInt | CType::ArrFloat | CType::ArrBool | CType::ArrStr => {
+                            let helper = t.print_helper().unwrap();
+                            let tmp = self.fresh("parr");
+                            s.push_str(&format!(
+                                "{{ RamArr* {} = {}; {}({}); }} ",
+                                tmp, c, helper, tmp
+                            ));
+                        }
                     }
                 }
                 if canon == "println" {
@@ -965,14 +1539,21 @@ impl Cg {
                     ));
                 }
                 let (c, t) = self.emit_expr(&args[0])?;
-                if t != CType::Str {
-                    return Err(format!(
-                        "{}: `len`/`maap` expects a Str/vakya, found {}",
+                if t == CType::Str {
+                    Ok((format!("ram_str_len({})", c), CType::Int))
+                } else if t.elem().is_some() {
+                    let tmp = self.fresh("len");
+                    Ok((
+                        format!("({{ RamArr* {} = {}; (int64_t)({}->len); }})", tmp, c, tmp),
+                        CType::Int,
+                    ))
+                } else {
+                    Err(format!(
+                        "{}: `len`/`maap` expects a Str/vakya or an array, found {}",
                         line_no,
                         t.name()
-                    ));
+                    ))
                 }
-                Ok((format!("ram_str_len({})", c), CType::Int))
             }
             "abs" => {
                 if args.len() != 1 {
@@ -1025,6 +1606,72 @@ impl Cg {
                         other.name()
                     )),
                 }
+            }
+            "push" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `push`/`yojay` expects 2 arguments (array, value), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (var_name, elem) = self.mutable_array_var(&args[0], "push/yojay", line_no)?;
+                let (vc, vt) = self.emit_expr(&args[1])?;
+                if vt != elem {
+                    return Err(format!(
+                        "{}: cannot push {} into array of {}",
+                        line_no,
+                        vt.name(),
+                        elem.name()
+                    ));
+                }
+                let atmp = self.fresh("arr");
+                let vtmp = self.fresh("val");
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; {} {} = {}; ram_arr_push({}, {}); (void)0; }})",
+                        atmp,
+                        c_var(&var_name),
+                        elem.c_name(),
+                        vtmp,
+                        vc,
+                        atmp,
+                        store_u64(elem, &vtmp)
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "pop" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `pop`/`apanay` expects 1 argument (array), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (var_name, elem) = self.mutable_array_var(&args[0], "pop/apanay", line_no)?;
+                let atmp = self.fresh("arr");
+                let vtmp = self.fresh("val");
+                let popped = format!("ram_arr_pop({})", atmp);
+                let convert = match elem {
+                    CType::Int => format!("((int64_t){})", popped),
+                    CType::Float => format!("ram_u2f({})", popped),
+                    CType::Bool => format!("({} != 0)", popped),
+                    CType::Str => format!("((const char*)(uintptr_t){})", popped),
+                    _ => unreachable!(),
+                };
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; {} {} = {}; {}; }})",
+                        atmp,
+                        c_var(&var_name),
+                        elem.c_name(),
+                        vtmp,
+                        convert,
+                        vtmp
+                    ),
+                    elem,
+                ))
             }
             _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),
         }

@@ -74,7 +74,11 @@ impl Parser {
         if self.eat(&Tok::Semi) {
             return Ok(());
         }
-        let prev_line = if self.pos > 0 { self.toks[self.pos - 1].line } else { 0 };
+        let prev_line = if self.pos > 0 {
+            self.toks[self.pos - 1].line
+        } else {
+            0
+        };
         let next = self.peek();
         if next.line > prev_line || matches!(next.kind, Tok::RBrace | Tok::Eof) {
             Ok(())
@@ -104,11 +108,21 @@ impl Parser {
 
     /// True when the next token starts on a line after the previous token.
     fn at_line_end(&self) -> bool {
-        let prev_line = if self.pos > 0 { self.toks[self.pos - 1].line } else { 0 };
+        let prev_line = if self.pos > 0 {
+            self.toks[self.pos - 1].line
+        } else {
+            0
+        };
         self.peek().line > prev_line
     }
 
     fn parse_type(&mut self) -> Result<Type, String> {
+        if self.is(&Tok::LBracket) {
+            self.advance();
+            let inner = self.parse_type()?;
+            self.expect(&Tok::RBracket, "`]`")?;
+            return Ok(Type::Array(Box::new(inner)));
+        }
         let t = self.peek().clone();
         let ty = match t.kind {
             Tok::TyInt => Type::Int,
@@ -226,7 +240,13 @@ impl Parser {
             None
         };
         let body = self.parse_block()?;
-        Ok(FnDef { name, params, ret, body, line })
+        Ok(FnDef {
+            name,
+            params,
+            ret,
+            body,
+            line,
+        })
     }
 
     fn parse_let(&mut self, mutable: bool, line: usize) -> Result<Stmt, String> {
@@ -239,7 +259,13 @@ impl Parser {
         self.expect(&Tok::Eq, "`=`")?;
         let value = self.parse_expr()?;
         self.stmt_end()?;
-        Ok(Stmt::Let { name, mutable, ty, value, line })
+        Ok(Stmt::Let {
+            name,
+            mutable,
+            ty,
+            value,
+            line,
+        })
     }
 
     fn parse_while(&mut self, line: usize) -> Result<Stmt, String> {
@@ -251,11 +277,21 @@ impl Parser {
     fn parse_for(&mut self, line: usize) -> Result<Stmt, String> {
         let var = self.expect_ident("loop variable name")?;
         self.expect(&Tok::In, "`in`")?;
-        let start = self.parse_expr()?;
-        self.expect(&Tok::DotDot, "`..`")?;
-        let end = self.parse_expr()?;
+        let first = self.parse_expr()?;
+        let iter = if self.eat(&Tok::DotDot) {
+            let end = self.parse_expr()?;
+            ForIter::Range { start: first, end }
+        } else {
+            // `for x in array` (an array expression, not a range)
+            ForIter::Array(first)
+        };
         let body = self.parse_block()?;
-        Ok(Stmt::For { var, start, end, body, line })
+        Ok(Stmt::For {
+            var,
+            iter,
+            body,
+            line,
+        })
     }
 
     fn parse_block(&mut self) -> Result<Vec<Stmt>, String> {
@@ -299,6 +335,16 @@ impl Parser {
                     value: Box::new(value),
                     line: t.line,
                 }),
+                Expr::Index { target, index, .. } => match *target {
+                    Expr::Ident { name, .. } => Ok(Expr::IndexAssign {
+                        name,
+                        index,
+                        op,
+                        value: Box::new(value),
+                        line: t.line,
+                    }),
+                    _ => Err(format!("{}:{}: invalid assignment target", t.line, t.col)),
+                },
                 _ => Err(format!("{}:{}: invalid assignment target", t.line, t.col)),
             }
         } else {
@@ -359,7 +405,12 @@ impl Parser {
         if let Some(op) = op {
             self.advance();
             let rhs = self.parse_add()?;
-            Ok(Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs), line: t.line })
+            Ok(Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                line: t.line,
+            })
         } else {
             Ok(lhs)
         }
@@ -376,7 +427,12 @@ impl Parser {
             };
             self.advance();
             let rhs = self.parse_mul()?;
-            lhs = Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs), line: t.line };
+            lhs = Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                line: t.line,
+            };
         }
         Ok(lhs)
     }
@@ -393,7 +449,12 @@ impl Parser {
             };
             self.advance();
             let rhs = self.parse_unary()?;
-            lhs = Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs), line: t.line };
+            lhs = Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                line: t.line,
+            };
         }
         Ok(lhs)
     }
@@ -404,15 +465,40 @@ impl Parser {
             Tok::Minus => {
                 self.advance();
                 let e = self.parse_unary()?;
-                Ok(Expr::Unary { op: UnOp::Neg, expr: Box::new(e), line: t.line })
+                Ok(Expr::Unary {
+                    op: UnOp::Neg,
+                    expr: Box::new(e),
+                    line: t.line,
+                })
             }
             Tok::Bang => {
                 self.advance();
                 let e = self.parse_unary()?;
-                Ok(Expr::Unary { op: UnOp::Not, expr: Box::new(e), line: t.line })
+                Ok(Expr::Unary {
+                    op: UnOp::Not,
+                    expr: Box::new(e),
+                    line: t.line,
+                })
             }
-            _ => self.parse_primary(),
+            _ => self.parse_postfix(),
         }
+    }
+
+    /// Postfix indexing: `expr[index]` (also allows `f(x)[i]`, `[1,2][0]`, ...).
+    fn parse_postfix(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_primary()?;
+        while self.is(&Tok::LBracket) {
+            let t = self.peek().clone();
+            self.advance();
+            let index = self.parse_expr()?;
+            self.expect(&Tok::RBracket, "`]`")?;
+            expr = Expr::Index {
+                target: Box::new(expr),
+                index: Box::new(index),
+                line: t.line,
+            };
+        }
+        Ok(expr)
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
@@ -452,7 +538,11 @@ impl Parser {
                         }
                     }
                     self.expect(&Tok::RParen, "`)`")?;
-                    Ok(Expr::Call { name, args, line: t.line })
+                    Ok(Expr::Call {
+                        name,
+                        args,
+                        line: t.line,
+                    })
                 } else {
                     Ok(Expr::Ident { name, line: t.line })
                 }
@@ -471,7 +561,28 @@ impl Parser {
                 let body = self.parse_block()?;
                 Ok(Expr::Block(body))
             }
-            _ => self.err(&format!("expected an expression, found {}", describe(&t.kind))),
+            Tok::LBracket => {
+                self.advance();
+                let mut elems = Vec::new();
+                if !self.is(&Tok::RBracket) {
+                    loop {
+                        elems.push(self.parse_expr()?);
+                        if self.eat(&Tok::Comma) {
+                            if self.is(&Tok::RBracket) {
+                                break; // trailing comma allowed
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect(&Tok::RBracket, "`]`")?;
+                Ok(Expr::Array(elems))
+            }
+            _ => self.err(&format!(
+                "expected an expression, found {}",
+                describe(&t.kind)
+            )),
         }
     }
 
@@ -489,6 +600,10 @@ impl Parser {
         } else {
             None
         };
-        Ok(Expr::If { cond: Box::new(cond), then_body, else_branch })
+        Ok(Expr::If {
+            cond: Box::new(cond),
+            then_body,
+            else_branch,
+        })
     }
 }

@@ -1,0 +1,57 @@
+// RAM arrays — pure English (identical output to arrays.ram)
+
+fn sum(xs: [Int]) -> Int {
+    let mut total = 0
+    for x in xs {
+        total = total + x
+    }
+    return total
+}
+
+fn fsum(xs: [Float]) -> Float {
+    let mut total = 0.0
+    for x in xs {
+        total = total + x
+    }
+    return total
+}
+
+let mut nums = [3, 1, 4, 1, 5, 9, 2, 6]
+println("nums = ", nums)
+println("len = ", len(nums))
+println("sum = ", sum(nums))
+println("nums[2] = ", nums[2])
+
+nums[1] = 10
+nums[2] += 6
+println("after updates = ", nums)
+
+push(nums, 7)
+println("push 7 -> ", nums)
+let last = pop(nums)
+println("pop -> ", last, ", now ", nums)
+
+let mut names = ["ram", "sita", "lakshmana"]
+for n in names {
+    println("name: ", n)
+}
+names[0] = "Rama"
+println(names)
+
+let mut weights: [Float] = []
+push(weights, 1.5)
+push(weights, 2.25)
+push(weights, 0.5)
+println("weights = ", weights, " total = ", fsum(weights))
+
+let mut flags: [Bool] = [true, false, true]
+push(flags, false)
+println("flags = ", flags)
+let dropped = pop(flags)
+println("popped = ", dropped, ", now ", flags)
+
+let mut matrix_line: [Int] = []
+for i in 0..5 {
+    push(matrix_line, i * i)
+}
+println("squares = ", matrix_line)

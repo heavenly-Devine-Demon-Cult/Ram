@@ -3,13 +3,24 @@
 //!
 //! The interpreter performs runtime checks that mirror the static rules of the
 //! C backend: annotated types, function parameter/return types, immutable
-//! bindings and assignment types. Programs that pass `ram build` and `ram run`
-//! behave identically for all inputs.
+//! bindings, assignment types and array element types. Programs that pass
+//! `ram build` and `ram run` behave identically for all inputs.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::builtins;
+
+/// Heap array value. Arrays are reference values: assigning or passing an array
+/// shares the same underlying storage (like a handle), while the binding itself
+/// is immutable unless declared `cara` / `let mut`.
+#[derive(Debug, Clone)]
+pub struct ArrVal {
+    pub elem: Type,
+    pub items: Vec<Value>,
+}
 
 #[derive(Clone, Debug)]
 pub enum Value {
@@ -18,6 +29,7 @@ pub enum Value {
     Bool(bool),
     Str(String),
     Unit,
+    Array(Rc<RefCell<ArrVal>>),
 }
 
 impl Value {
@@ -28,6 +40,11 @@ impl Value {
             Value::Bool(b) => b.to_string(),
             Value::Str(s) => s.clone(),
             Value::Unit => "()".to_string(),
+            Value::Array(a) => {
+                let b = a.borrow();
+                let parts: Vec<String> = b.items.iter().map(|v| v.display()).collect();
+                format!("[{}]", parts.join(", "))
+            }
         }
     }
 
@@ -38,21 +55,23 @@ impl Value {
             Value::Bool(_) => Type::Bool,
             Value::Str(_) => Type::Str,
             Value::Unit => Type::Unit,
+            Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
         }
     }
 
-    fn ty_name(&self) -> &'static str {
-        type_name(self.type_of())
+    fn ty_name(&self) -> String {
+        type_name(&self.type_of())
     }
 }
 
-pub fn type_name(t: Type) -> &'static str {
+pub fn type_name(t: &Type) -> String {
     match t {
-        Type::Int => "Int",
-        Type::Float => "Float",
-        Type::Bool => "Bool",
-        Type::Str => "Str",
-        Type::Unit => "Unit",
+        Type::Int => "Int".to_string(),
+        Type::Float => "Float".to_string(),
+        Type::Bool => "Bool".to_string(),
+        Type::Str => "Str".to_string(),
+        Type::Unit => "Unit".to_string(),
+        Type::Array(inner) => format!("[{}]", type_name(inner)),
     }
 }
 
@@ -94,7 +113,11 @@ pub fn run(prog: &[Stmt]) -> Result<(), String> {
             fns.insert(f.name.as_str(), f);
         }
     }
-    let mut it = Interp { fns, scopes: vec![HashMap::new()], depth: 0 };
+    let mut it = Interp {
+        fns,
+        scopes: vec![HashMap::new()],
+        depth: 0,
+    };
     for s in prog {
         if matches!(s, Stmt::Fn(_)) {
             continue;
@@ -148,13 +171,14 @@ impl<'a> Interp<'a> {
                         line, name
                     ));
                 }
-                if value.type_of() != b.ty {
+                let vty = value.type_of();
+                if vty != b.ty {
                     return err(format!(
                         "{}: cannot assign {} to variable `{}` of type {}",
                         line,
-                        value.ty_name(),
+                        type_name(&vty),
                         name,
-                        type_name(b.ty)
+                        type_name(&b.ty)
                     ));
                 }
                 b.value = value;
@@ -167,8 +191,36 @@ impl<'a> Interp<'a> {
     // Executes a statement discarding any value.
     fn exec_stmt(&mut self, stmt: &Stmt) -> Result<(), EvalErr> {
         match stmt {
-            Stmt::Let { name, mutable, ty, value, line } => {
-                let v = self.eval(value)?;
+            Stmt::Let {
+                name,
+                mutable,
+                ty,
+                value,
+                line,
+            } => {
+                // Empty array literal takes its element type from the annotation.
+                let v = if let Expr::Array(elems) = value {
+                    if elems.is_empty() {
+                        match ty {
+                            Some(Type::Array(inner)) => {
+                                Value::Array(Rc::new(RefCell::new(ArrVal {
+                                    elem: inner.as_ref().clone(),
+                                    items: Vec::new(),
+                                })))
+                            }
+                            _ => {
+                                return err(format!(
+                                    "{}: empty array literal needs a type annotation, e.g. `[Int]`",
+                                    line
+                                ))
+                            }
+                        }
+                    } else {
+                        self.eval(value)?
+                    }
+                } else {
+                    self.eval(value)?
+                };
                 if matches!(v, Value::Unit) {
                     return err(format!("{}: cannot bind `{}` to a Unit value", line, name));
                 }
@@ -179,12 +231,13 @@ impl<'a> Interp<'a> {
                             "{}: `{}` is annotated as {} but the value has type {}",
                             line,
                             name,
-                            type_name(*t),
+                            type_name(t),
                             v.ty_name()
                         ));
                     }
                 }
-                self.declare(name.clone(), v, *mutable, ty.unwrap_or(inferred), *line)
+                let bind_ty = ty.clone().unwrap_or(inferred);
+                self.declare(name.clone(), v, *mutable, bind_ty, *line)
             }
             Stmt::Fn(_) => Ok(()), // hoisted already
             Stmt::Expr { expr, .. } => {
@@ -218,42 +271,100 @@ impl<'a> Interp<'a> {
                 }
                 Ok(())
             }
-            Stmt::For { var, start, end, body, line } => {
-                let s = self.eval(start)?;
-                let e = self.eval(end)?;
-                let (s, e) = match (s, e) {
-                    (Value::Int(a), Value::Int(b)) => (a, b),
-                    (a, b) => {
-                        return err(format!(
-                            "{}: `for` range bounds must be Int, found {} and {}",
-                            line,
-                            a.ty_name(),
-                            b.ty_name()
-                        ))
+            Stmt::For {
+                var,
+                iter,
+                body,
+                line,
+            } => {
+                match iter {
+                    ForIter::Range { start, end } => {
+                        let s = self.eval(start)?;
+                        let e = self.eval(end)?;
+                        let (s, e) = match (s, e) {
+                            (Value::Int(a), Value::Int(b)) => (a, b),
+                            (a, b) => {
+                                return err(format!(
+                                    "{}: `for` range bounds must be Int, found {} and {}",
+                                    line,
+                                    a.ty_name(),
+                                    b.ty_name()
+                                ))
+                            }
+                        };
+                        let mut i = s;
+                        while i < e {
+                            let mut scope = HashMap::new();
+                            scope.insert(
+                                var.clone(),
+                                Binding {
+                                    value: Value::Int(i),
+                                    mutable: false,
+                                    ty: Type::Int,
+                                },
+                            );
+                            self.scopes.push(scope);
+                            let r = self.exec_block(body, false);
+                            self.scopes.pop();
+                            match r {
+                                Ok(_) => {}
+                                Err(EvalErr::Break) => break,
+                                Err(EvalErr::Continue) => {}
+                                Err(e) => return Err(e),
+                            }
+                            match i.checked_add(1) {
+                                Some(n) => i = n,
+                                None => break,
+                            }
+                        }
+                        Ok(())
                     }
-                };
-                let mut i = s;
-                while i < e {
-                    let mut scope = HashMap::new();
-                    scope.insert(
-                        var.clone(),
-                        Binding { value: Value::Int(i), mutable: false, ty: Type::Int },
-                    );
-                    self.scopes.push(scope);
-                    let r = self.exec_block(body, false);
-                    self.scopes.pop();
-                    match r {
-                        Ok(_) => {}
-                        Err(EvalErr::Break) => break,
-                        Err(EvalErr::Continue) => {}
-                        Err(e) => return Err(e),
-                    }
-                    match i.checked_add(1) {
-                        Some(n) => i = n,
-                        None => break,
+                    ForIter::Array(iter_expr) => {
+                        let arr = match self.eval(iter_expr)? {
+                            Value::Array(a) => a,
+                            other => {
+                                return err(format!(
+                                    "{}: `for`/`prati` expects an array or a range, found {}",
+                                    line,
+                                    other.ty_name()
+                                ))
+                            }
+                        };
+                        let elem_ty = { arr.borrow().elem.clone() };
+                        let mut idx: usize = 0;
+                        loop {
+                            // Re-read the length every iteration (live semantics,
+                            // identical to the native backend's loop condition).
+                            let item = {
+                                let b = arr.borrow();
+                                if idx >= b.items.len() {
+                                    break;
+                                }
+                                b.items[idx].clone()
+                            };
+                            let mut scope = HashMap::new();
+                            scope.insert(
+                                var.clone(),
+                                Binding {
+                                    value: item,
+                                    mutable: false,
+                                    ty: elem_ty.clone(),
+                                },
+                            );
+                            self.scopes.push(scope);
+                            let r = self.exec_block(body, false);
+                            self.scopes.pop();
+                            match r {
+                                Ok(_) => {}
+                                Err(EvalErr::Break) => break,
+                                Err(EvalErr::Continue) => {}
+                                Err(e) => return Err(e),
+                            }
+                            idx += 1;
+                        }
+                        Ok(())
                     }
                 }
-                Ok(())
             }
             Stmt::Return(opt) => {
                 let v = match opt {
@@ -303,6 +414,39 @@ impl<'a> Interp<'a> {
             Expr::Float(v) => Ok(Value::Float(*v)),
             Expr::Bool(v) => Ok(Value::Bool(*v)),
             Expr::Str(s) => Ok(Value::Str(s.clone())),
+            Expr::Array(elems) => {
+                if elems.is_empty() {
+                    return err("empty array literal needs a type annotation, e.g. `[Int]`");
+                }
+                let mut vals = Vec::with_capacity(elems.len());
+                let mut elem: Option<Type> = None;
+                for e in elems {
+                    let v = self.eval(e)?;
+                    let t = v.type_of();
+                    match &elem {
+                        None => {
+                            if t == Type::Unit {
+                                return err("array elements cannot be Unit");
+                            }
+                            elem = Some(t);
+                        }
+                        Some(et) => {
+                            if *et != t {
+                                return err(format!(
+                                    "array elements must all have the same type: expected {}, found {}",
+                                    type_name(et),
+                                    type_name(&t)
+                                ));
+                            }
+                        }
+                    }
+                    vals.push(v);
+                }
+                Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                    elem: elem.unwrap(),
+                    items: vals,
+                }))))
+            }
             Expr::Ident { name, line } => Ok(self.lookup(name, *line)?.value),
             Expr::Unary { op, expr, line } => {
                 let v = self.eval(expr)?;
@@ -358,13 +502,92 @@ impl<'a> Interp<'a> {
                 apply_binary(*op, l, r, *line)
             }
             Expr::Call { name, args, line } => {
+                // `push`/`pop` mutate their array in place; the array must be
+                // held in a mutable variable.
+                let canon = if self.fns.contains_key(name.as_str()) {
+                    None
+                } else {
+                    builtins::canonical(name)
+                };
+                if matches!(canon, Some("push") | Some("pop")) {
+                    match args.first() {
+                        Some(Expr::Ident {
+                            name: var,
+                            line: vline,
+                        }) => {
+                            let b = self.lookup(var, *vline)?;
+                            if !b.mutable {
+                                return err(format!(
+                                    "{}: `push`/`pop` need a mutable array variable (declare it with `let mut`/`cara`)",
+                                    line
+                                ));
+                            }
+                            if !matches!(b.value, Value::Array(_)) {
+                                return err(format!(
+                                    "{}: `push`/`pop` expect an array, found {}",
+                                    line,
+                                    b.value.ty_name()
+                                ));
+                            }
+                        }
+                        _ => {
+                            return err(format!(
+                                "{}: first argument to `push`/`pop` must be an array variable",
+                                line
+                            ))
+                        }
+                    }
+                }
                 let mut vals = Vec::with_capacity(args.len());
                 for a in args {
                     vals.push(self.eval(a)?);
                 }
                 self.call(name, vals, *line)
             }
-            Expr::Assign { name, op, value, line } => {
+            Expr::Index {
+                target,
+                index,
+                line,
+            } => {
+                let arr = self.eval(target)?;
+                let idx = self.eval(index)?;
+                let a = match arr {
+                    Value::Array(a) => a,
+                    other => {
+                        return err(format!(
+                            "{}: cannot index a value of type {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let i = match idx {
+                    Value::Int(i) => i,
+                    other => {
+                        return err(format!(
+                            "{}: array index must be Int, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let b = a.borrow();
+                if i < 0 || (i as usize) >= b.items.len() {
+                    return err(format!(
+                        "{}: index out of bounds: index {}, length {}",
+                        line,
+                        i,
+                        b.items.len()
+                    ));
+                }
+                Ok(b.items[i as usize].clone())
+            }
+            Expr::Assign {
+                name,
+                op,
+                value,
+                line,
+            } => {
                 let old = self.lookup(name, *line)?;
                 let newv = match op {
                     None => self.eval(value)?,
@@ -376,7 +599,83 @@ impl<'a> Interp<'a> {
                 self.assign(name, newv.clone(), *line)?;
                 Ok(newv)
             }
-            Expr::If { cond, then_body, else_branch } => {
+            Expr::IndexAssign {
+                name,
+                index,
+                op,
+                value,
+                line,
+            } => {
+                let binding = self.lookup(name, *line)?;
+                if !binding.mutable {
+                    return err(format!(
+                        "{}: cannot assign to immutable variable `{}` (declare it with `let mut`/`cara`)",
+                        line, name
+                    ));
+                }
+                let arr = match binding.value {
+                    Value::Array(a) => a,
+                    other => {
+                        return err(format!(
+                            "{}: cannot index-assign a value of type {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let iv = self.eval(index)?;
+                let i = match iv {
+                    Value::Int(i) => i,
+                    other => {
+                        return err(format!(
+                            "{}: array index must be Int, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let (len, old, elem_ty) = {
+                    let b = arr.borrow();
+                    let old = if i >= 0 && (i as usize) < b.items.len() {
+                        Some(b.items[i as usize].clone())
+                    } else {
+                        None
+                    };
+                    (b.items.len(), old, b.elem.clone())
+                };
+                let old = match old {
+                    Some(v) => v,
+                    None => {
+                        return err(format!(
+                            "{}: index out of bounds: index {}, length {}",
+                            line, i, len
+                        ))
+                    }
+                };
+                let newv = match op {
+                    None => self.eval(value)?,
+                    Some(bop) => {
+                        let rhs = self.eval(value)?;
+                        apply_binary(*bop, old, rhs, *line)?
+                    }
+                };
+                let nty = newv.type_of();
+                if nty != elem_ty {
+                    return err(format!(
+                        "{}: cannot store {} in array of {}",
+                        line,
+                        type_name(&nty),
+                        type_name(&elem_ty)
+                    ));
+                }
+                arr.borrow_mut().items[i as usize] = newv.clone();
+                Ok(newv)
+            }
+            Expr::If {
+                cond,
+                then_body,
+                else_branch,
+            } => {
                 let c = self.eval(cond)?;
                 match c {
                     Value::Bool(true) => self.exec_block(then_body, true),
@@ -384,7 +683,10 @@ impl<'a> Interp<'a> {
                         Some(e) => self.eval(e),
                         None => Ok(Value::Unit),
                     },
-                    other => err(format!("`if` condition must be Bool, found {}", other.ty_name())),
+                    other => err(format!(
+                        "`if` condition must be Bool, found {}",
+                        other.ty_name()
+                    )),
                 }
             }
             Expr::Block(stmts) => self.exec_block(stmts, true),
@@ -392,8 +694,8 @@ impl<'a> Interp<'a> {
     }
 
     fn call(&mut self, name: &str, args: Vec<Value>, line: usize) -> EvalResult {
-        // Builtins (user functions may shadow them). Both English and Sanskrit
-        // spellings resolve to the same canonical builtin.
+        // Builtins (user functions may shadow them). English, Sanskrit ASCII,
+        // IAST and Devanagari spellings resolve to the same canonical builtin.
         let canon = if self.fns.contains_key(name) {
             None
         } else {
@@ -423,8 +725,9 @@ impl<'a> Interp<'a> {
                     }
                     return match &args[0] {
                         Value::Str(s) => Ok(Value::Int(s.chars().count() as i64)),
+                        Value::Array(a) => Ok(Value::Int(a.borrow().items.len() as i64)),
                         other => err(format!(
-                            "{}: `len`/`maap` expects a Str/vakya, found {}",
+                            "{}: `len`/`maap` expects a Str/vakya or an array, found {}",
                             line,
                             other.ty_name()
                         )),
@@ -466,6 +769,56 @@ impl<'a> Interp<'a> {
                         )),
                     };
                 }
+                "push" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `push`/`yojay` expects 2 arguments (array, value), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Array(a) => {
+                            let elem_ty = a.borrow().elem.clone();
+                            let vty = args[1].type_of();
+                            if vty != elem_ty {
+                                return err(format!(
+                                    "{}: cannot push {} into array of {}",
+                                    line,
+                                    type_name(&vty),
+                                    type_name(&elem_ty)
+                                ));
+                            }
+                            a.borrow_mut().items.push(args[1].clone());
+                            Ok(Value::Unit)
+                        }
+                        other => err(format!(
+                            "{}: `push`/`yojay` expects an array, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "pop" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `pop`/`apanay` expects 1 argument (array), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Array(a) => match a.borrow_mut().items.pop() {
+                            Some(v) => Ok(v),
+                            None => err(format!("{}: `pop`/`apanay` from empty array", line)),
+                        },
+                        other => err(format!(
+                            "{}: `pop`/`apanay` expects an array, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
                 _ => {}
             }
         }
@@ -488,23 +841,31 @@ impl<'a> Interp<'a> {
         }
         let mut scope = HashMap::new();
         for (p, a) in f.params.iter().zip(args) {
-            let ty = match p.ty {
+            let ty = match &p.ty {
                 Some(t) => {
-                    if a.type_of() != t {
+                    let at = a.type_of();
+                    if at != *t {
                         return err(format!(
                             "{}: argument of type {} passed to parameter `{}` of function `{}`, which expects {}",
                             line,
-                            a.ty_name(),
+                            type_name(&at),
                             p.name,
                             name,
                             type_name(t)
                         ));
                     }
-                    t
+                    t.clone()
                 }
                 None => a.type_of(),
             };
-            scope.insert(p.name.clone(), Binding { value: a, mutable: false, ty });
+            scope.insert(
+                p.name.clone(),
+                Binding {
+                    value: a,
+                    mutable: false,
+                    ty,
+                },
+            );
         }
         self.scopes.push(scope);
         self.depth += 1;
@@ -515,17 +876,20 @@ impl<'a> Interp<'a> {
             Ok(v) => v,
             Err(EvalErr::Return(v)) => v,
             Err(EvalErr::Break) => return err(format!("{}: `break` outside of a loop", line)),
-            Err(EvalErr::Continue) => return err(format!("{}: `continue` outside of a loop", line)),
+            Err(EvalErr::Continue) => {
+                return err(format!("{}: `continue` outside of a loop", line))
+            }
             Err(EvalErr::Error(e)) => return Err(EvalErr::Error(e)),
         };
-        let expected_ret = f.ret.unwrap_or(Type::Unit);
-        if got.type_of() != expected_ret {
+        let expected_ret = f.ret.clone().unwrap_or(Type::Unit);
+        let got_ty = got.type_of();
+        if got_ty != expected_ret {
             return err(format!(
                 "{}: function `{}` returns {} but produced {}",
                 line,
                 name,
-                type_name(expected_ret),
-                got.ty_name()
+                type_name(&expected_ret),
+                type_name(&got_ty)
             ));
         }
         Ok(got)
