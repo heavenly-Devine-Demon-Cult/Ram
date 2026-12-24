@@ -1353,6 +1353,190 @@ impl<'a> Interp<'a> {
                         )),
                     };
                 }
+                "split" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `split`/`vibhaj` expects 2 arguments (string, separator), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let s = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `split`/`vibhaj` expects a Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let sep = match &args[1] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `split`/`vibhaj` expects a Str separator, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let pieces: Vec<String> = if sep.is_empty() {
+                        s.chars().map(|c| c.to_string()).collect()
+                    } else {
+                        s.split(sep.as_str()).map(|p| p.to_string()).collect()
+                    };
+                    let items: Vec<Value> = pieces.into_iter().map(Value::Str).collect();
+                    return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                        elem: Type::Str,
+                        items,
+                    }))));
+                }
+                "join" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `join`/`sanyojay` expects 2 arguments (array of Str, separator), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let pieces: Vec<String> = match &args[0] {
+                        Value::Array(a) if a.borrow().elem == Type::Str => a
+                            .borrow()
+                            .items
+                            .iter()
+                            .map(|v| match v {
+                                Value::Str(s) => s.clone(),
+                                _ => String::new(),
+                            })
+                            .collect(),
+                        other => {
+                            return err(format!(
+                                "{}: `join`/`sanyojay` expects an array of Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let sep = match &args[1] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `join`/`sanyojay` expects a Str separator, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    return Ok(Value::Str(pieces.join(&sep)));
+                }
+                "trim" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `trim`/`shodhay` expects 1 argument (string), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(s) => Ok(Value::Str(
+                            s.trim_matches(|c: char| c.is_ascii_whitespace())
+                                .to_string(),
+                        )),
+                        other => err(format!(
+                            "{}: `trim`/`shodhay` expects a Str, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "contains" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `contains`/`antargata` expects 2 arguments (string, substring), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match (&args[0], &args[1]) {
+                        (Value::Str(s), Value::Str(sub)) => {
+                            Ok(Value::Bool(s.contains(sub.as_str())))
+                        }
+                        (a, b) => {
+                            let bad = if !matches!(a, Value::Str(_)) { a } else { b };
+                            err(format!(
+                                "{}: `contains`/`antargata` expects Str arguments, found {}",
+                                line,
+                                bad.ty_name()
+                            ))
+                        }
+                    };
+                }
+                "replace" => {
+                    if args.len() != 3 {
+                        return err(format!(
+                            "{}: `replace`/`parivartay` expects 3 arguments (string, old, new), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let s = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `replace`/`parivartay` expects a Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let old = match &args[1] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `replace`/`parivartay` expects a Str to replace, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let neu = match &args[2] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `replace`/`parivartay` expects a replacement Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    return Ok(Value::Str(s.replace(old.as_str(), neu.as_str())));
+                }
+                "index_of" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `index_of`/`suchi` expects 2 arguments (string, substring), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match (&args[0], &args[1]) {
+                        (Value::Str(s), Value::Str(sub)) => {
+                            Ok(Value::Int(match s.find(sub.as_str()) {
+                                Some(byte_idx) => s[..byte_idx].chars().count() as i64,
+                                None => -1,
+                            }))
+                        }
+                        (a, b) => {
+                            let bad = if !matches!(a, Value::Str(_)) { a } else { b };
+                            err(format!(
+                                "{}: `index_of`/`suchi` expects Str arguments, found {}",
+                                line,
+                                bad.ty_name()
+                            ))
+                        }
+                    };
+                }
                 _ => {}
             }
         }

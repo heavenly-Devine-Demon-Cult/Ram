@@ -408,6 +408,90 @@ static const char* ram_str_slice(const char* s, int64_t start, int64_t end) {
     return r;
 }
 
+/* ---- string helpers: trim, contains, replace, index_of ---- */
+static const char* ram_str_dup_range(const char* p, size_t n) {
+    char* r = (char*)malloc(n + 1);
+    if (!r) ram_fatal("out of memory");
+    memcpy(r, p, n);
+    r[n] = '\0';
+    return r;
+}
+
+static const char* ram_str_trim(const char* s) {
+    const char* a = s;
+    while (*a && ram_is_space(*a)) a++;
+    const char* b = s + strlen(s);
+    while (b > a && ram_is_space(b[-1])) b--;
+    return ram_str_dup_range(a, (size_t)(b - a));
+}
+
+static bool ram_str_contains(const char* s, const char* sub) {
+    return strstr(s, sub) != NULL;
+}
+
+/* Code-point index of the first occurrence of `sub`, or -1. */
+static int64_t ram_str_index_of(const char* s, const char* sub) {
+    const char* hit = strstr(s, sub);
+    if (!hit) return -1;
+    int64_t idx = 0;
+    const unsigned char* p = (const unsigned char*)s;
+    const unsigned char* end = (const unsigned char*)hit;
+    while (p < end) {
+        if ((*p & 0xC0) != 0x80) idx++;
+        p++;
+    }
+    return idx;
+}
+
+static const char* ram_str_replace(const char* s, const char* old, const char* neu) {
+    size_t slen = strlen(s), olen = strlen(old), nlen = strlen(neu);
+    if (olen == 0) {
+        int64_t cps = ram_str_len(s);
+        size_t total = slen + (size_t)(cps + 1) * nlen;
+        char* r = (char*)malloc(total + 1);
+        if (!r) ram_fatal("out of memory");
+        size_t pos = 0;
+        for (size_t i = 0; i < slen; ) {
+            memcpy(r + pos, neu, nlen);
+            pos += nlen;
+            size_t j = i + 1;
+            while (j < slen && ((unsigned char)s[j] & 0xC0) == 0x80) j++;
+            memcpy(r + pos, s + i, j - i);
+            pos += j - i;
+            i = j;
+        }
+        memcpy(r + pos, neu, nlen);
+        pos += nlen;
+        r[pos] = '\0';
+        return r;
+    }
+    size_t occ = 0;
+    const char* p = s;
+    while ((p = strstr(p, old)) != NULL) {
+        occ++;
+        p += olen;
+    }
+    size_t total = slen + occ * nlen - occ * olen;
+    char* r = (char*)malloc(total + 1);
+    if (!r) ram_fatal("out of memory");
+    size_t pos = 0;
+    p = s;
+    for (size_t k = 0; k < occ; k++) {
+        const char* hit = strstr(p, old);
+        size_t seg = (size_t)(hit - p);
+        memcpy(r + pos, p, seg);
+        pos += seg;
+        memcpy(r + pos, neu, nlen);
+        pos += nlen;
+        p = hit + olen;
+    }
+    size_t tail = strlen(p);
+    memcpy(r + pos, p, tail);
+    pos += tail;
+    r[pos] = '\0';
+    return r;
+}
+
 static int64_t ram_div(int64_t a, int64_t b, int is_mod) {
     if (b == 0) ram_fatal(is_mod ? "remainder by zero" : "division by zero");
     return is_mod ? (a % b) : (a / b);
@@ -440,6 +524,61 @@ static void ram_arr_reserve(RamArr* a, int64_t need) {
 static void ram_arr_push(RamArr* a, uint64_t v) {
     ram_arr_reserve(a, a->len + 1);
     a->data[a->len++] = v;
+}
+
+/* ---- string helpers over arrays: split, join ---- */
+static RamArr* ram_str_split(const char* s, const char* sep) {
+    RamArr* out = ram_arr_new(4);
+    size_t slen = strlen(s), seplen = strlen(sep);
+    if (seplen == 0) {
+        /* Empty separator: one element per Unicode code point. */
+        for (size_t i = 0; i < slen; ) {
+            size_t j = i + 1;
+            while (j < slen && ((unsigned char)s[j] & 0xC0) == 0x80) j++;
+            const char* piece = ram_str_dup_range(s + i, j - i);
+            ram_arr_push(out, (uint64_t)(uintptr_t)piece);
+            i = j;
+        }
+        return out;
+    }
+    const char* cur = s;
+    for (;;) {
+        const char* hit = strstr(cur, sep);
+        if (!hit) {
+            const char* piece = ram_str_dup_range(cur, strlen(cur));
+            ram_arr_push(out, (uint64_t)(uintptr_t)piece);
+            break;
+        }
+        const char* piece = ram_str_dup_range(cur, (size_t)(hit - cur));
+        ram_arr_push(out, (uint64_t)(uintptr_t)piece);
+        cur = hit + seplen;
+    }
+    return out;
+}
+
+static const char* ram_str_join(RamArr* a, const char* sep) {
+    size_t seplen = strlen(sep);
+    size_t total = 0;
+    for (int64_t i = 0; i < a->len; i++) {
+        const char* s = (const char*)(uintptr_t)a->data[i];
+        total += strlen(s);
+        if (i + 1 < a->len) total += seplen;
+    }
+    char* r = (char*)malloc(total + 1);
+    if (!r) ram_fatal("out of memory");
+    size_t pos = 0;
+    for (int64_t i = 0; i < a->len; i++) {
+        const char* s = (const char*)(uintptr_t)a->data[i];
+        size_t n = strlen(s);
+        memcpy(r + pos, s, n);
+        pos += n;
+        if (i + 1 < a->len) {
+            memcpy(r + pos, sep, seplen);
+            pos += seplen;
+        }
+    }
+    r[pos] = '\0';
+    return r;
 }
 
 static uint64_t ram_arr_get(RamArr* a, int64_t i) {
@@ -2623,6 +2762,203 @@ impl Cg {
                         tmp, c, tmp
                     ),
                     CType::Unit,
+                ))
+            }
+            "split" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `split`/`vibhaj` expects 2 arguments (string, separator), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (sc, st) = self.emit_expr(&args[0])?;
+                let (pc, pt) = self.emit_expr(&args[1])?;
+                if st != CType::Str {
+                    return Err(format!(
+                        "{}: `split`/`vibhaj` expects a Str, found {}",
+                        line_no,
+                        st.name()
+                    ));
+                }
+                if pt != CType::Str {
+                    return Err(format!(
+                        "{}: `split`/`vibhaj` expects a Str separator, found {}",
+                        line_no,
+                        pt.name()
+                    ));
+                }
+                let stmp = self.fresh("s");
+                let septmp = self.fresh("sep");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; ram_str_split({}, {}); }})",
+                        stmp, sc, septmp, pc, stmp, septmp
+                    ),
+                    CType::ArrStr,
+                ))
+            }
+            "join" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `join`/`sanyojay` expects 2 arguments (array of Str, separator), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (sc, st) = self.emit_expr(&args[1])?;
+                if at != CType::ArrStr {
+                    return Err(format!(
+                        "{}: `join`/`sanyojay` expects an array of Str, found {}",
+                        line_no,
+                        at.name()
+                    ));
+                }
+                if st != CType::Str {
+                    return Err(format!(
+                        "{}: `join`/`sanyojay` expects a Str separator, found {}",
+                        line_no,
+                        st.name()
+                    ));
+                }
+                let atmp = self.fresh("arr");
+                let septmp = self.fresh("sep");
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; const char* {} = {}; ram_str_join({}, {}); }})",
+                        atmp, ac, septmp, sc, atmp, septmp
+                    ),
+                    CType::Str,
+                ))
+            }
+            "trim" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `trim`/`shodhay` expects 1 argument (string), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `trim`/`shodhay` expects a Str, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                Ok((format!("ram_str_trim({})", c), CType::Str))
+            }
+            "contains" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `contains`/`antargata` expects 2 arguments (string, substring), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (bc, bt) = self.emit_expr(&args[1])?;
+                if at != CType::Str {
+                    return Err(format!(
+                        "{}: `contains`/`antargata` expects Str arguments, found {}",
+                        line_no,
+                        at.name()
+                    ));
+                }
+                if bt != CType::Str {
+                    return Err(format!(
+                        "{}: `contains`/`antargata` expects Str arguments, found {}",
+                        line_no,
+                        bt.name()
+                    ));
+                }
+                let atmp = self.fresh("a");
+                let btmp = self.fresh("b");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; ram_str_contains({}, {}); }})",
+                        atmp, ac, btmp, bc, atmp, btmp
+                    ),
+                    CType::Bool,
+                ))
+            }
+            "replace" => {
+                if args.len() != 3 {
+                    return Err(format!(
+                        "{}: `replace`/`parivartay` expects 3 arguments (string, old, new), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (sc, st) = self.emit_expr(&args[0])?;
+                let (oc, ot) = self.emit_expr(&args[1])?;
+                let (nc, nt) = self.emit_expr(&args[2])?;
+                if st != CType::Str {
+                    return Err(format!(
+                        "{}: `replace`/`parivartay` expects a Str, found {}",
+                        line_no,
+                        st.name()
+                    ));
+                }
+                if ot != CType::Str {
+                    return Err(format!(
+                        "{}: `replace`/`parivartay` expects a Str to replace, found {}",
+                        line_no,
+                        ot.name()
+                    ));
+                }
+                if nt != CType::Str {
+                    return Err(format!(
+                        "{}: `replace`/`parivartay` expects a replacement Str, found {}",
+                        line_no,
+                        nt.name()
+                    ));
+                }
+                let stmp = self.fresh("s");
+                let otmp = self.fresh("old");
+                let ntmp = self.fresh("neu");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; const char* {} = {}; ram_str_replace({}, {}, {}); }})",
+                        stmp, sc, otmp, oc, ntmp, nc, stmp, otmp, ntmp
+                    ),
+                    CType::Str,
+                ))
+            }
+            "index_of" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `index_of`/`suchi` expects 2 arguments (string, substring), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (bc, bt) = self.emit_expr(&args[1])?;
+                if at != CType::Str {
+                    return Err(format!(
+                        "{}: `index_of`/`suchi` expects Str arguments, found {}",
+                        line_no,
+                        at.name()
+                    ));
+                }
+                if bt != CType::Str {
+                    return Err(format!(
+                        "{}: `index_of`/`suchi` expects Str arguments, found {}",
+                        line_no,
+                        bt.name()
+                    ));
+                }
+                let atmp = self.fresh("a");
+                let btmp = self.fresh("b");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; ram_str_index_of({}, {}); }})",
+                        atmp, ac, btmp, bc, atmp, btmp
+                    ),
+                    CType::Int,
                 ))
             }
             _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),

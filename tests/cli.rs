@@ -1340,3 +1340,120 @@ fn io_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
+
+// ---- String builtins: split, join, trim, contains, replace, index_of ----
+
+const STRINGS_OUT: &str = "parts = [ram, lang, systems] (3)\njoined = ram | lang | systems\ncodepoints = [र, ा, म] (3)\nnamaste = नमस्ते जगत्\ntrimmed = [namaste]\nhas lang = true\nhas xyz = false\nreplace = ॐ-b-ॐ\ninsert = -a-b-c-\nindex = 7\nmissing = -1, empty = 0\nempty join = []\n";
+
+#[test]
+fn string_examples_sanskrit_and_english_match_in_both_modes() {
+    for name in ["strings.ram", "strings_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, STRINGS_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("strings_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, STRINGS_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn string_builtin_edges_match_in_both_modes() {
+    let src = r#"dhruva e: [vakya] = []
+likh_pankti("[", sanyojay(e, ","), "]")
+likh_pankti(vibhaj("", ""), " ", vibhaj("", ","), " ", vibhaj("a,,b", ","))
+likh_pankti(parivartay("aaaa", "aa", "b"))
+likh_pankti("[" , shodhay("\t x y \r\n"), "]")
+likh_pankti(suchi("ééx", "x"), " ", antargata("", ""), " ", antargata("abc", ""))
+"#;
+    let expected = "[]\n[] [] [a, , b]\nbb\n[x y]\n2 true true\n";
+    let (ok, out, err) = run_src("str_edges", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("str_edges", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn string_builtin_type_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 11] = [
+        (
+            "split_str",
+            "vibhaj(1, \",\")\n",
+            "`split`/`vibhaj` expects a Str",
+        ),
+        (
+            "split_sep",
+            "likh_pankti(vibhaj(\"a\", 1))\n",
+            "`split`/`vibhaj` expects a Str separator",
+        ),
+        (
+            "split_arity",
+            "likh_pankti(vibhaj(\"a\"))\n",
+            "`split`/`vibhaj` expects 2 arguments",
+        ),
+        (
+            "join_arr",
+            "likh_pankti(sanyojay([1, 2], \",\"))\n",
+            "`join`/`sanyojay` expects an array of Str",
+        ),
+        (
+            "join_sep",
+            "likh_pankti(sanyojay([\"a\"], 1))\n",
+            "`join`/`sanyojay` expects a Str separator",
+        ),
+        (
+            "trim_int",
+            "likh_pankti(shodhay(1))\n",
+            "`trim`/`shodhay` expects a Str",
+        ),
+        (
+            "trim_arity",
+            "likh_pankti(shodhay())\n",
+            "`trim`/`shodhay` expects 1 argument",
+        ),
+        (
+            "contains_int",
+            "likh_pankti(antargata(\"a\", 1))\n",
+            "`contains`/`antargata` expects Str arguments",
+        ),
+        (
+            "replace_new",
+            "likh_pankti(parivartay(\"a\", \"a\", 1))\n",
+            "`replace`/`parivartay` expects a replacement Str",
+        ),
+        (
+            "index_int",
+            "likh_pankti(suchi(\"a\", 1))\n",
+            "`index_of`/`suchi` expects Str arguments",
+        ),
+        (
+            "replace_arity",
+            "likh_pankti(parivartay(\"a\", \"a\"))\n",
+            "`replace`/`parivartay` expects 3 arguments",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("str_type_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("str_type_{}", name), src);
+        assert!(!cok, "checker unexpectedly accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}

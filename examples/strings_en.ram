@@ -1,0 +1,25 @@
+// String builtins: split, join, trim, contains, replace, index_of.
+let bhasha = "ram,lang,systems"
+let parts = split(bhasha, ",")
+println("parts = ", parts, " (", len(parts), ")")
+println("joined = ", join(parts, " | "))
+
+// An empty separator splits a string into code points.
+let akshara = split("राम", "")
+println("codepoints = ", akshara, " (", len(akshara), ")")
+println("namaste = ", join(["नमस्ते", "जगत्"], " "))
+
+// trim removes leading/trailing ASCII whitespace.
+println("trimmed = [", trim("  \t namaste \n "), "]")
+println("has lang = ", contains("ram language", "lang"))
+println("has xyz = ", contains("ram", "xyz"))
+
+println("replace = ", replace("a-b-a", "a", "ॐ"))
+println("insert = ", replace("abc", "", "-"))
+
+let text = "नमस्ते जगत्"
+println("index = ", index_of(text, "जगत्"))
+println("missing = ", index_of("abc", "z"), ", empty = ", index_of("abc", ""))
+
+let kosha: [Str] = []
+println("empty join = [", join(kosha, ","), "]")

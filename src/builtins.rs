@@ -137,6 +137,54 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "निर्गम",
         meaning: "exit the program with the given Int status code (nirgama 'departure, exit')",
     },
+    Builtin {
+        canonical: "split",
+        english: "split",
+        sanskrit_ascii: "vibhaj",
+        sanskrit_iast: "vibhaj",
+        sanskrit_devanagari: "विभज्",
+        meaning: "split a string on a separator, returning [Str]; an empty separator splits into single code points (vi-bhaj 'divide, distribute')",
+    },
+    Builtin {
+        canonical: "join",
+        english: "join",
+        sanskrit_ascii: "sanyojay",
+        sanskrit_iast: "saṃyojay",
+        sanskrit_devanagari: "संयोजय",
+        meaning: "join an array of Str with a separator (saṃ-yuj 'join together', causative)",
+    },
+    Builtin {
+        canonical: "trim",
+        english: "trim",
+        sanskrit_ascii: "shodhay",
+        sanskrit_iast: "śodhay",
+        sanskrit_devanagari: "शोधय",
+        meaning: "remove leading and trailing ASCII whitespace from a string (śudh 'purify, clean', causative)",
+    },
+    Builtin {
+        canonical: "contains",
+        english: "contains",
+        sanskrit_ascii: "antargata",
+        sanskrit_iast: "antargata",
+        sanskrit_devanagari: "अन्तर्गत",
+        meaning: "whether a string contains another string as a substring (antargata 'gone into, contained')",
+    },
+    Builtin {
+        canonical: "replace",
+        english: "replace",
+        sanskrit_ascii: "parivartay",
+        sanskrit_iast: "parivartay",
+        sanskrit_devanagari: "परिवर्तय",
+        meaning: "replace every non-overlapping occurrence of old with new, left to right (pari-vṛt 'turn around, exchange', causative)",
+    },
+    Builtin {
+        canonical: "index_of",
+        english: "index_of",
+        sanskrit_ascii: "suchi",
+        sanskrit_iast: "sūcī",
+        sanskrit_devanagari: "सूची",
+        meaning: "code-point index of the first occurrence of a substring, or -1 if absent (sūcī 'needle; index')",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -178,6 +226,12 @@ mod tests {
         assert_eq!(canonical("pūrṇāṅka_kuru"), Some("to_int"));
         assert_eq!(canonical("daśāṃśa_kuru"), Some("to_float"));
         assert_eq!(canonical("nirgama"), Some("exit"));
+        assert_eq!(canonical("vibhaj"), Some("split"));
+        assert_eq!(canonical("saṃyojay"), Some("join"));
+        assert_eq!(canonical("śodhay"), Some("trim"));
+        assert_eq!(canonical("antargata"), Some("contains"));
+        assert_eq!(canonical("parivartay"), Some("replace"));
+        assert_eq!(canonical("sūcī"), Some("index_of"));
         assert_eq!(canonical("nope"), None);
     }
 }

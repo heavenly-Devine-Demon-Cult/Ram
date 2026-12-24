@@ -1,0 +1,25 @@
+// String builtins: split, join, trim, contains, replace, index_of.
+dhruva bhasha = "ram,lang,systems"
+dhruva parts = vibhaj(bhasha, ",")
+likh_pankti("parts = ", parts, " (", maap(parts), ")")
+likh_pankti("joined = ", sanyojay(parts, " | "))
+
+// An empty separator splits a string into code points.
+dhruva akshara = vibhaj("राम", "")
+likh_pankti("codepoints = ", akshara, " (", maap(akshara), ")")
+likh_pankti("namaste = ", sanyojay(["नमस्ते", "जगत्"], " "))
+
+// trim removes leading/trailing ASCII whitespace.
+likh_pankti("trimmed = [", shodhay("  \t namaste \n "), "]")
+likh_pankti("has lang = ", antargata("ram language", "lang"))
+likh_pankti("has xyz = ", antargata("ram", "xyz"))
+
+likh_pankti("replace = ", parivartay("a-b-a", "a", "ॐ"))
+likh_pankti("insert = ", parivartay("abc", "", "-"))
+
+dhruva text = "नमस्ते जगत्"
+likh_pankti("index = ", suchi(text, "जगत्"))
+likh_pankti("missing = ", suchi("abc", "z"), ", empty = ", suchi("abc", ""))
+
+dhruva kosha: [vakya] = []
+likh_pankti("empty join = [", sanyojay(kosha, ","), "]")
