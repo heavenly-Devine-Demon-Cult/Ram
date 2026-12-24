@@ -1,0 +1,126 @@
+---
+title: Enums and Pattern Matching
+description: Sum types, payload variants, match expressions, guards and exhaustiveness.
+section: Language
+order: 9
+---
+
+Enums are sum types declared with `enum` or `varga`. A variant can be a unit variant or carry scalar payload fields.
+
+```ram
+varga akriti {
+    bindu
+    vritta(dashamsha)
+    ayata(dashamsha, dashamsha)
+}
+```
+
+Payload fields can be `Int`, `Float`, `Bool` or `Str`.
+
+## Building values
+
+Use the enum name with a variant, and pass payload arguments in parentheses.
+
+```ram
+dhruva a = akriti.vritta(2.5)
+dhruva b = akriti.ayata(3.0, 4.0)
+dhruva c = akriti.bindu
+```
+
+## Matching
+
+`match` / `milana` inspects an enum value. Each arm has a pattern, `=>`, and a result expression or block.
+
+```ram
+kriya kshetraphala(a: akriti) -> dashamsha {
+    phala milana a {
+        bindu => 0.0
+        vritta(0.0) => 0.0
+        vritta(r) => 3.14 * r * r
+        ayata(w, h) => w * h
+    }
+}
+```
+
+Patterns can be unqualified (`vritta(r)`) or qualified (`akriti.vritta(r)`).
+
+## Wildcards and literal patterns
+
+`_` is a wildcard. Inside a payload list, `_` ignores that field:
+
+```ram
+ayata(w, _) => w
+```
+
+A payload field can also be a literal, such as a number, `"ok"`, `satya`, or a negative number. Literals and bindings can be mixed:
+
+```ram
+ayata(0, h) => h
+shabda("ok") => 1
+```
+
+A literal must match the variant field's type.
+
+## Guards
+
+Add `if` after a pattern to make an arm conditional. Guards can use the pattern's bindings and must evaluate to a `Bool`.
+
+```ram
+chinha(n) yadi n > 0 => "positive"
+```
+
+Arms are checked in order. The first arm whose pattern matches and whose guard is true wins; if a guard fails, matching falls through to later arms.
+
+## Or-patterns
+
+List alternatives with `|`:
+
+```ram
+rakta | harita => "warm"
+```
+
+Or-pattern alternatives cannot bind names yet, so use `_` for their payload fields. `_` cannot be mixed with `|`.
+
+## Exhaustiveness and unreachable arms
+
+RAM statically checks that `match` covers every variant, either by listing them all or by ending with `_`.
+
+- Guarded arms and patterns with literal payloads do not count toward coverage, because a guard can fail and a literal only matches one value. Add a binding or `_` arm for that variant.
+- Duplicate variants, arms after an unguarded `_`, and duplicated or already-covered or-pattern alternatives are rejected as unreachable.
+- Pattern bindings are immutable and local to their arm.
+- All arms must have the same result type.
+
+## Equality
+
+Two values of the same enum type can be compared with `==` and `!=`. The variant and all payload fields must match. Ordering comparisons are not defined for enums.
+
+```ram
+yadi a == akriti.vritta(2.5) {
+    likh_pankti("same circle")
+}
+```
+
+## Enum arrays
+
+Arrays of enums work in both backends:
+
+```ram
+cara xs: [akriti] = [akriti.bindu, akriti.vritta(1.0)]
+push(xs, akriti.ayata(2.0, 3.0))
+prati s madhye xs {
+    likh_pankti(s)
+}
+```
+
+Enum arrays support literals, indexing, assignment, `push`/`pop`, `for`, printing, `reverse`, function parameters and returns, struct fields, and `contains`/`index_of`. `sort` does not accept enum arrays.
+
+## Limitations
+
+- Payloads are scalars only — no struct, array or enum payloads yet.
+- `match` only inspects enums; there is no general destructuring.
+- There is no built-in `Option` or `Result` type yet.
+
+## Next
+
+- [Modules and Imports](/documentation/modules-and-imports)
+- [Built-in Functions](/documentation/built-in-functions)

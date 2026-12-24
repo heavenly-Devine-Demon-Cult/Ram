@@ -1,0 +1,11 @@
+{
+  "title": "Arrays (English)",
+  "description": "English-keyword version of the arrays example.",
+  "language": "english",
+  "category": "Collections",
+  "order": 7,
+  "tags": [
+    "arrays"
+  ],
+  "code": "// RAM arrays — pure English (identical output to arrays.ram)\n\nfn sum(xs: [Int]) -> Int {\n    let mut total = 0\n    for x in xs {\n        total = total + x\n    }\n    return total\n}\n\nfn fsum(xs: [Float]) -> Float {\n    let mut total = 0.0\n    for x in xs {\n        total = total + x\n    }\n    return total\n}\n\nlet mut nums = [3, 1, 4, 1, 5, 9, 2, 6]\nprintln(\"nums = \", nums)\nprintln(\"len = \", len(nums))\nprintln(\"sum = \", sum(nums))\nprintln(\"nums[2] = \", nums[2])\n\nnums[1] = 10\nnums[2] += 6\nprintln(\"after updates = \", nums)\n\npush(nums, 7)\nprintln(\"push 7 -> \", nums)\nlet last = pop(nums)\nprintln(\"pop -> \", last, \", now \", nums)\n\nlet mut names = [\"ram\", \"sita\", \"lakshmana\"]\nfor n in names {\n    println(\"name: \", n)\n}\nnames[0] = \"Rama\"\nprintln(names)\n\nlet mut weights: [Float] = []\npush(weights, 1.5)\npush(weights, 2.25)\npush(weights, 0.5)\nprintln(\"weights = \", weights, \" total = \", fsum(weights))\n\nlet mut flags: [Bool] = [true, false, true]\npush(flags, false)\nprintln(\"flags = \", flags)\nlet dropped = pop(flags)\nprintln(\"popped = \", dropped, \", now \", flags)\n\nlet mut matrix_line: [Int] = []\nfor i in 0..5 {\n    push(matrix_line, i * i)\n}\nprintln(\"squares = \", matrix_line)"
+}

@@ -1,0 +1,11 @@
+{
+  "title": "Structs",
+  "description": "Struct literals, nested fields, value semantics and struct arrays.",
+  "language": "sanskrit",
+  "category": "Types",
+  "order": 8,
+  "tags": [
+    "structs"
+  ],
+  "code": "// RAM structs (records) — Romanized Sanskrit (primary style)\n// English aliases are equally valid; see structs_en.ram for the same program.\n\nrachana Bindu {\n    x: dashamsha\n    y: dashamsha\n}\n\nrachana Vidyarthi {\n    nama: vakya\n    ayu: purnanka\n    sthana: Bindu\n    sakriya: tarka\n}\n\nrachana Yatra {\n    naam: vakya\n    padani: [purnanka]\n}\n\nkriya durnam(p: Bindu) -> dashamsha {\n    phala vargamula(p.x * p.x + p.y * p.y)\n}\n\nkriya shift_x(p: Bindu, dx: dashamsha) -> Bindu {\n    phala Bindu { x: p.x + dx, y: p.y }\n}\n\ndhruva a = Bindu { x: 3.0, y: 4.0 }\nlikh_pankti(\"a = \", a)\nlikh_pankti(\"durnam(a) = \", durnam(a))\n\n// Structs are value types: assigning copies the fields.\ncara b = a\nb.x = 12.0\nb.y += 1.0\nlikh_pankti(\"a (unchanged) = \", a)\nlikh_pankti(\"b (copy) = \", b)\n\ncara c = shift_x(b, 0.0)\nlikh_pankti(\"c = \", c)\n\ncara s = Vidyarthi { nama: \"Sita\", ayu: 20, sthana: Bindu { x: 1.5, y: 2.5 }, sakriya: satya }\nlikh_pankti(\"s = \", s)\nlikh_pankti(\"s.nama = \", s.nama, \", s.sthana.x = \", s.sthana.x)\ns.ayu += 1\ns.sthana = Bindu { x: s.sthana.x + 0.5, y: s.sthana.y * 2.0 }\ns.sthana.x += 1.0\nlikh_pankti(\"s updated = \", s)\nlikh_pankti(\"active? \", s.sakriya)\n\ncara steps = [1, 2, 3]\nyojay(steps, 4)\ndhruva y = Yatra { naam: \"yatra\", padani: steps }\nlikh_pankti(\"y = \", y)\nlikh_pankti(\"first step = \", y.padani[0], \", steps = \", maap(y.padani))\nprati st madhye y.padani {\n    likh(\"step \", st, \" \")\n}\nlikh_pankti(\"\")"
+}

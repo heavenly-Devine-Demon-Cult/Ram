@@ -1,0 +1,75 @@
+---
+import { ChevronDown, FileText } from 'lucide-react';
+import type { DocNavSection } from '@/lib/docs';
+import { CURRENT_VERSION, VERSIONS } from '@/features/versioning/versions';
+import { withBase } from '@/lib/url';
+
+interface Props {
+  sections: DocNavSection[];
+  activeSlug?: string;
+  class?: string;
+}
+
+const { sections, activeSlug, class: className = '' } = Astro.props;
+---
+
+<nav class:list={['space-y-7', className]} aria-label="Documentation">
+  <div>
+    <label
+      for="docs-version"
+      class="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-faint"
+    >
+      Version
+    </label>
+    <div class="relative">
+      <select
+        id="docs-version"
+        class="h-9 w-full appearance-none rounded-md border border-border bg-bg-elevated pl-3 pr-8 text-[13px] font-medium text-text outline-none transition-colors hover:border-border-strong"
+        aria-label="Documentation version"
+      >
+        {VERSIONS.map((version) => (
+          <option value={version.id} selected={version.id === CURRENT_VERSION}>
+            {version.label} — {version.status === 'current' ? 'current' : 'preview'}
+          </option>
+        ))}
+      </select>
+      <ChevronDown
+        size={14}
+        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-text-faint"
+      />
+    </div>
+  </div>
+
+  {sections.map((section) => (
+    <div>
+      <h2 class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-text-faint">
+        {section.name}
+      </h2>
+      <ul class="space-y-0.5 border-l border-border">
+        {section.items.map((item) => {
+          const active = item.slug === activeSlug;
+          return (
+            <li>
+              <a
+                href={withBase(`/documentation/${item.slug}`)}
+                aria-current={active ? 'page' : undefined}
+                class:list={[
+                  '-ml-px flex items-center gap-2 border-l py-1.5 pl-3 pr-2 text-[13.5px] transition-colors',
+                  active
+                    ? 'border-accent font-medium text-text'
+                    : 'border-transparent text-text-muted hover:border-border-strong hover:text-text',
+                ]}
+              >
+                <FileText
+                  size={13}
+                  className={active ? 'shrink-0 text-accent' : 'shrink-0 text-text-faint'}
+                />
+                {item.title}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  ))}
+</nav>

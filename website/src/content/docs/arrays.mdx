@@ -1,0 +1,122 @@
+---
+title: Arrays
+description: Typed arrays, indexing, mutation, slicing and helpers.
+section: Language
+order: 7
+---
+
+Arrays are typed and written `[T]`, where `T` is a scalar, struct or enum.
+
+```ram
+cara nums: [purnanka] = [3, 1, 4, 1, 5, 9]
+dhruva names = ["ram", "sita", "lakshmana"]
+cara flags: [tarka] = [satya, asatya]
+```
+
+An empty literal needs a type annotation:
+
+```ram
+cara xs: [purnanka] = []
+```
+
+## Indexing and assignment
+
+Indexing is bounds-checked. Indices are zero-based, and negative indices are not supported.
+
+```ram
+likh_pankti(nums[2])      // 4
+nums[1] = 10
+nums[2] += 6
+```
+
+Compound assignment works on array elements.
+
+## Length, push and pop
+
+`len` / `maap` returns the number of elements. `push` / `yojay` appends to a mutable array variable, and `pop` / `apanay` removes and returns the last element.
+
+```ram
+likh_pankti(len(nums))
+push(nums, 7)
+dhruva last = pop(nums)
+```
+
+`push` requires a mutable binding. `pop` on an empty array is a runtime error.
+
+## Iteration
+
+`for ... in xs` walks the elements in order.
+
+```ram
+prati n madhye names {
+    likh_pankti(n)
+}
+```
+
+For an index range, use `0..len(xs)`:
+
+```ram
+prati i madhye 0..len(nums) {
+    likh_pankti(nums[i])
+}
+```
+
+## Slicing
+
+`a[start..end]` returns a new array with the elements from `start` up to (not including) `end`. Both bounds are required.
+
+```ram
+dhruva middle = nums[1..4]
+```
+
+## Sorting, reversing and searching
+
+These helpers return new values and leave the original array alone:
+
+- `sort(xs)` / `kramay(xs)` — ascending copy, for `[Int]`, `[Float]` and `[Str]`.
+- `reverse(xs)` / `viparyay(xs)` — reversed copy, for any array type.
+- `contains(xs, value)` / `antargata(xs, value)` — whether an equal element exists.
+- `index_of(xs, value)` / `suchi(xs, value)` — first matching index, or `-1`.
+
+```ram
+dhruva sorted = sort([3, 1, 2])       // [1, 2, 3]
+dhruva rev = reverse([1, 2, 3])       // [3, 2, 1]
+likh_pankti(contains(rev, 2))         // true
+likh_pankti(index_of(rev, 3))         // 0
+```
+
+`contains` and `index_of` work on arrays of `Int`, `Float`, `Bool`, `Str` and enums. `sort` does not accept `[Bool]`, struct arrays or enum arrays.
+
+## Value vs. reference
+
+Reference values share storage: passing an array around (or binding it to another name) refers to the same array. Slicing, `sort` and `reverse` return independent arrays.
+
+```ram
+cara xs = [1, 2]
+dhruva ys = xs
+push(xs, 3)
+likh_pankti(ys)   // [1, 2, 3] — same storage
+```
+
+Structs are value types, so assigning a struct copies its fields. See [Structs](/documentation/structs).
+
+## Arrays of structs and enums
+
+Arrays can hold structs and enum values:
+
+```ram
+rachana Point {
+    x: purnanka
+    y: purnanka
+}
+
+cara points = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
+```
+
+For arrays of structs, whole-element replacement works, but `points[0].x = 5` is not supported yet. Read the element into a mutable binding, change it, and assign it back.
+
+## Native limitations
+
+Nested arrays such as `[[Int]]` work in the interpreter but are rejected by the native backend. Element-wise mutation of structs and enums inside arrays is not supported in either backend yet.
+
+See also: [Built-in Functions](/documentation/built-in-functions) for the full array helper list.

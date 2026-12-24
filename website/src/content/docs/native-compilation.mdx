@@ -1,0 +1,76 @@
+---
+title: Native Compilation
+description: The C backend, ram build, emit-c and the generated runtime.
+section: Toolchain
+order: 15
+---
+
+`ram build` translates a RAM program to C11 and compiles a native binary with `clang`, `gcc` or `cc`.
+
+```sh
+./target/release/ram build examples/fib.ram -o fib
+./fib
+```
+
+Without `-o`, the output is named after the input file.
+
+## Build options
+
+| Option | Effect |
+|---|---|
+| `-o <out>` | Output binary path |
+| `--keep-c` | Keep the generated `.c` file next to the output |
+
+`ram build` searches for `clang`, then `gcc`, then `cc`. If none is found it stops and keeps the generated C. Compilation uses `-O3 -std=gnu11 -w` and links with `-lm`.
+
+```sh
+./target/release/ram build program.ram -o program --keep-c
+```
+
+## Inspecting the generated C
+
+```sh
+./target/release/ram emit-c examples/tour.ram | less
+```
+
+The generated C includes runtime helpers for strings, arrays, structs, enums and the builtins, plus the translated program. The backend relies on GNU statement expressions, so a strict ISO C compiler may reject the output; `clang` and `gcc` work.
+
+## Static checks
+
+The native backend performs a full static check before emitting C:
+
+- Types, mutability and return rules.
+- Function parameters must be typed.
+- Array and struct rules, including rejection of nested arrays such as `[[Int]]`.
+- `match` exhaustiveness and unreachable arms.
+
+```sh
+./target/release/ram check program.ram
+```
+
+`ram check` uses the same parser and checks as the native backend, so a program accepted by `check` is accepted by `build`.
+
+## What the native runtime does
+
+- **Strings** are immutable UTF-8 values with code-point-aware indexing and slicing.
+- **Arrays** are reference values with bounds checks; `sort` and `reverse` allocate independent copies.
+- **Structs and enums** are value types; struct copies duplicate fields.
+- **Input and files** use the C standard library and UTF-8 aware line reading.
+- **Formatting** uses `%.15g` for floats.
+
+## Memory
+
+Heap allocations for strings, arrays and struct copies are never freed. Programs are fine for short runs, but memory usage grows in long-running processes. Memory management is the top item on the roadmap.
+
+## Limitations in native mode
+
+- No nested arrays (`[[Int]]`).
+- Parameters must be typed.
+- Float printing can differ in the last digits from the interpreter.
+- Number parsing accepts a few extra C spellings such as hex floats (`0x1p3`) and `nan(x)`.
+
+## Next
+
+- [Interpreter](/documentation/interpreter)
+- [Troubleshooting](/documentation/troubleshooting)
+- [Roadmap](/ecosystem#roadmap)

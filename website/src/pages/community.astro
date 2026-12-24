@@ -1,0 +1,198 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Container from '@/components/layout/Container.astro';
+import PageHeader from '@/components/layout/PageHeader.astro';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Bug,
+  Check,
+  GitBranch,
+  MessageSquare,
+  Puzzle,
+  Tag,
+} from 'lucide-react';
+import { SITE } from '@/lib/site';
+import { withBase } from '@/lib/url';
+
+const links = [
+  {
+    icon: GitBranch,
+    title: 'GitHub repository',
+    description: 'Browse the source, examples, tests and commit history for the compiler and this website.',
+    href: SITE.repoUrl,
+    cta: 'Open repository',
+  },
+  {
+    icon: Bug,
+    title: 'Issue reporting',
+    description: 'Found a bug or a documentation mistake? Open an issue with a small reproduction and the command you ran.',
+    href: SITE.issuesUrl,
+    cta: 'Open an issue',
+  },
+  {
+    icon: MessageSquare,
+    title: 'Discussions',
+    description: 'Ask questions, share programs, propose language changes and discuss the roadmap.',
+    href: SITE.discussionsUrl,
+    cta: 'Join discussions',
+  },
+  {
+    icon: Tag,
+    title: 'Releases',
+    description: 'Follow version notes and release history. The current beta is v' + SITE.version + '.',
+    href: SITE.releasesUrl,
+    cta: 'View releases',
+  },
+];
+
+const steps = [
+  {
+    title: 'Start with an issue or discussion',
+    detail: 'For anything larger than a small fix, open an issue or discussion first so the approach can be agreed on. The language is beta and changing.',
+  },
+  {
+    title: 'Fork, clone and build',
+    detail: 'Run cargo build --release, then cargo test. Native test cases build every example with clang/gcc and compare it against the interpreter.',
+  },
+  {
+    title: 'Make the change and verify both backends',
+    detail: 'Language changes should keep the interpreter and native backend in agreement. Do not break existing examples or the Rust test suite.',
+  },
+  {
+    title: 'Open a pull request',
+    detail: 'Describe what changed, why, and how you tested it. Keep the change focused. Website changes live entirely under website/.',
+  },
+];
+
+const helpAreas = [
+  { icon: BookOpen, title: 'Documentation', detail: 'Fix unclear explanations, add accurate examples and report pages that drift from the compiler.' },
+  { icon: Bug, title: 'Bug reports', detail: 'Small reproductions for interpreter/native differences, parser edge cases and builtins are valuable.' },
+  { icon: Puzzle, title: 'Examples and tests', detail: 'New example programs in both keyword styles and additional end-to-end tests.' },
+  { icon: Check, title: 'Website', detail: 'Accessibility, mobile polish and search improvements in the website directory.' },
+];
+---
+
+<BaseLayout
+  title="Community"
+  description="Contribute to the RAM programming language: GitHub repository, issue reporting, discussions, contribution steps and the roadmap."
+>
+  <PageHeader
+    label="Community"
+    title="Built in the open."
+    lead="RAM is an independent, early-beta language project. The source, examples, tests, documentation and website all live in one GitHub repository, and contributions are welcome."
+  >
+    <div class="mt-7 flex flex-wrap gap-3">
+      <a
+        href={SITE.repoUrl}
+        target="_blank"
+        rel="noreferrer"
+        class="inline-flex h-10 items-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-hover"
+      >
+        <GitBranch size={15} /> View on GitHub
+      </a>
+      <a
+        href={SITE.issuesUrl}
+        target="_blank"
+        rel="noreferrer"
+        class="inline-flex h-10 items-center gap-2 rounded-md border border-border bg-bg-elevated px-4 text-sm font-medium text-text transition-colors hover:border-border-strong"
+      >
+        Report an issue <ArrowUpRight size={14} className="text-text-faint" />
+      </a>
+    </div>
+  </PageHeader>
+
+  <Container class="py-14">
+    <div class="grid gap-4 sm:grid-cols-2">
+      {links.map((link) => {
+        const Icon = link.icon;
+        return (
+          <a
+            href={link.href}
+            target="_blank"
+            rel="noreferrer"
+            class="group rounded-lg border border-border bg-bg-elevated p-6 transition-colors hover:border-border-strong"
+          >
+            <div class="flex items-center justify-between">
+              <span class="flex h-9 w-9 items-center justify-center rounded-md bg-accent-soft text-accent">
+                <Icon size={17} />
+              </span>
+              <ArrowUpRight size={15} className="text-text-faint transition-colors group-hover:text-accent" />
+            </div>
+            <h2 class="mt-4 text-base font-semibold text-text">{link.title}</h2>
+            <p class="mt-1.5 text-sm leading-relaxed text-text-muted">{link.description}</p>
+            <span class="mt-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-accent">
+              {link.cta} <ArrowRight size={13} />
+            </span>
+          </a>
+        );
+      })}
+    </div>
+
+    <section class="mt-16 grid gap-8 lg:grid-cols-[1.15fr_1fr]">
+      <div>
+        <h2 class="text-xl font-semibold tracking-[-0.02em] text-text">How to contribute</h2>
+        <ol class="mt-6 space-y-5">
+          {steps.map((step, index) => (
+            <li class="flex gap-4">
+              <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-bg-elevated font-mono text-[11px] text-text-muted">
+                {index + 1}
+              </span>
+              <div>
+                <h3 class="text-sm font-semibold text-text">{step.title}</h3>
+                <p class="mt-1 text-sm leading-relaxed text-text-muted">{step.detail}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <p class="mt-6 text-[13px] leading-relaxed text-text-faint">
+          The website is a separate Astro project in <code class="font-mono">website/</code> with
+          its own build and deploy workflow. It does not modify the Rust language implementation.
+        </p>
+      </div>
+
+      <div class="rounded-lg border border-border bg-bg-elevated p-6">
+        <h2 class="text-base font-semibold text-text">Where help is useful</h2>
+        <ul class="mt-4 space-y-4">
+          {helpAreas.map((area) => {
+            const Icon = area.icon;
+            return (
+              <li class="flex gap-3">
+                <Icon size={16} className="mt-0.5 shrink-0 text-accent" />
+                <div>
+                  <h3 class="text-sm font-medium text-text">{area.title}</h3>
+                  <p class="mt-0.5 text-[13px] leading-relaxed text-text-muted">{area.detail}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <div class="mt-6 border-t border-border pt-5">
+          <h3 class="text-sm font-semibold text-text">Roadmap</h3>
+          <p class="mt-1.5 text-[13px] leading-relaxed text-text-muted">
+            Memory management, Option/Result error handling, closures, generics, standard library
+            growth, terminal/GUI layers and tooling.
+          </p>
+          <a
+            href={withBase('/ecosystem#roadmap')}
+            class="mt-2 inline-flex items-center gap-1.5 text-[13px] font-medium text-accent hover:text-accent-hover"
+          >
+            Ecosystem roadmap <ArrowRight size={13} />
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="mt-16 rounded-lg border border-border bg-bg-subtle/50 p-6">
+      <h2 class="text-base font-semibold text-text">When reporting an issue</h2>
+      <p class="mt-2 max-w-3xl text-sm leading-relaxed text-text-muted">
+        Include the RAM program (or a minimal version), the exact command you ran, the RAM version
+        from <code class="font-mono text-[13px]">ram version</code>, your operating system, and
+        whether the problem happens with <code class="font-mono text-[13px]">ram run</code>,{' '}
+        <code class="font-mono text-[13px]">ram build</code> or both. For differences between the
+        interpreter and native builds, say what each produced.
+      </p>
+    </section>
+  </Container>
+</BaseLayout>

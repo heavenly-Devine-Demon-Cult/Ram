@@ -1,0 +1,31 @@
+---
+import type { GetStaticPaths } from 'astro';
+import { render } from 'astro:content';
+import DocsLayout from '@/layouts/DocsLayout.astro';
+import { buildDocNav, getDocsSorted, getSurroundingDocs } from '@/lib/docs';
+
+export const getStaticPaths = (async () => {
+  const docs = await getDocsSorted();
+  return docs.map((doc) => ({
+    params: { slug: doc.id },
+    props: { doc, docs },
+  }));
+}) satisfies GetStaticPaths;
+
+const { doc, docs } = Astro.props;
+const { Content, headings } = await render(doc);
+const sections = buildDocNav(docs);
+const { prev, next } = getSurroundingDocs(docs, doc.id);
+---
+
+<DocsLayout
+  title={doc.data.title}
+  description={doc.data.description}
+  sections={sections}
+  activeSlug={doc.id}
+  prev={prev}
+  next={next}
+  headings={headings}
+>
+  <Content />
+</DocsLayout>

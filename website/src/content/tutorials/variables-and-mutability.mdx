@@ -1,0 +1,120 @@
+---
+title: Variables and Mutability
+description: Bindings, types and the immutable-by-default rule.
+order: 2
+level: beginner
+duration: 8 min
+---
+
+RAM makes mutation visible. If you want a value to change, you say so when you declare it.
+
+## Immutable bindings
+
+```ram
+let name = "Sita"
+let score: Int = 42
+```
+
+The Sanskrit forms are `dhruva` for `let` and `purnanka` for `Int`:
+
+```ram
+dhruva name = "Sita"
+dhruva score: purnanka = 42
+```
+
+Trying to assign to either binding is a static error:
+
+```ram
+let name = "Sita"
+// name = "Rama"   // rejected: immutable binding
+```
+
+## Mutable bindings
+
+```ram
+let mut total = 0
+total += 5
+total *= 2
+```
+
+In Sanskrit:
+
+```ram
+cara total = 0
+total += 5
+```
+
+Compound assignments `+=`, `-=`, `*=`, `/=`, `%=` are available for mutable bindings.
+
+## The basic types
+
+| English | Sanskrit | Example |
+|---|---|---|
+| `Int` | `purnanka` | `42` |
+| `Float` | `dashamsha` | `3.14` |
+| `Bool` | `tarka` | `true` / `satya` |
+| `Str` | `vakya` | `"ram"` |
+| `[T]` | `[T]` | `[1, 2, 3]` |
+
+Type annotations are optional when the value makes the type clear. They are required for an empty array literal:
+
+```ram
+let mut xs: [Int] = []
+```
+
+## Mixing numbers
+
+`Int` and `Float` do not mix silently everywhere, but arithmetic promotes an `Int` when combined with a `Float`:
+
+```ram
+likh_pankti(1 + 2.5)      // 3.5
+likh_pankti(7 / 2)        // 3 — integer division
+likh_pankti(7.0 / 2.0)    // 3.5
+```
+
+`%` is integer-only.
+
+## Converting between types
+
+```ram
+let n = to_int("42")
+let f = to_float("2.5")
+let s = to_str(123)
+```
+
+`to_int` and `to_float` fail with a runtime error on bad input. Guard them with the checking builtins:
+
+```ram
+let raw = read_line()
+if is_int(raw) {
+    println("you entered ", to_int(raw))
+} else {
+    println("not a number")
+}
+```
+
+## Exercise
+
+Create a mutable counter that prints the even numbers from 0 to 10, then convert the final count to a string and print it as part of a sentence.
+
+<details>
+<summary>Show solution</summary>
+
+```ram
+cara n = 0
+cara evens = 0
+yavat n <= 10 {
+    yadi n % 2 == 0 {
+        likh_pankti(n)
+        evens += 1
+    }
+    n += 1
+}
+likh_pankti("found ", to_str(evens), " even numbers")
+```
+
+</details>
+
+## Next
+
+Continue with [Control Flow](/learn/control-flow).

@@ -1,0 +1,145 @@
+---
+title: Control Flow
+description: if, while, for, break, continue and labelled loops.
+order: 3
+level: beginner
+duration: 10 min
+---
+
+RAM has `if`, `while` and `for`, and both keywords have Sanskrit equivalents.
+
+## if / else
+
+```ram
+if score >= 90 {
+    println("A")
+} else if score >= 80 {
+    println("B")
+} else {
+    println("keep going")
+}
+```
+
+Sanskrit: `yadi` for `if`, `anyatha` for `else`.
+
+`if` is also an expression, so it can produce a value:
+
+```ram
+let label = if total > 20 { "big" } else { "small" }
+```
+
+Both branches must have the same type.
+
+## while loops
+
+```ram
+let mut n = 5
+while n > 0 {
+    println(n)
+    n -= 1
+}
+```
+
+Sanskrit: `yavat n > 0 { ... }`.
+
+## for loops
+
+`for x in a..b` counts from `a` up to but not including `b`:
+
+```ram
+for i in 0..5 {
+    println(i)
+}
+```
+
+`for x in xs` walks each element of an array:
+
+```ram
+let names = ["ram", "sita", "lakshmana"]
+for name in names {
+    println(name)
+}
+```
+
+`for ch in s` walks a string one code point at a time:
+
+```ram
+for ch in "ram" {
+    println(ch)
+}
+```
+
+The Sanskrit forms are `prati`, `madhye` and `in` is written `madhye`:
+
+```ram
+prati i madhye 0..5 {
+    likh_pankti(i)
+}
+```
+
+## break and continue
+
+```ram
+for i in 0..10 {
+    if i == 3 { continue }
+    if i == 6 { break }
+    println(i)
+}
+```
+
+Sanskrit: `viram` for `break`, `punah` for `continue`.
+
+## Labelled loops
+
+Put a name and `:` in front of a `while` or `for` loop, then target it from `break` or `continue`:
+
+```ram
+cara found = "-"
+outer: for i in 0..4 {
+    for j in 0..4 {
+        if i == 1 && j == 2 {
+            found = to_str(i) + "," + to_str(j)
+            break outer
+        }
+    }
+}
+println(found)
+```
+
+`continue outer` jumps to the next iteration of the labelled loop. Labels only attach to `while` and `for` loops; a jump to a non-enclosing loop is an error.
+
+## Exercise
+
+Print the first five prime numbers using a loop with a label.
+
+<details>
+<summary>Show solution</summary>
+
+```ram
+cara n = 2
+cara found = 0
+cara divisor = 2
+cara prime = satya
+yavat found < 5 {
+    divisor = 2
+    prime = satya
+    yavat divisor * divisor <= n {
+        yadi n % divisor == 0 {
+            prime = asatya
+            viram
+        }
+        divisor += 1
+    }
+    yadi prime {
+        likh_pankti(n)
+        found += 1
+    }
+    n += 1
+}
+```
+
+</details>
+
+## Next
+
+Continue with [Functions and Structs](/learn/functions-and-structs).

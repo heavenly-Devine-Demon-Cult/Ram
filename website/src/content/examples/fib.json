@@ -1,0 +1,13 @@
+{
+  "title": "Fibonacci",
+  "description": "Recursive Fibonacci printed ten times.",
+  "language": "sanskrit",
+  "category": "Basics",
+  "order": 3,
+  "tags": [
+    "functions",
+    "recursion",
+    "loops"
+  ],
+  "code": "// fib.ram — first ten Fibonacci numbers, written in Sanskrit keywords.\nkriya fib(n: purnanka) -> purnanka {\n    yadi n < 2 { phala n }\n    phala fib(n - 1) + fib(n - 2)\n}\n\ncara i = 0\nyavat i < 10 {\n    likh_pankti(fib(i))\n    i += 1\n}"
+}

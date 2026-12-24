@@ -1,0 +1,158 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Container from '@/components/layout/Container.astro';
+import PageHeader from '@/components/layout/PageHeader.astro';
+import CodeBlock from '@/components/code/CodeBlock.astro';
+import { ArrowUpRight, Check, Cpu, Download, GitBranch, Terminal } from 'lucide-react';
+import { SITE } from '@/lib/site';
+
+const buildCommands = `git clone https://github.com/${SITE.repoOwner}/${SITE.repoName}.git
+cd ${SITE.repoName}
+cargo build --release
+./target/release/ram version`;
+
+const verifyCommands = `./target/release/ram run examples/fib.ram
+./target/release/ram check examples/tour.ram
+./target/release/ram build examples/fib.ram -o fib
+./fib`;
+
+const releases = [
+  { version: '0.24.0', note: 'Enum arrays in native builds: declarations, literals, indexing, push/pop, iteration, printing, reverse and search.' },
+  { version: '0.23.0', note: 'Literal payload patterns and enum equality with == and !=.' },
+  { version: '0.22.0', note: 'Match guards and or-patterns.' },
+  { version: '0.21.0', note: 'Static match exhaustiveness and unreachable-arm checks.' },
+  { version: '0.20.0', note: 'Interpreter speed pass for variable lookups.' },
+];
+---
+
+<BaseLayout
+  title="Download"
+  description="Build the RAM compiler from source with Rust and Cargo, verify the install and view the latest release notes."
+>
+  <PageHeader
+    label="Download"
+    title="Build RAM from source."
+    lead={`RAM ${SITE.version} is distributed as source. Clone the repository, build the ram CLI with Cargo, and optionally compile programs natively with clang or gcc.`}
+  >
+    <div class="mt-7 flex flex-wrap gap-3">
+      <a
+        href={SITE.repoUrl}
+        target="_blank"
+        rel="noreferrer"
+        class="inline-flex h-10 items-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-hover"
+      >
+        <GitBranch size={15} /> Clone on GitHub
+      </a>
+      <a
+        href={SITE.releasesUrl}
+        target="_blank"
+        rel="noreferrer"
+        class="inline-flex h-10 items-center gap-2 rounded-md border border-border bg-bg-elevated px-4 text-sm font-medium text-text transition-colors hover:border-border-strong"
+      >
+        Releases on GitHub <ArrowUpRight size={14} className="text-text-faint" />
+      </a>
+    </div>
+  </PageHeader>
+
+  <Container class="py-14">
+    <div class="grid gap-5 lg:grid-cols-[1.35fr_1fr]">
+      <section class="rounded-lg border border-border bg-bg-elevated p-6 sm:p-7">
+        <div class="flex items-center gap-2.5">
+          <Terminal size={17} className="text-accent" />
+          <h2 class="text-base font-semibold text-text">Build from source</h2>
+        </div>
+        <p class="mt-2.5 text-sm leading-relaxed text-text-muted">
+          Requires a recent stable Rust toolchain with Cargo. Building the compiler has no external
+          Rust dependencies.
+        </p>
+        <CodeBlock code={buildCommands} lang="sh" title="Terminal" class="mt-5" />
+        <p class="mt-4 text-sm leading-relaxed text-text-muted">
+          The binary is written to <code class="font-mono text-[13px]">./target/release/ram</code>.
+          Copy it to a directory on your <code class="font-mono text-[13px]">PATH</code> if you want
+          to run <code class="font-mono text-[13px]">ram</code> from anywhere.
+        </p>
+      </section>
+
+      <section class="rounded-lg border border-border bg-bg-elevated p-6 sm:p-7">
+        <div class="flex items-center gap-2.5">
+          <Cpu size={17} className="text-accent" />
+          <h2 class="text-base font-semibold text-text">Native builds need a C compiler</h2>
+        </div>
+        <p class="mt-2.5 text-sm leading-relaxed text-text-muted">
+          <code class="font-mono text-[13px]">ram build</code> emits C11 and compiles it with the
+          first compiler it finds among <code class="font-mono text-[13px]">clang</code>,{' '}
+          <code class="font-mono text-[13px]">gcc</code> and{' '}
+          <code class="font-mono text-[13px]">cc</code>. The interpreter (
+          <code class="font-mono text-[13px]">ram run</code>) does not need one.
+        </p>
+        <ul class="mt-5 space-y-2.5 text-sm text-text-muted">
+          <li class="flex gap-2.5">
+            <Check size={15} className="mt-1 shrink-0 text-success" />
+            Linux and macOS are the primary development environments.
+          </li>
+          <li class="flex gap-2.5">
+            <Check size={15} className="mt-1 shrink-0 text-success" />
+            The interpreter also works on Windows; a few file and float-parsing behaviours are
+            documented as different.
+          </li>
+          <li class="flex gap-2.5">
+            <Check size={15} className="mt-1 shrink-0 text-success" />
+            No prebuilt binaries or package-manager packages are published yet.
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <div class="mt-5 grid gap-5 lg:grid-cols-2">
+      <section class="rounded-lg border border-border bg-bg-elevated p-6 sm:p-7">
+        <div class="flex items-center gap-2.5">
+          <Download size={17} className="text-accent" />
+          <h2 class="text-base font-semibold text-text">Verify and run tests</h2>
+        </div>
+        <p class="mt-2.5 text-sm leading-relaxed text-text-muted">
+          Check that both the interpreter and the native backend work on your machine.
+        </p>
+        <CodeBlock code={verifyCommands} lang="sh" title="Terminal" class="mt-5" />
+        <p class="mt-4 text-sm text-text-muted">
+          Run the full end-to-end suite with <code class="font-mono text-[13px]">cargo test</code>.
+          Native test cases are skipped automatically when no C compiler is available.
+        </p>
+      </section>
+
+      <section class="rounded-lg border border-border bg-bg-elevated p-6 sm:p-7">
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="text-base font-semibold text-text">Latest release</h2>
+          <span class="rounded-full border border-border bg-bg-subtle px-2.5 py-0.5 font-mono text-[11px] text-text-muted">
+            v{SITE.version}
+          </span>
+        </div>
+        <p class="mt-2.5 text-sm leading-relaxed text-text-muted">
+          Version {SITE.version} is the current beta release. Recent changes:
+        </p>
+        <ul class="mt-4 space-y-3">
+          {releases.map((release, index) => (
+            <li class="flex gap-3 text-sm">
+              <span
+                class:list={[
+                  'mt-0.5 shrink-0 font-mono text-[12px]',
+                  index === 0 ? 'text-accent' : 'text-text-faint',
+                ]}
+              >
+                {release.version}
+              </span>
+              <span class="leading-relaxed text-text-muted">{release.note}</span>
+            </li>
+          ))}
+        </ul>
+        <a
+          href={SITE.releasesUrl}
+          target="_blank"
+          rel="noreferrer"
+          class="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-accent transition-colors hover:text-accent-hover"
+        >
+          View releases on GitHub <ArrowUpRight size={14} />
+        </a>
+      </section>
+    </div>
+  </Container>
+</BaseLayout>

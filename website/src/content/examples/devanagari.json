@@ -1,0 +1,11 @@
+{
+  "title": "Devanagari keywords",
+  "description": "The same language written with Devanagari keywords.",
+  "language": "devanagari",
+  "category": "Basics",
+  "order": 16,
+  "tags": [
+    "devanagari"
+  ],
+  "code": "// पूर्णतया देवनागरी RAM कार्यक्रम — keywords, identifiers and digits in Devanagari.\nक्रिया योग(अ: पूर्णाङ्क, ब: पूर्णाङ्क) -> पूर्णाङ्क {\n    फल अ + ब\n}\n\nलिख्_पङ्क्ति(\"नमस्ते, जगत्!\")\nलिख्_पङ्क्ति(\"योग = \", योग(२, ३))\n\ncara गणना = ०\nयावत् गणना < ३ {\n    लिख्_पङ्क्ति(गणना)\n    गणना += १\n}"
+}

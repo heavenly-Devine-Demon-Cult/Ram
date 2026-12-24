@@ -1,0 +1,27 @@
+---
+interface Props {
+  title: string;
+  lead?: string;
+  label?: string;
+  class?: string;
+}
+
+const { title, lead, label, class: className = '' } = Astro.props;
+---
+
+<section class:list={['border-b border-border bg-bg-subtle/40', className]}>
+  <div class="mx-auto max-w-[var(--max-width)] px-5 py-16 sm:px-8 sm:py-20">
+    {label && (
+      <p class="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-accent">{label}</p>
+    )}
+    <h1 class="max-w-3xl text-balance text-3xl font-semibold tracking-[-0.03em] text-text sm:text-[2.75rem] sm:leading-[1.08]">
+      {title}
+    </h1>
+    {lead && (
+      <p class="mt-5 max-w-2xl text-[15px] leading-relaxed text-text-muted sm:text-lg sm:leading-relaxed">
+        {lead}
+      </p>
+    )}
+    <slot />
+  </div>
+</section>

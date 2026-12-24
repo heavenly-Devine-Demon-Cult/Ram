@@ -1,0 +1,72 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Container from '@/components/layout/Container.astro';
+import PageHeader from '@/components/layout/PageHeader.astro';
+import Playground from '@/components/playground/Playground.tsx';
+import { getCollection } from 'astro:content';
+import { Info } from 'lucide-react';
+import { SITE } from '@/lib/site';
+import { withBase } from '@/lib/url';
+
+const examples = (await getCollection('examples'))
+  .sort((a, b) => a.data.order - b.data.order)
+  .map((entry) => ({
+    id: entry.id,
+    title: entry.data.title,
+    description: entry.data.description,
+    code: entry.data.code,
+  }));
+---
+
+<BaseLayout
+  title="Playground"
+  description="An editor-only RAM playground with syntax highlighting and example programs. Browser execution will arrive with a future WebAssembly runtime."
+>
+  <PageHeader
+    label="Playground"
+    title="Write RAM in your browser."
+    lead="Edit RAM code with syntax highlighting, load examples from the repository and copy programs to run locally. The browser runtime is not available yet, so the output panel is clearly labelled editor-only."
+  />
+
+  <Container class="py-10 sm:py-12">
+    <div class="mb-6 flex items-start gap-3 rounded-md border border-border bg-accent-soft/60 px-4 py-3.5 text-sm leading-relaxed text-text">
+      <Info size={16} className="mt-1 shrink-0 text-accent" />
+      <p>
+        <span class="font-medium">Editor-only preview.</span> RAM does not ship a browser compiler
+        yet, so code is never executed here and no output is simulated. To run a program now, build
+        the CLI from <a href={SITE.repoUrl} target="_blank" rel="noreferrer" class="font-medium text-accent underline underline-offset-2">GitHub</a>{' '}
+        and use <code class="font-mono text-[12.5px]">ram run file.ram</code>. See the{' '}
+        <a href={withBase('/documentation/getting-started')} class="font-medium text-accent underline underline-offset-2">getting started guide</a>.
+      </p>
+    </div>
+
+    <Playground client:load examples={examples} />
+
+    <div class="mt-8 grid gap-4 sm:grid-cols-2">
+      <div class="rounded-lg border border-border bg-bg-elevated p-5">
+        <h2 class="text-sm font-semibold text-text">Run locally</h2>
+        <p class="mt-1.5 text-sm leading-relaxed text-text-muted">
+          Copy any example, save it as <code class="font-mono text-[12.5px]">main.ram</code>, then
+          run it with the interpreter or compile it natively:
+        </p>
+        <pre class="mt-3 overflow-x-auto rounded-md border border-border bg-bg-subtle px-3 py-2.5 font-mono text-[12px] text-text-muted"><code>ram run main.ram
+ram build main.ram -o main
+./main</code></pre>
+      </div>
+      <div class="rounded-lg border border-border bg-bg-elevated p-5">
+        <h2 class="text-sm font-semibold text-text">Built for a future runtime</h2>
+        <p class="mt-1.5 text-sm leading-relaxed text-text-muted">
+          The playground talks to a small runtime adapter. When a WebAssembly build of the RAM
+          interpreter is ready, it can be registered without redesigning the editor or output
+          panel. Until then, the Run button stays disabled.
+        </p>
+        <a
+          href={withBase('/ecosystem#roadmap')}
+          class="mt-3 inline-flex text-sm font-medium text-accent hover:text-accent-hover"
+        >
+          See the roadmap
+        </a>
+      </div>
+    </div>
+  </Container>
+</BaseLayout>

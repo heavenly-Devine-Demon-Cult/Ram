@@ -1,0 +1,11 @@
+{
+  "title": "Modules and imports",
+  "description": "Importing a library file with agama and calling its functions.",
+  "language": "sanskrit",
+  "category": "Programs",
+  "order": 14,
+  "tags": [
+    "imports"
+  ],
+  "code": "// Importing another RAM source file; paths resolve relative to this file.\nagama \"lib/shapes.ram\"\n\ndhruva kendra = bindu(0, 0)\ndhruva sthana = bindu(3, 4)\n\nlikh_pankti(\"kendra = \", kendra)\nlikh_pankti(\"sthana = \", sthana)\nlikh_pankti(\"duri = \", duri(kendra, sthana))\nlikh_pankti(\"names = \", sanyojay(namavali(), \" | \"))"
+}

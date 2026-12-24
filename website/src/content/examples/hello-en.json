@@ -1,0 +1,11 @@
+{
+  "title": "Hello, world (English)",
+  "description": "The same program using English keywords.",
+  "language": "english",
+  "category": "Basics",
+  "order": 2,
+  "tags": [
+    "print"
+  ],
+  "code": "// RAM — Sanskrit-native, English-aliased.\n// likh_pankti (लिख्_पङ्क्ति) = \"write a line\" = println.\nlikh_pankti(\"Namaste, Jagat!\")"
+}

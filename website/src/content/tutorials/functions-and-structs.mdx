@@ -1,0 +1,126 @@
+---
+title: Functions and Structs
+description: Bundle logic into functions and data into structs.
+order: 4
+level: intermediate
+duration: 12 min
+---
+
+Functions and structs are the building blocks of larger RAM programs.
+
+## Declaring functions
+
+```ram
+kriya add(a: purnanka, b: purnanka) -> purnanka {
+    phala a + b
+}
+```
+
+The English keywords are `fn` and `return`:
+
+```ram
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+```
+
+Parameters and return types are written with type names. Omit `-> Type` for a function that returns nothing.
+
+## Implicit returns
+
+The last expression in a block can be the return value, so the English version can be written more compactly:
+
+```ram
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+```
+
+## Recursion
+
+```ram
+fn fact(n: Int) -> Int {
+    if n <= 1 { return 1; }
+    return n * fact(n - 1);
+}
+
+println(fact(6))   // 720
+```
+
+Top-level functions can call functions defined later in the file.
+
+## Structs
+
+A `struct` / `rachana` groups named fields:
+
+```ram
+rachana Point {
+    x: purnanka
+    y: purnanka
+}
+```
+
+Build one with a struct literal:
+
+```ram
+dhruva p = Point { x: 3, y: 4 }
+```
+
+Read fields with a dot:
+
+```ram
+likh_pankti(p.x, ", ", p.y)
+```
+
+## Value semantics
+
+Structs are value types. Assigning a struct copies it:
+
+```ram
+cara q = p
+q.x = 10
+likh_pankti(p.x)   // still 3
+likh_pankti(q.x)   // 10
+```
+
+## Structs in functions
+
+```ram
+fn translate(p: Point, dx: Int, dy: Int) -> Point {
+    Point { x: p.x + dx, y: p.y + dy }
+}
+```
+
+Nested structs and struct fields holding arrays work too. Empty structs, `Unit` fields and recursive by-value structs are rejected.
+
+## Exercise
+
+Write a `Rectangle` struct with `width` and `height` fields, plus a function that returns its area and another that returns a new rectangle scaled by a factor.
+
+<details>
+<summary>Show solution</summary>
+
+```ram
+rachana Rectangle {
+    width: purnanka
+    height: purnanka
+}
+
+kriya area(r: Rectangle) -> purnanka {
+    r.width * r.height
+}
+
+kriya scaled(r: Rectangle, factor: purnanka) -> Rectangle {
+    Rectangle { width: r.width * factor, height: r.height * factor }
+}
+
+dhruva r = Rectangle { width: 3, height: 4 }
+likh_pankti(area(r))
+likh_pankti(area(scaled(r, 2)))
+```
+
+</details>
+
+## Next
+
+Continue with [Enums and Pattern Matching](/learn/enums-and-matching).

@@ -1,0 +1,12 @@
+{
+  "title": "Formatting",
+  "description": "Template formatting with positional placeholders and escaped braces.",
+  "language": "sanskrit",
+  "category": "Text",
+  "order": 13,
+  "tags": [
+    "fmt",
+    "strings"
+  ],
+  "code": "// String formatting with fmt / samskara.\n// {} takes arguments in order, {N} picks an argument by index,\n// and {{ / }} produce literal braces.\ndhruva nama = \"Sita\"\ndhruva umar = 21\n\nlikh_pankti(samskara(\"Namaste, {}! Next year you are {}.\", nama, umar + 1))\nlikh_pankti(samskara(\"{1} before {0}\", \"one\", \"two\"))\nlikh_pankti(samskara(\"{{not a placeholder}} = {}\", 42))\nlikh_pankti(samskara(\"no args, literal braces {{ }}\"))\nlikh_pankti(samskara(\"unicode: {} / {} / {}\", \"नमस्ते\", 3.5, satya))\nlikh_pankti(samskara(\"{0} + {0} = {1}\", 7, 14))"
+}

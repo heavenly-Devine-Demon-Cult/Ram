@@ -1,0 +1,12 @@
+{
+  "title": "Enum arrays",
+  "description": "Arrays of enum values with push/pop, search and iteration.",
+  "language": "mixed",
+  "category": "Collections",
+  "order": 11,
+  "tags": [
+    "enums",
+    "arrays"
+  ],
+  "code": "// Arrays of enum values: literals, indexing, push/pop, search, reverse and loops.\nvarga chinha {\n    rikta\n    sankhya(purnanka)\n    shabda(vakya)\n}\n\nrachana peti {\n    vastu: [chinha]\n}\n\ncara xs: [chinha] = [chinha.rikta, chinha.sankhya(1), chinha.shabda(\"hi\")]\nlikh_pankti(xs)\nlikh_pankti(reverse(xs))\nlikh_pankti(contains(xs, chinha.sankhya(1)), \" \", index_of(xs, chinha.shabda(\"hi\")))\npush(xs, chinha.sankhya(2))\nlikh_pankti(xs)\ncara last: chinha = pop(xs)\nlikh_pankti(last)\nprati v madhye xs { likh_pankti(v) }\n\ndhruva p = peti { vastu: [chinha.rikta, chinha.shabda(\"s\")] }\nlikh_pankti(p)"
+}

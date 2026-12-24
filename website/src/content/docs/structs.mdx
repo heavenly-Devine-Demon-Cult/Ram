@@ -1,0 +1,92 @@
+---
+title: Structs
+description: Named record types with typed fields and value semantics.
+section: Language
+order: 8
+---
+
+Structs are declared with `struct` or `rachana`. They group named, typed fields.
+
+```ram
+rachana Bindu {
+    x: dashamsha
+    y: dashamsha
+}
+
+rachana Vidyarthi {
+    nama: vakya
+    ayu: purnanka
+    sthana: Bindu
+    sakriya: tarka
+}
+```
+
+## Constructing structs
+
+Struct literals use curly braces and `field: value` pairs.
+
+```ram
+dhruva a = Bindu { x: 3.0, y: 4.0 }
+dhruva s = Vidyarthi {
+    nama: "Sita",
+    ayu: 20,
+    sthana: Bindu { x: 1.5, y: 2.5 },
+    sakriya: satya,
+}
+```
+
+## Field access and mutation
+
+Reads and writes use dot notation. Nested field access works to arbitrary depth.
+
+```ram
+cara b = a
+b.x = 12.0
+b.y += 1.0
+
+cara s = Vidyarthi { nama: "Rama", ayu: 21, sthana: a, sakriya: satya }
+s.sthana.x += 1.0
+likh_pankti(s.sthana.x)
+```
+
+## Value semantics
+
+Structs are value types. Assigning a struct copies its fields, so changing the copy does not affect the original.
+
+```ram
+cara b = a
+b.x = 12.0
+// a.x is still 3.0
+```
+
+A struct field can hold an array. Structs can also be stored in arrays and passed to or returned from functions.
+
+## Structs in functions
+
+```ram
+kriya shift_x(p: Bindu, dx: dashamsha) -> Bindu {
+    phala Bindu { x: p.x + dx, y: p.y }
+}
+```
+
+## Printing
+
+Printing a struct prints its type name and fields:
+
+```ram
+likh_pankti(a)
+```
+
+## Limitations
+
+- Empty structs are rejected.
+- `Unit` fields are rejected.
+- Recursive by-value structs (a struct containing itself) are rejected.
+- Structs do not support `==` / `!=` yet.
+- There are no methods on structs.
+- `arr[0].x = v` is not supported; update the element copy and assign it back.
+
+## Next
+
+- [Enums](/documentation/enums) — tagged unions with pattern matching.
+- [Arrays](/documentation/arrays) — arrays of structs.

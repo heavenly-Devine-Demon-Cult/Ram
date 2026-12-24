@@ -1,0 +1,12 @@
+{
+  "title": "Enums and match",
+  "description": "A shape enum with payload variants and a match expression.",
+  "language": "sanskrit",
+  "category": "Types",
+  "order": 9,
+  "tags": [
+    "enums",
+    "match"
+  ],
+  "code": "// varga (enum) introduces a small shape type; milana (match) picks a variant.\nvarga akriti {\n    bindu\n    vritta(dashamsha)\n    ayata(dashamsha, dashamsha)\n}\n\nkriya kshetraphala(a: akriti) -> dashamsha {\n    phala milana a {\n        bindu => 0.0\n        vritta(r) => 3.14 * r * r\n        ayata(w, h) => w * h\n    }\n}\n\nkriya varnana(a: akriti) -> vakya {\n    phala milana a {\n        bindu => \"bindu\"\n        vritta(r) => \"vritta \" + to_str(r)\n        ayata(w, h) => \"ayata \" + to_str(w) + \" x \" + to_str(h)\n    }\n}\n\ndhruva a = akriti.vritta(2.5)\ndhruva b = akriti.ayata(3.0, 4.0)\ndhruva c = akriti.bindu\nlikh_pankti(varnana(a), \" area = \", kshetraphala(a))\nlikh_pankti(varnana(b), \" area = \", kshetraphala(b))\nlikh_pankti(varnana(c), \" area = \", kshetraphala(c))"
+}

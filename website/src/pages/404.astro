@@ -1,0 +1,33 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Container from '@/components/layout/Container.astro';
+import { ArrowRight, Home } from 'lucide-react';
+import { withBase } from '@/lib/url';
+---
+
+<BaseLayout title="Page not found" description="The requested page could not be found.">
+  <Container size="narrow" class="flex flex-col items-start py-24 sm:py-32">
+    <p class="font-mono text-xs uppercase tracking-[0.18em] text-accent">404</p>
+    <h1 class="mt-4 text-3xl font-semibold tracking-[-0.03em] text-text sm:text-4xl">
+      This page does not exist.
+    </h1>
+    <p class="mt-4 max-w-lg text-[15px] leading-relaxed text-text-muted">
+      The page may have moved, or the link might be outdated. Try the documentation, the
+      playground, or head back to the homepage.
+    </p>
+    <div class="mt-8 flex flex-wrap gap-3">
+      <a
+        href={withBase('/')}
+        class="inline-flex h-10 items-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-hover"
+      >
+        <Home size={15} /> Home
+      </a>
+      <a
+        href={withBase('/documentation')}
+        class="inline-flex h-10 items-center gap-2 rounded-md border border-border bg-bg-elevated px-4 text-sm font-medium text-text transition-colors hover:border-border-strong"
+      >
+        Documentation <ArrowRight size={15} />
+      </a>
+    </div>
+  </Container>
+</BaseLayout>

@@ -1,0 +1,58 @@
+<script is:inline>
+  (function () {
+    function enhanceCodeBlocks() {
+      document.querySelectorAll('.prose-ram pre.astro-code').forEach(function (pre) {
+        if (pre.parentElement && pre.parentElement.classList.contains('code-wrap')) return;
+        var wrap = document.createElement('div');
+        wrap.className = 'code-wrap';
+        pre.parentNode.insertBefore(wrap, pre);
+        wrap.appendChild(pre);
+
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'docs-copy-btn';
+        button.setAttribute('aria-label', 'Copy code');
+        button.textContent = 'Copy';
+
+        button.addEventListener('click', function () {
+          var text = pre.textContent || '';
+          function done() {
+            button.textContent = 'Copied';
+            window.setTimeout(function () {
+              button.textContent = 'Copy';
+            }, 1800);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(function () { fallback(text, done); });
+          } else {
+            fallback(text, done);
+          }
+        });
+
+        wrap.appendChild(button);
+      });
+    }
+
+    function fallback(text, done) {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand('copy');
+        done();
+      } catch (e) {
+        /* ignore */
+      }
+      document.body.removeChild(area);
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', enhanceCodeBlocks);
+    } else {
+      enhanceCodeBlocks();
+    }
+  })();
+</script>

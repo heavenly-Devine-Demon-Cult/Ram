@@ -1,0 +1,70 @@
+---
+title: Modules and Imports
+description: Splitting a RAM program across files with import and agama.
+section: Language
+order: 10
+---
+
+A RAM file can import another RAM file with `import` or `agama` at the top level.
+
+```ram
+agama "lib/shapes.ram"
+
+dhruva kendra = bindu(0, 0)
+dhruva sthana = bindu(3, 4)
+
+likh_pankti("duri = ", duri(kendra, sthana))
+```
+
+## How imports work
+
+- Paths are resolved relative to the importing file.
+- The imported file is spliced in at the import site.
+- Each file is included once per program.
+- Import cycles are reported as errors, with the file chain.
+- Imported files are ordinary RAM files; their top-level functions, structs, enums and bindings are shared with the importer.
+
+## Example library
+
+`examples/modules.ram` imports `examples/lib/shapes.ram`:
+
+```ram
+// lib/shapes.ram
+rachana Bindu {
+    x: purnanka,
+    y: purnanka,
+}
+
+kriya bindu(x: purnanka, y: purnanka) -> Bindu {
+    Bindu { x: x, y: y }
+}
+
+kriya duri(a: Bindu, b: Bindu) -> purnanka {
+    shuddha(a.x - b.x) + shuddha(a.y - b.y)
+}
+
+kriya namavali() -> [vakya] {
+    vibhaj("shunya,eka,dvi", ",")
+}
+```
+
+Then:
+
+```ram
+agama "lib/shapes.ram"
+
+dhruva kendra = bindu(0, 0)
+dhruva sthana = bindu(3, 4)
+likh_pankti(duri(kendra, sthana))
+```
+
+## Limitations
+
+- One global namespace; there are no selective imports or aliases.
+- No `pub` / private visibility yet.
+- Semantic errors in imported code report the line number without the file name; syntax errors during loading do show the path.
+
+## Next
+
+- [Interpreter](/documentation/interpreter)
+- [Native Compilation](/documentation/native-compilation)

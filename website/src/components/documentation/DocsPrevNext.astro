@@ -1,0 +1,45 @@
+---
+import { ArrowLeft, ArrowRight } from 'lucide-react';
+import type { DocEntry } from '@/lib/docs';
+import { withBase } from '@/lib/url';
+
+interface Props {
+  prev?: DocEntry;
+  next?: DocEntry;
+}
+
+const { prev, next } = Astro.props;
+---
+
+{(prev || next) && (
+  <nav aria-label="Documentation pagination" class="mt-14 grid gap-3 border-t border-border pt-6 sm:grid-cols-2">
+    {prev ? (
+      <a
+        href={withBase(`/documentation/${prev.id}`)}
+        class="group flex flex-col rounded-md border border-border bg-bg-elevated p-4 transition-colors hover:border-border-strong"
+      >
+        <span class="inline-flex items-center gap-1.5 text-xs text-text-faint">
+          <ArrowLeft size={13} /> Previous
+        </span>
+        <span class="mt-1 text-sm font-medium text-text group-hover:text-accent">
+          {prev.data.title}
+        </span>
+      </a>
+    ) : (
+      <span class="hidden sm:block" />
+    )}
+    {next && (
+      <a
+        href={withBase(`/documentation/${next.id}`)}
+        class="group flex flex-col items-start rounded-md border border-border bg-bg-elevated p-4 transition-colors hover:border-border-strong sm:items-end sm:text-right"
+      >
+        <span class="inline-flex items-center gap-1.5 text-xs text-text-faint">
+          Next <ArrowRight size={13} />
+        </span>
+        <span class="mt-1 text-sm font-medium text-text group-hover:text-accent">
+          {next.data.title}
+        </span>
+      </a>
+    )}
+  </nav>
+)}

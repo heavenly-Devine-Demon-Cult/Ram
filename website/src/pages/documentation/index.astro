@@ -1,0 +1,79 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Container from '@/components/layout/Container.astro';
+import PageHeader from '@/components/layout/PageHeader.astro';
+import { ArrowRight, BookOpen, FileText } from 'lucide-react';
+import { buildDocNav, getDocsSorted } from '@/lib/docs';
+import { withBase } from '@/lib/url';
+import { SITE } from '@/lib/site';
+
+const docs = await getDocsSorted();
+const sections = buildDocNav(docs);
+const sectionDescriptions: Record<string, string> = {
+  'Getting Started': 'What RAM is, how to build the compiler and how to run your first program.',
+  Language: 'Syntax, types, bindings, functions, arrays, structs, enums and imports.',
+  Reference: 'Built-in functions, file operations, error handling and example programs.',
+  Toolchain: 'The tree-walking interpreter, the native C backend and troubleshooting.',
+};
+---
+
+<BaseLayout
+  title="Documentation"
+  description="Complete RAM language documentation: getting started, language reference, built-ins, toolchain and examples."
+>
+  <PageHeader
+    label="Documentation"
+    title="Everything you need to write RAM."
+    lead={`Reference and guides for RAM v${SITE.version}. Code examples are drawn from the repository and can be run with the interpreter or compiled natively.`}
+  >
+    <div class="mt-7 flex flex-wrap gap-3">
+      <a
+        href={withBase('/documentation/getting-started')}
+        class="inline-flex h-10 items-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-hover"
+      >
+        Start here <ArrowRight size={15} />
+      </a>
+      <a
+        href={withBase('/documentation/built-in-functions')}
+        class="inline-flex h-10 items-center gap-2 rounded-md border border-border bg-bg-elevated px-4 text-sm font-medium text-text transition-colors hover:border-border-strong"
+      >
+        Built-in reference
+      </a>
+    </div>
+  </PageHeader>
+
+  <Container class="py-14">
+    <div class="grid gap-5 md:grid-cols-2">
+      {sections.map((section) => (
+        <section class="rounded-lg border border-border bg-bg-elevated p-6">
+          <div class="flex items-center gap-2.5">
+            <span class="flex h-8 w-8 items-center justify-center rounded-md bg-accent-soft text-accent">
+              <BookOpen size={15} />
+            </span>
+            <h2 class="text-base font-semibold tracking-[-0.01em] text-text">{section.name}</h2>
+          </div>
+          <p class="mt-3 text-sm leading-relaxed text-text-muted">
+            {sectionDescriptions[section.name] ?? 'Documentation pages in this section.'}
+          </p>
+          <ul class="mt-5 space-y-1.5">
+            {section.items.map((item) => (
+              <li>
+                <a
+                  href={withBase(`/documentation/${item.slug}`)}
+                  class="group flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-text-muted transition-colors hover:bg-bg-subtle hover:text-text"
+                >
+                  <FileText size={14} className="shrink-0 text-text-faint" />
+                  <span class="flex-1">{item.title}</span>
+                  <ArrowRight
+                    size={14}
+                    className="text-text-faint opacity-0 transition-opacity group-hover:opacity-100"
+                  />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  </Container>
+</BaseLayout>

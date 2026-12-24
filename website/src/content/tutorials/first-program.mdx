@@ -1,0 +1,91 @@
+---
+title: Your First Program
+description: Write, run and inspect a RAM program from an empty file.
+order: 1
+level: beginner
+duration: 5 min
+---
+
+In this tutorial you will write a small program, run it with the interpreter, and compile it to a native binary.
+
+## What you need
+
+- The `ram` binary built from source. See [Installation](/documentation/installation).
+- A text editor.
+
+## Step 1: Print a line
+
+Create a file named `hello.ram` and add one line:
+
+```ram
+likh_pankti("Namaste, Jagat!")
+```
+
+Run it:
+
+```sh
+./target/release/ram run hello.ram
+```
+
+You should see `Namaste, Jagat!` printed to the terminal. `likh_pankti` is the Sanskrit name for `println`; the English spelling works identically:
+
+```ram
+println("Namaste, Jagat!")
+```
+
+## Step 2: Add a value
+
+Programs can hold values in bindings. `dhruva` / `let` creates an immutable binding, and `cara` / `let mut` creates one you can change.
+
+```ram
+dhruva greeting = "Namaste"
+likh_pankti(greeting + ", Jagat!")
+```
+
+`+` joins strings. Bindings infer their type from the value, so no annotation is needed here.
+
+## Step 3: Add a loop
+
+```ram
+cara count = 0
+yavat count < 3 {
+    likh_pankti("count is ", count)
+    count += 1
+}
+```
+
+`yavat` is `while`. Each pass prints the count and increases it by one. Note that `count` is declared with `cara` because it changes.
+
+## Step 4: Check and compile
+
+```sh
+./target/release/ram check hello.ram
+./target/release/ram build hello.ram -o hello
+./hello
+```
+
+`build` emits C, compiles it with `clang` or `gcc`, and produces a standalone binary.
+
+## Exercise
+
+Write a program that counts down from 5 to 1 and then prints `"ignition"`.
+
+Try it before opening the solution.
+
+<details>
+<summary>Show solution</summary>
+
+```ram
+cara n = 5
+yavat n > 0 {
+    likh_pankti(n)
+    n -= 1
+}
+likh_pankti("ignition")
+```
+
+</details>
+
+## Next
+
+Continue with [Variables and Mutability](/learn/variables-and-mutability).

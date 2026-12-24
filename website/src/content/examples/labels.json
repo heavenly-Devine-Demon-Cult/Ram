@@ -1,0 +1,12 @@
+{
+  "title": "Labelled loops",
+  "description": "Breaking and continuing outer loops by label.",
+  "language": "sanskrit",
+  "category": "Programs",
+  "order": 15,
+  "tags": [
+    "loops",
+    "labels"
+  ],
+  "code": "// Labels let break / viram and continue / punah target an outer loop.\ncara pair = \"-\"\nbahya: prati i madhye 0..4 {\n    prati j madhye 0..4 {\n        yadi i == 1 && j == 2 {\n            pair = to_str(i) + \",\" + to_str(j)\n            viram bahya\n        }\n    }\n}\nlikh_pankti(\"first hit: \", pair)\n\ncara sum = 0\nouter: prati i madhye 0..5 {\n    yadi i == 2 {\n        punah outer\n    }\n    prati j madhye 0..3 {\n        yadi i == 3 && j == 1 {\n            viram outer\n        }\n        sum += i * 10 + j\n    }\n}\nlikh_pankti(\"sum: \", sum)\n\ncara n = 0\ncara seen = \"\"\ncount: yavat n < 4 {\n    n += 1\n    yadi n == 2 { punah count }\n    seen = seen + to_str(n)\n}\nlikh_pankti(\"seen: \", seen)"
+}

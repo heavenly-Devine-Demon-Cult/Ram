@@ -1,0 +1,75 @@
+---
+title: Error Handling
+description: Compile-time checks, runtime failures and how RAM reports errors today.
+section: Reference
+order: 13
+---
+
+RAM is strict about types and binding rules, but it does not have a `Result` or `Option` type yet. Understanding which failures are caught early and which stop the program is important.
+
+## Compile-time errors
+
+Both backends reject programs before running them for:
+
+- Type mismatches in bindings, calls, returns, operators and `match` arms.
+- Assigning to an immutable binding.
+- Undeclared names and wrong argument counts.
+- Missing return values and wrong return types.
+- Non-exhaustive `match` and unreachable arms (when the enum type is known).
+- Missing types on function parameters in native builds.
+- Empty array literals without a type annotation.
+
+```sh
+./target/release/ram check program.ram
+```
+
+`ram check` runs the parser and the static checks without executing anything.
+
+## Runtime errors
+
+Some failures can only be detected while running:
+
+- Out-of-bounds array or string indexing.
+- `pop` on an empty array.
+- Failed `to_int` / `to_float` conversions.
+- Missing or unreadable files, invalid UTF-8.
+- Division by zero (native).
+- A `match` that reaches no arm when the interpreter could not statically prove exhaustiveness.
+
+A runtime error prints a message and stops the program with a non-zero exit status. There is currently no way to catch it.
+
+## Validating input
+
+For user input and parsed numbers, check first:
+
+```ram
+dhruva raw = read_line()
+yadi is_int(raw) {
+    dhruva n = to_int(raw)
+    likh_pankti("number: ", n)
+} else {
+    likh_pankti("not an integer: ", raw)
+}
+```
+
+`is_int` and `is_float` follow the same parsing rules as `to_int` and `to_float`, so a successful check means the conversion will succeed.
+
+## Exit codes
+
+Use `exit(code)` / `nirgama(code)` to finish with a specific status:
+
+```ram
+yadi len(args()) == 0 {
+    likh_pankti("usage: program <file>")
+    exit(1)
+}
+```
+
+## What is planned
+
+An `Option` / `Result`-style error type built on enums is on the roadmap, along with the larger memory-management and standard-library work. Until then, keep failures close to the edges of your program and validate external input.
+
+## Next
+
+- [Troubleshooting](/documentation/troubleshooting)
+- [Roadmap](/ecosystem#roadmap)

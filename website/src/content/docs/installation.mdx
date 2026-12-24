@@ -1,0 +1,68 @@
+---
+title: Installation
+description: Build the RAM compiler and runtime from source on your machine.
+section: Getting Started
+order: 2
+---
+
+RAM is distributed as source. You build the `ram` CLI with Cargo.
+
+## Requirements
+
+- **Rust and Cargo** — a recent stable toolchain.
+- **A C compiler** — `clang`, `gcc` or `cc` on your `PATH`, needed for `ram build`. The interpreter (`ram run`) does not need one.
+
+There are no external Rust crates. The project builds with the standard toolchain.
+
+## Build from source
+
+```sh
+git clone https://github.com/heavenly-Devine-Demon-Cult/Ram.git
+cd Ram
+cargo build --release
+```
+
+The binary is written to `./target/release/ram`.
+
+```sh
+./target/release/ram version
+```
+
+## Put `ram` on your PATH
+
+Optionally, copy or link the release binary somewhere on your `PATH`:
+
+```sh
+cp target/release/ram ~/.local/bin/ram
+```
+
+Or use it directly from the repository with `./target/release/ram`.
+
+## Verify the install
+
+```sh
+./target/release/ram run examples/fib.ram
+./target/release/ram check examples/tour.ram
+./target/release/ram build examples/fib.ram -o fib
+./fib
+```
+
+If `ram build` reports that no C compiler was found, install `clang` or `gcc` and try again.
+
+## Supported platforms
+
+RAM itself is platform-agnostic Rust and C11 code, and the project targets desktop operating systems where Rust and a C compiler are available (Linux and macOS are the primary development environments; Windows is supported by the interpreter, with a few documented differences in file handling and floating-point parsing).
+
+## Build and test the compiler
+
+```sh
+cargo test
+```
+
+The test suite builds every example natively, runs it, and compares the output against the interpreter. Native tests are skipped automatically when no C compiler is available.
+
+## Next steps
+
+- [Getting Started](/documentation/getting-started)
+- [Native Compilation](/documentation/native-compilation)
+- [Troubleshooting](/documentation/troubleshooting)

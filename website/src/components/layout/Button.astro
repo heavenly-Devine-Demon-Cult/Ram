@@ -1,0 +1,48 @@
+---
+interface Props {
+  href: string;
+  variant?: 'primary' | 'secondary' | 'ghost';
+  size?: 'sm' | 'md';
+  external?: boolean;
+  class?: string;
+  iconPosition?: 'left' | 'right';
+}
+
+const {
+  href,
+  variant = 'primary',
+  size = 'md',
+  external = false,
+  class: className = '',
+  iconPosition = 'right',
+} = Astro.props;
+
+const variants = {
+  primary:
+    'bg-accent text-accent-contrast hover:bg-accent-hover border border-transparent shadow-sm',
+  secondary:
+    'bg-bg-elevated text-text hover:border-border-strong border border-border',
+  ghost: 'text-text-muted hover:text-text hover:bg-bg-subtle border border-transparent',
+};
+
+const sizes = {
+  sm: 'h-8 px-3 text-[13px] gap-1.5',
+  md: 'h-10 px-4 text-sm gap-2',
+};
+---
+
+<a
+  href={href}
+  target={external ? '_blank' : undefined}
+  rel={external ? 'noreferrer' : undefined}
+  class:list={[
+    'inline-flex items-center justify-center rounded-md font-medium transition-all duration-150',
+    variants[variant],
+    sizes[size],
+    className,
+  ]}
+>
+  {iconPosition === 'left' && <slot name="icon" />}
+  <slot />
+  {iconPosition === 'right' && <slot name="icon" />}
+</a>

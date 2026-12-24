@@ -1,0 +1,66 @@
+---
+title: Troubleshooting
+description: Common build and runtime problems and how to resolve them.
+section: Toolchain
+order: 17
+---
+
+## `ram build` cannot find a C compiler
+
+```
+no C compiler found (looked for clang, gcc, cc)
+```
+
+Install `clang` or `gcc` and make sure it is on your `PATH`. The generated C is kept next to the output path so you can compile it manually with any compiler that supports GNU statement expressions.
+
+## `ram: command not found`
+
+The binary lives at `target/release/ram` after `cargo build --release`. Either call it with the full path, copy it to `~/.local/bin`, or add the folder to your `PATH`.
+
+## Type errors in the native build that the interpreter accepted
+
+Native builds require every function parameter to have a type annotation, and reject nested arrays such as `[[Int]]`. Run `ram check file.ram` to see the static errors before building.
+
+## `match` is not exhaustive
+
+Every variant of the enum must be covered. Remember that guarded arms and literal payload patterns do not count toward coverage. Add a binding or wildcard arm for the remaining variants.
+
+## `match` arm types differ
+
+All arms of a `match` expression must have the same result type. If one arm returns `Int` and another returns `Str`, convert them to a common type with `to_str`.
+
+## Cannot assign to a binding
+
+Bindings are immutable by default. Use `cara` / `let mut` for values you intend to change. Function parameters and pattern bindings are immutable too.
+
+## Array index out of bounds
+
+Indices are zero-based and checked at runtime. Use `len(xs)` / `maap(xs)` and verify the bounds before indexing. Negative indices are not supported.
+
+## `to_int` or `to_float` fails at runtime
+
+Guard conversions with `is_int` / `is_float` first. Surrounding whitespace is allowed, but empty strings, partial numbers and non-numeric text fail.
+
+## Unexpected empty file or extra blank line
+
+`read_lines` ignores a single trailing newline, and `write_lines` always writes a newline after every line. For exact byte control use `read_file` and `write_file` with `split` / `join`.
+
+## Float output differs between interpreter and native
+
+The interpreter uses Rust formatting and the native backend uses `%.15g`, so the last digits can differ for long or irrational values. This is expected.
+
+## `struct` errors
+
+RAM rejects empty structs, `Unit` fields and recursive by-value structs. `arr[0].x = v` is also not allowed — copy the element, update it, and assign it back.
+
+## Import errors
+
+Import paths are relative to the importing file. Cycles are reported with the file chain. There are no selective imports or aliases yet.
+
+## Tests fail because no C compiler is available
+
+End-to-end tests skip native cases automatically when no compiler is found. Install `clang` or `gcc` to run them.
+
+## Still stuck?
+
+Open an issue on [GitHub](https://github.com/heavenly-Devine-Demon-Cult/Ram/issues) with the program, the command you ran, and the full output. For questions and discussion, use [Discussions](https://github.com/heavenly-Devine-Demon-Cult/Ram/discussions).

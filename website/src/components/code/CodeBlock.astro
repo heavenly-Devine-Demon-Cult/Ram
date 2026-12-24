@@ -1,0 +1,37 @@
+---
+import CopyButton from './CopyButton.tsx';
+import { highlightCode } from '@/lib/highlight';
+
+interface Props {
+  code: string;
+  lang?: string;
+  title?: string;
+  showHeader?: boolean;
+  class?: string;
+}
+
+const { code, lang = 'ram', title, showHeader = true, class: className = '' } = Astro.props;
+const cleanCode = code.replace(/\s+$/, '');
+const html = await highlightCode(cleanCode, lang);
+const languageLabel =
+  lang === 'ram' ? 'RAM' : lang === 'sh' || lang === 'bash' ? 'Shell' : lang.toUpperCase();
+---
+
+<div class:list={['code-shell', className]}>
+  {showHeader && (
+    <div class="flex items-center justify-between gap-3 border-b border-code-border bg-[color-mix(in_srgb,var(--code-border)_35%,var(--code-bg))] py-1.5 pl-4 pr-2">
+      <div class="flex min-w-0 items-center gap-2.5">
+        <span class="flex gap-1.5" aria-hidden="true">
+          <span class="h-2 w-2 rounded-full bg-[#4a4f46]"></span>
+          <span class="h-2 w-2 rounded-full bg-[#4a4f46]"></span>
+          <span class="h-2 w-2 rounded-full bg-accent/80"></span>
+        </span>
+        <span class="truncate font-mono text-[11px] text-[#9aa093]">
+          {title ?? languageLabel}
+        </span>
+      </div>
+      <CopyButton client:load text={cleanCode} />
+    </div>
+  )}
+  <div class="code-body" set:html={html} />
+</div>

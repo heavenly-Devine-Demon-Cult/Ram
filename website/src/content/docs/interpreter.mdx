@@ -1,0 +1,57 @@
+---
+title: Interpreter
+description: How ram run works, what it shares with the native backend, and where it differs.
+section: Toolchain
+order: 14
+---
+
+The tree-walking interpreter is the fastest way to run a RAM program. It needs no C compiler.
+
+```sh
+./target/release/ram run examples/tour.ram
+```
+
+Arguments after the file name are passed to the program and appear in `args()` / `yukti()`:
+
+```sh
+./target/release/ram run program.ram one two three
+```
+
+## What it does
+
+1. Loads the file and resolves `import` / `agama` declarations.
+2. Lexes Unicode source and resolves keywords in English, Romanized Sanskrit, IAST and Devanagari.
+3. Parses into a language-neutral AST.
+4. Statically checks the things it can, then walks the AST to execute.
+
+The interpreter and the native backend enforce the same type, mutability and return rules.
+
+## Performance
+
+The interpreter is intended for development, tests and small programs. Version 0.20.0 was a speed pass for variable lookups. For compute-heavy programs or standalone distribution, compile natively with `ram build`.
+
+## Differences from native mode
+
+The interpreter is slightly more permissive and slightly different in a few corners:
+
+- Function parameters may omit type annotations in the interpreter; the native backend requires them.
+- Structs and enums inside arrays can be read and assigned as a whole, but not mutated field-by-field in place.
+- Some `match` checks run when the match is reached if the interpreter cannot infer the enum type statically. Wrong arm result types or guard types can pass `ram run` and fail when reached, while `ram check` rejects them up front.
+- Number parsing trims Unicode whitespace in the interpreter and ASCII whitespace in native C.
+- `Float` printing uses Rust formatting in the interpreter versus `%.15g` in C, so long values may differ in the last digits.
+- Non-UTF-8 environment values error in the interpreter; native returns raw bytes.
+
+Most programs never notice these differences, and the test suite compares native output against the interpreter for every example.
+
+## Related commands
+
+```sh
+./target/release/ram check program.ram    # parse and static check
+./target/release/ram emit-c program.ram   # print generated C
+./target/release/ram build program.ram    # compile natively
+```
+
+## Next
+
+- [Native Compilation](/documentation/native-compilation)
+- [Troubleshooting](/documentation/troubleshooting)

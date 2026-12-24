@@ -1,0 +1,13 @@
+{
+  "title": "Fibonacci (English)",
+  "description": "English-keyword version of the Fibonacci example.",
+  "language": "english",
+  "category": "Basics",
+  "order": 4,
+  "tags": [
+    "functions",
+    "recursion",
+    "loops"
+  ],
+  "code": "// fib_en.ram — the same program as fib.ram, written in English keywords.\nfn fib(n: Int) -> Int {\n    if n < 2 { return n; }\n    return fib(n - 1) + fib(n - 2);\n}\n\nlet mut i = 0;\nwhile i < 10 {\n    println(fib(i));\n    i += 1;\n}"
+}

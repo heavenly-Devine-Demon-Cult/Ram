@@ -1,0 +1,79 @@
+---
+title: File Operations
+description: Reading, writing, appending, line files and environment variables.
+section: Reference
+order: 12
+---
+
+RAM's file helpers work on UTF-8 text. Failures — missing files, permission errors, invalid UTF-8 — stop the program with a runtime error.
+
+## Whole files
+
+```ram
+dhruva text = read_file("notes.txt")
+write_file("copy.txt", text)
+append_file("copy.txt", "\nmore text\n")
+likh_pankti(file_exists("copy.txt"))
+remove_file("copy.txt")
+```
+
+- `write_file` replaces the file, creating it if needed.
+- `append_file` adds text without adding a newline itself, and creates the file if needed.
+- `remove_file` removes files, not directories.
+- `file_exists` reports whether the path can be opened as a file; behaviour for directories and special files can differ between the interpreter and Windows.
+
+## Line-by-line files
+
+`read_lines` returns a `[Str]` of lines. A trailing newline does not add an extra empty line, and CRLF line endings are stripped.
+
+`write_lines` writes a `[Str]` of lines, adding a newline after each one and replacing the file. An empty array produces an empty file.
+
+```ram
+dhruva lines = read_lines("input.txt")
+write_lines("output.txt", lines)
+```
+
+`read_lines` splits on `\n` only; a lone `\r` is not a separator and one trailing `\r` is stripped from each line. If you need exact bytes, use `join` + `write_file`.
+
+## Standard input and output
+
+```ram
+dhruva all = read_all()          // everything until EOF
+dhruva line = read_line()        // one line, or "" at EOF
+println("got ", line)
+```
+
+`read_line` strips the newline. `read_all` reads whatever remains on stdin.
+
+## Command-line arguments
+
+`args()` returns the arguments after the file name as `[Str]`.
+
+```sh
+ram run examples/io.ram target.txt
+```
+
+```ram
+dhruva cli = args()
+yadi len(cli) > 0 {
+    write_file(cli[0], "hello\n")
+}
+```
+
+## Environment variables
+
+`env(name)` returns the value or `""` if it is unset. Use `env_exists(name)` to distinguish an unset variable from one set to an empty string.
+
+```ram
+yadi env_exists("HOME") {
+    likh_pankti("home: ", env("HOME"))
+}
+```
+
+There is no way to set or unset environment variables from RAM yet. The interpreter errors on non-UTF-8 values while native code returns the raw bytes.
+
+## Limitations
+
+- No directory listing, rename, metadata or binary mode.
+- No standard library module for paths yet.
+- Errors are fatal runtime errors — there is no `Result` type to catch them.

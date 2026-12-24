@@ -1,0 +1,94 @@
+---
+title: Language Syntax
+description: Keywords, keywords in three scripts, operators, statements and expressions.
+section: Language
+order: 4
+---
+
+RAM's surface syntax is small and consistent. Newlines and semicolons both terminate statements, and comments start with `//`.
+
+## Keywords in three scripts
+
+Every keyword has an English form and a Sanskrit form. The Sanskrit form can be written in Romanized ASCII, IAST with diacritics, or Devanagari. All forms compile to the same token.
+
+| English | Romanized Sanskrit | Devanagari |
+|---|---|---|
+| `fn` | `kriya` | क्रिया |
+| `struct` | `rachana` | रचना |
+| `enum` | `varga` | वर्ग |
+| `match` | `milana` | मिलन |
+| `import` | `agama` | आगम |
+| `let` | `dhruva` | ध्रुव |
+| `let mut` | `cara` | चर |
+| `if` / `else` | `yadi` / `anyatha` | यदि / अन्यथा |
+| `while` | `yavat` | यावत् |
+| `for` / `in` | `prati` / `madhye` | प्रति / मध्ये |
+| `return` | `phala` | फल |
+| `break` / `continue` | `viram` / `punah` | विरम् / पुनः |
+| `true` / `false` | `satya` / `asatya` | सत्य / असत्य |
+
+Type names also have Sanskrit forms: `Int`/`purnanka`/`पूर्णाङ्क`, `Float`/`dashamsha`/`दशांश`, `Bool`/`tarka`/`तर्क`, `Str`/`vakya`/`वाक्य`, `Unit`/`shunya`/`शून्य`.
+
+The lexer resolves all of these by exact code points. A file can mix English and Sanskrit keywords freely.
+
+## Statements
+
+- Immutable binding: `let x = 1;` / `dhruva x = 1`
+- Mutable binding: `let mut x = 1;` / `cara x = 1`
+- Assignment: `x = 2`, plus `+= -= *= /= %=`
+- `while`, `for`, `if`/`else`, `break`, `continue`, `return`
+- Function, struct and enum declarations
+- `import "path.ram"` / `agama "path.ram"`
+
+Semicolons are optional when a newline ends the statement.
+
+## Expressions
+
+Operators, from binding tightest to loosest:
+
+- Indexing and calls: `a[i]`, `f(x)`, `s.p`
+- Unary: `-x`, `!x`
+- Multiplicative: `*`, `/`, `%` (integer remainder only)
+- Additive: `+`, `-`
+- Comparison: `<`, `<=`, `>`, `>=`
+- Equality: `==`, `!=`
+- Logical: `&&`, `||` (short-circuiting)
+
+`if` and `match` are expressions, so they can appear on the right side of a binding or in a `return`.
+
+```ram
+cara label = yadi total > 20 { "big" } else { "small" }
+```
+
+## Ranges
+
+`a..b` is a half-open range used by `for` loops, array slicing and string slicing. Both bounds are required.
+
+```ram
+prati i madhye 0..5 {
+    likh_pankti(i)
+}
+```
+
+## Comments
+
+```ram
+// line comment
+```
+
+There are no block comments or doc comments yet.
+
+## Semicolons and newlines
+
+Both of these are valid statements:
+
+```ram
+dhruva a = 1
+dhruva b = 2;
+```
+
+Inside one line, separate statements with `;`:
+
+```ram
+let mut i = 0; while i < 3 { i += 1; }
+```

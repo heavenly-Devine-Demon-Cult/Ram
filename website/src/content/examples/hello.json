@@ -1,0 +1,11 @@
+{
+  "title": "Hello, world",
+  "description": "The smallest RAM program, written with Sanskrit keywords.",
+  "language": "sanskrit",
+  "category": "Basics",
+  "order": 1,
+  "tags": [
+    "print"
+  ],
+  "code": "// RAM — Sanskrit-native, English-aliased.\n// likh_pankti (लिख्_पङ्क्ति) = \"write a line\" = println.\nlikh_pankti(\"Namaste, Jagat!\")"
+}

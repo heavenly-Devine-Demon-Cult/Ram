@@ -1,0 +1,11 @@
+{
+  "title": "Arrays",
+  "description": "Array literals, indexing, push/pop, iteration and typed empty arrays.",
+  "language": "sanskrit",
+  "category": "Collections",
+  "order": 6,
+  "tags": [
+    "arrays"
+  ],
+  "code": "// RAM arrays — Romanized Sanskrit (primary style)\n// English aliases are equally valid; see arrays_en.ram for the same program.\n\nkriya sum(xs: [purnanka]) -> purnanka {\n    cara total = 0\n    prati x madhye xs {\n        total = total + x\n    }\n    phala total\n}\n\nkriya fsum(xs: [dashamsha]) -> dashamsha {\n    cara total = 0.0\n    prati x madhye xs {\n        total = total + x\n    }\n    phala total\n}\n\ncara nums = [3, 1, 4, 1, 5, 9, 2, 6]\nlikh_pankti(\"nums = \", nums)\nlikh_pankti(\"len = \", maap(nums))\nlikh_pankti(\"sum = \", sum(nums))\nlikh_pankti(\"nums[2] = \", nums[2])\n\nnums[1] = 10\nnums[2] += 6\nlikh_pankti(\"after updates = \", nums)\n\nyojay(nums, 7)\nlikh_pankti(\"push 7 -> \", nums)\ndhruva last = apanay(nums)\nlikh_pankti(\"pop -> \", last, \", now \", nums)\n\ncara names = [\"ram\", \"sita\", \"lakshmana\"]\nprati n madhye names {\n    likh_pankti(\"name: \", n)\n}\nnames[0] = \"Rama\"\nlikh_pankti(names)\n\ncara weights: [dashamsha] = []\nyojay(weights, 1.5)\nyojay(weights, 2.25)\nyojay(weights, 0.5)\nlikh_pankti(\"weights = \", weights, \" total = \", fsum(weights))\n\ncara flags: [tarka] = [satya, asatya, satya]\nyojay(flags, asatya)\nlikh_pankti(\"flags = \", flags)\ndhruva dropped = apanay(flags)\nlikh_pankti(\"popped = \", dropped, \", now \", flags)\n\ncara matrix_line: [purnanka] = []\nprati i madhye 0..5 {\n    yojay(matrix_line, i * i)\n}\nlikh_pankti(\"squares = \", matrix_line)"
+}

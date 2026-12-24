@@ -1,0 +1,92 @@
+---
+title: Variables and Types
+description: Types, immutable bindings, mutability, operators and casts.
+section: Language
+order: 5
+---
+
+RAM is statically typed. Bindings are immutable by default, and mutability is explicit.
+
+## Types
+
+| English | Sanskrit | Description |
+|---|---|---|
+| `Int` | `purnanka` | 64-bit signed integer |
+| `Float` | `dashamsha` | 64-bit floating point |
+| `Bool` | `tarka` | `true` / `false` (`satya` / `asatya`) |
+| `Str` | `vakya` | Immutable UTF-8 string |
+| `Unit` | `shunya` | The empty type |
+| `[T]` | `[T]` | Typed array of scalars, structs or enums |
+| `struct` | `rachana` | Named record with typed fields |
+| `enum` | `varga` | Sum type with payload variants |
+
+Type annotations on bindings are optional and usually inferred. Empty array literals need an annotation:
+
+```ram
+cara xs: [purnanka] = []
+```
+
+## Bindings
+
+`let` / `dhruva` creates an immutable binding. Reassigning it is a compile error.
+
+```ram
+let answer = 42
+// answer = 43   // error
+```
+
+`let mut` / `cara` creates a mutable binding.
+
+```ram
+let mut total = 0
+total += 1
+```
+
+Sanskrit style:
+
+```ram
+dhruva answer: purnanka = 42
+cara total = 0
+total += 1
+```
+
+## Operators
+
+Arithmetic works on `Int` and `Float`. Mixing an `Int` and a `Float` automatically promotes the integer to a `Float`.
+
+```ram
+likh_pankti(1 + 2.5)          // 3.5
+likh_pankti(7 / 2)            // integer division: 3
+likh_pankti(7.0 / 2.0)        // 3.5
+likh_pankti(7 % 2)            // 1, integer remainder only
+```
+
+Unary `-` negates numbers, `!` negates booleans. Comparison operators return `Bool`. `==` and `!=` also work on strings and enums. Structs do not support `==`.
+
+Assignment operators: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
+
+## Conversion and inspection
+
+Builtins for converting between scalars and strings:
+
+```ram
+dhruva n = to_int("  -42 ")
+dhruva f = to_float("2.5")
+dhruva s = to_str(123)
+```
+
+`is_int` and `is_float` check whether a string would convert successfully, so input can be validated before calling `to_int` or `to_float`.
+
+```ram
+yadi is_int(input) {
+    likh_pankti(to_int(input) + 1)
+} else {
+    likh_pankti("not a number")
+}
+```
+
+Reads of an uninitialised or wrongly typed value are rejected statically by both backends.
+
+## Units
+
+`Unit` is the result type of statements that do not produce a value. Functions without a return type implicitly return `Unit`.

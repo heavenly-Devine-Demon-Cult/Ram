@@ -1,0 +1,21 @@
+---
+interface Props {
+  label?: string;
+  title: string;
+  lead?: string;
+  align?: 'left' | 'center';
+  class?: string;
+}
+
+const { label, title, lead, align = 'left', class: className = '' } = Astro.props;
+---
+
+<header class:list={['max-w-2xl', align === 'center' && 'mx-auto text-center', className]}>
+  {label && (
+    <p class="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-accent">{label}</p>
+  )}
+  <h2 class="text-balance text-2xl font-semibold tracking-[-0.025em] text-text sm:text-[2rem] sm:leading-[1.15]">
+    {title}
+  </h2>
+  {lead && <p class="mt-4 text-[15px] leading-relaxed text-text-muted sm:text-base">{lead}</p>}
+</header>

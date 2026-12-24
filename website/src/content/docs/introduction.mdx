@@ -1,0 +1,42 @@
+---
+title: Introduction
+description: What RAM is, what it is not, and the ideas behind the language.
+section: Getting Started
+order: 1
+---
+
+**RAM** is an independent, general-purpose programming language written in Rust. Its keywords come from Sanskrit, and its default style is plain Romanized Sanskrit (`kriya`, `yadi`, `phala`). English keywords (`fn`, `if`, `return`) are just as valid, and IAST spellings (`kriyā`) and Devanagari (`क्रिया`) work too.
+
+All keyword forms are resolved in the lexer, so `kriya`, `fn` and `क्रिया` compile to the same thing. A program can mix styles freely.
+
+> **Beta software.** RAM is an early beta. It is fine for small programs, experiments and learning, but the language, syntax, builtins and generated C can still change without notice. Please don't use it for anything important yet.
+
+## How it runs
+
+RAM ships with two backends:
+
+- **Tree-walking interpreter** — `ram run file.ram` executes quickly without a C compiler, useful for development and testing.
+- **Native C backend** — `ram build file.ram` emits C11, compiles it with `clang` or `gcc`, and produces a standalone binary.
+
+Both backends enforce the same type, mutability and return rules. The compiler has no external crates.
+
+## Current status
+
+Version **0.24.0** is usable for real console programs: arguments, stdin, input validation, file read/write/append/remove, line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching, and imports all work in both the interpreter and native builds.
+
+## What makes RAM different
+
+- **A single language, three scripts.** English, Romanized Sanskrit, IAST and Devanagari keywords are all first-class.
+- **Plain, small core.** Types are `Int`, `Float`, `Bool`, `Str`, `Unit`, structs, enums and typed arrays. Bindings are immutable by default.
+- **An honest toolchain.** A simple interpreter for fast feedback and a C backend for native binaries, with parity tests between the two.
+
+## What RAM does not have yet
+
+Memory is never freed, there is no `Option`/`Result` error type, and there is no GUI or terminal UI layer. Closures, generics, nested arrays in native mode, and higher-order array helpers are also still on the roadmap. See [Ecosystem](/ecosystem#roadmap) for the full list.
+
+## Where to go next
+
+- [Installation](/documentation/installation) — build the compiler from source.
+- [Getting Started](/documentation/getting-started) — write and run your first program.
+- [Language Syntax](/documentation/language-syntax) — keywords, statements and expressions.
+- [Examples](/documentation/examples) — complete programs in both keyword styles.

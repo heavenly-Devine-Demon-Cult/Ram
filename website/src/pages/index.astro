@@ -1,0 +1,483 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Container from '@/components/layout/Container.astro';
+import SectionHeading from '@/components/layout/SectionHeading.astro';
+import CodeBlock from '@/components/code/CodeBlock.astro';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Boxes,
+  Braces,
+  Cpu,
+  FileText,
+  Gauge,
+  GitBranch,
+  Languages,
+  Play,
+  Puzzle,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
+import { SITE } from '@/lib/site';
+import { withBase } from '@/lib/url';
+
+const fibonacciSanskrit = `kriya fib(n: purnanka) -> purnanka {
+    yadi n < 2 { phala n }
+    phala fib(n - 1) + fib(n - 2)
+}
+
+cara i = 0
+yavat i < 10 {
+    likh_pankti(fib(i))
+    i += 1
+}`;
+
+const fibonacciEnglish = `fn fib(n: Int) -> Int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+let mut i = 0;
+while i < 10 {
+    println(fib(i));
+    i += 1;
+}`;
+
+const enumSnippet = `varga akriti {
+    bindu
+    vritta(dashamsha)
+    ayata(dashamsha, dashamsha)
+}
+
+kriya kshetraphala(a: akriti) -> dashamsha {
+    phala milana a {
+        bindu => 0.0
+        vritta(r) => 3.14 * r * r
+        ayata(w, h) => w * h
+    }
+}
+
+dhruva a = akriti.vritta(2.5)
+likh_pankti(kshetraphala(a))`;
+
+const stringsSnippet = `dhruva parts = vibhaj("ram,lang,systems", ",")
+likh_pankti(sanyojay(parts, " | "))
+likh_pankti(shodhay("  namaste  "))
+likh_pankti(parivartay("a-b-a", "a", "om"))
+likh_pankti(samskara("{} has {} parts", "ram,lang", 2))`;
+
+const features = [
+  {
+    icon: Languages,
+    title: 'Sanskrit and English, one language',
+    body: 'Keywords work in English, Romanized Sanskrit, IAST and Devanagari. All forms resolve in the lexer, so kriya, fn and क्रिया are the same thing.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Static types, immutable by default',
+    body: 'Int, Float, Bool, Str, Unit, typed arrays, structs and enums. Bindings are immutable unless you ask for mutability with let mut.',
+  },
+  {
+    icon: Boxes,
+    title: 'Structs, enums and pattern matching',
+    body: 'Sum types with scalar payloads, literal patterns, guards and or-patterns. Exhaustiveness and unreachable arms are checked statically.',
+  },
+  {
+    icon: Braces,
+    title: 'Arrays and Unicode-aware strings',
+    body: 'Bounds-checked arrays with slicing, push, pop, sort, reverse and search. Strings are UTF-8 with code-point indexing and slicing.',
+  },
+  {
+    icon: FileText,
+    title: 'Real console programs',
+    body: 'Command-line arguments, stdin, line files, whole-file I/O, environment variables, formatting, math helpers and input validation.',
+  },
+  {
+    icon: Puzzle,
+    title: 'Modules and imports',
+    body: 'Split programs across files with import or agama. Paths resolve relative to the importing file and cycles are reported clearly.',
+  },
+];
+
+const roadmap = [
+  { title: 'Memory management', detail: 'Arena, reference counting or GC for heap values — not chosen yet.', state: 'planned' },
+  { title: 'Option / Result error handling', detail: 'Built on enums, alongside the existing runtime-error model.', state: 'planned' },
+  { title: 'Closures and generics', detail: 'Higher-order functions, generics and nested arrays in native mode.', state: 'planned' },
+  { title: 'Standard library', detail: 'More math, text, path and file helpers; collection utilities.', state: 'planned' },
+  { title: 'Terminal and GUI layers', detail: 'TUI helpers first, then platform bindings for GUI and mobile.', state: 'planned' },
+  { title: 'Tooling', detail: 'REPL, formatter, editor support and performance work, with an LLVM backend option.', state: 'planned' },
+];
+
+const shipped = [
+  'Interpreter (`ram run`) and native C backend (`ram build`)',
+  'Types, immutable bindings, loops, labels and recursion',
+  'Arrays, structs, enums and exhaustive pattern matching',
+  'Imports, files, environment, formatting and math builtins',
+  '0.24.0: enum arrays now work in native builds too',
+];
+---
+
+<BaseLayout>
+  <!-- Hero -->
+  <section class="relative overflow-hidden border-b border-border">
+    <div class="ram-grid-bg pointer-events-none absolute inset-0" aria-hidden="true"></div>
+    <div
+      class="pointer-events-none absolute left-1/2 top-[-18rem] h-[32rem] w-[52rem] -translate-x-1/2 rounded-full opacity-[0.13] blur-3xl"
+      style="background: radial-gradient(closest-side, var(--accent), transparent);"
+      aria-hidden="true"
+    ></div>
+
+    <Container class="relative py-20 sm:py-28">
+      <div class="max-w-3xl">
+        <div class="animate-rise flex flex-wrap items-center gap-2.5">
+          <span class="inline-flex items-center gap-2 rounded-full border border-border bg-bg-elevated px-3 py-1 text-xs font-medium text-text-muted">
+            <span class="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true"></span>
+            v{SITE.version} · Beta
+          </span>
+          <span class="font-devanagari text-sm text-text-faint">संस्कृतं अन्तः, शीघ्रता बहिः।</span>
+        </div>
+
+        <h1 class="animate-rise mt-7 text-balance text-[2.6rem] font-semibold leading-[1.05] tracking-[-0.04em] text-text sm:text-6xl">
+          Sanskrit within,
+          <br />
+          <span class="text-accent">speed without.</span>
+        </h1>
+
+        <p class="animate-rise-delay mt-7 max-w-2xl text-[16px] leading-relaxed text-text-muted sm:text-lg">
+          RAM is an independent, general-purpose programming language written in Rust. Write
+          programs with Sanskrit-derived keywords, plain English aliases or Devanagari — then run
+          them in a fast tree-walking interpreter or compile them to a native binary through C11.
+          One language, no external Rust crates.
+        </p>
+
+        <div class="animate-rise-delay mt-9 flex flex-wrap items-center gap-3">
+          <a
+            href={withBase('/documentation/getting-started')}
+            class="inline-flex h-11 items-center gap-2 rounded-md bg-accent px-5 text-sm font-medium text-accent-contrast shadow-sm transition-colors hover:bg-accent-hover"
+          >
+            Get started <ArrowRight size={16} />
+          </a>
+          <a
+            href={withBase('/download')}
+            class="inline-flex h-11 items-center gap-2 rounded-md border border-border bg-bg-elevated px-5 text-sm font-medium text-text transition-colors hover:border-border-strong"
+          >
+            <Terminal size={16} className="text-text-muted" /> Install RAM
+          </a>
+          <a
+            href={SITE.repoUrl}
+            target="_blank"
+            rel="noreferrer"
+            class="inline-flex h-11 items-center gap-2 rounded-md px-4 text-sm font-medium text-text-muted transition-colors hover:bg-bg-subtle hover:text-text"
+          >
+            <GitBranch size={16} /> Source on GitHub <ArrowUpRight size={14} className="text-text-faint" />
+          </a>
+        </div>
+
+        <dl class="mt-12 grid max-w-2xl grid-cols-2 gap-x-8 gap-y-5 border-t border-border pt-7 sm:grid-cols-4">
+          <div>
+            <dt class="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-faint">Version</dt>
+            <dd class="mt-1 font-mono text-sm text-text">{SITE.version} beta</dd>
+          </div>
+          <div>
+            <dt class="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-faint">Backends</dt>
+            <dd class="mt-1 font-mono text-sm text-text">Interpreter + C11</dd>
+          </div>
+          <div>
+            <dt class="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-faint">Rust deps</dt>
+            <dd class="mt-1 font-mono text-sm text-text">None</dd>
+          </div>
+          <div>
+            <dt class="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-faint">License</dt>
+            <dd class="mt-1 font-mono text-sm text-text">{SITE.license}</dd>
+          </div>
+        </dl>
+      </div>
+    </Container>
+  </section>
+
+  <!-- Code comparison -->
+  <section class="border-b border-border py-20 sm:py-24">
+    <Container>
+      <div class="flex flex-col justify-between gap-6 md:flex-row md:items-end">
+        <SectionHeading
+          label="The language"
+          title="One program, two scripts."
+          lead="Start in Romanized Sanskrit or write everything in English. Keywords can be mixed freely inside the same file, and IAST or Devanagari spellings resolve to the same tokens."
+        />
+        <a
+          href={withBase('/documentation/language-syntax')}
+          class="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-accent transition-colors hover:text-accent-hover"
+        >
+          Language reference <ArrowRight size={15} />
+        </a>
+      </div>
+
+      <div class="mt-10 grid gap-5 lg:grid-cols-2">
+        <CodeBlock code={fibonacciSanskrit} title="fib.ram — Romanized Sanskrit" />
+        <CodeBlock code={fibonacciEnglish} title="fib_en.ram — English" />
+      </div>
+
+      <p class="mt-4 text-sm text-text-muted">
+        Both files are real examples from the repository and produce the same ten Fibonacci
+        numbers in both backends.
+      </p>
+    </Container>
+  </section>
+
+  <!-- Features -->
+  <section class="border-b border-border bg-bg-subtle/40 py-20 sm:py-24">
+    <Container>
+      <SectionHeading
+        label="Capabilities"
+        title="A small language with a serious core."
+        lead="Enough to write real console programs today, with a design that leaves room to grow."
+      />
+      <div class="mt-10 grid gap-x-8 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
+        {features.map((feature) => {
+          const Icon = feature.icon;
+          return (
+            <div class="border-t border-border pt-5">
+              <div class="flex items-center gap-2.5">
+                <Icon size={17} className="text-accent" strokeWidth={1.8} />
+                <h3 class="text-[15px] font-semibold tracking-[-0.01em] text-text">{feature.title}</h3>
+              </div>
+              <p class="mt-2.5 text-sm leading-relaxed text-text-muted">{feature.body}</p>
+            </div>
+          );
+        })}
+      </div>
+    </Container>
+  </section>
+
+  <!-- Two backends -->
+  <section class="border-b border-border py-20 sm:py-24">
+    <Container>
+      <SectionHeading
+        label="Toolchain"
+        title="Interpret for speed, compile for keeps."
+        lead="Both backends share the same type, mutability and return rules. Every example is built natively and compared against the interpreter in the test suite."
+      />
+
+      <div class="mt-10 grid gap-5 lg:grid-cols-2">
+        <div class="flex flex-col rounded-lg border border-border bg-bg-elevated p-6 sm:p-7">
+          <div class="flex items-center gap-3">
+            <span class="flex h-9 w-9 items-center justify-center rounded-md bg-accent-soft text-accent">
+              <Gauge size={17} />
+            </span>
+            <div>
+              <h3 class="text-base font-semibold text-text">Tree-walking interpreter</h3>
+              <p class="font-mono text-xs text-text-faint">./target/release/ram run file.ram</p>
+            </div>
+          </div>
+          <p class="mt-4 text-sm leading-relaxed text-text-muted">
+            Parses and runs immediately with no C compiler required. Ideal for development, quick
+            experiments and small programs. Version 0.20.0 focused on interpreter speed.
+          </p>
+          <ul class="mt-5 space-y-2 text-sm text-text-muted">
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> No build step or C toolchain needed</li>
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> Accepts untyped function parameters</li>
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> Supports nested arrays like <code class="font-mono text-[12.5px]">[[Int]]</code></li>
+          </ul>
+        </div>
+
+        <div class="flex flex-col rounded-lg border border-border bg-bg-elevated p-6 sm:p-7">
+          <div class="flex items-center gap-3">
+            <span class="flex h-9 w-9 items-center justify-center rounded-md bg-accent-soft text-accent">
+              <Cpu size={17} />
+            </span>
+            <div>
+              <h3 class="text-base font-semibold text-text">Native C backend</h3>
+              <p class="font-mono text-xs text-text-faint">./target/release/ram build file.ram -o app</p>
+            </div>
+          </div>
+          <p class="mt-4 text-sm leading-relaxed text-text-muted">
+            Emits C11 and compiles with clang or gcc into a standalone binary. Run{' '}
+            <code class="font-mono text-[12.5px]">ram check</code> to type-check, or{' '}
+            <code class="font-mono text-[12.5px]">ram emit-c</code> to inspect the generated C.
+          </p>
+          <ul class="mt-5 space-y-2 text-sm text-text-muted">
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> Full static checking before code generation</li>
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> Runtime helpers for strings, arrays, enums and files</li>
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> Enum arrays supported in native builds since 0.24.0</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="mt-5 rounded-md border border-border bg-bg-subtle/60 px-5 py-4 font-mono text-[12.5px] leading-relaxed text-text-muted">
+        <span class="text-text">source + imports</span> → loader → lexer → parser → AST
+        <span class="mx-2 text-text-faint">→</span> interpreter
+        <span class="mx-2 text-text-faint">|</span> type check + C codegen → clang/gcc
+      </div>
+    </Container>
+  </section>
+
+  <!-- Examples -->
+  <section class="border-b border-border py-20 sm:py-24">
+    <Container>
+      <div class="flex flex-col justify-between gap-6 md:flex-row md:items-end">
+        <SectionHeading
+          label="Examples"
+          title="Read it like a program."
+          lead="Structs, enums, pattern matching, strings and arrays — concise syntax with no ceremony."
+        />
+        <div class="flex shrink-0 gap-3">
+          <a
+            href={withBase('/documentation/examples')}
+            class="inline-flex items-center gap-1.5 text-sm font-medium text-accent transition-colors hover:text-accent-hover"
+          >
+            All examples <ArrowRight size={15} />
+          </a>
+        </div>
+      </div>
+
+      <div class="mt-10 grid gap-5 lg:grid-cols-2">
+        <div class="min-w-0">
+          <CodeBlock code={enumSnippet} title="enums.ram — shapes with match" />
+          <p class="mt-3 text-sm text-text-muted">
+            Enums carry scalar payloads. <code class="font-mono text-[12.5px]">milana</code> picks
+            an arm, and the checker rejects duplicate, missing or unreachable cases.
+          </p>
+        </div>
+        <div class="min-w-0">
+          <CodeBlock code={stringsSnippet} title="strings.ram — text helpers" />
+          <p class="mt-3 text-sm text-text-muted">
+            Unicode-aware strings with splitting, joining, trimming, replacing, searching and
+            template formatting.
+          </p>
+        </div>
+      </div>
+
+      <div class="mt-10 flex flex-wrap gap-3">
+        <a
+          href={withBase('/playground')}
+          class="inline-flex h-10 items-center gap-2 rounded-md border border-border bg-bg-elevated px-4 text-sm font-medium text-text transition-colors hover:border-border-strong"
+        >
+          <Play size={15} className="text-accent" /> Open the playground
+        </a>
+        <a
+          href={SITE.repoUrl + '/tree/main/examples'}
+          target="_blank"
+          rel="noreferrer"
+          class="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-medium text-text-muted transition-colors hover:text-text"
+        >
+          Browse examples in the repo <ArrowUpRight size={14} />
+        </a>
+      </div>
+    </Container>
+  </section>
+
+  <!-- Documentation -->
+  <section class="border-b border-border bg-bg-subtle/40 py-20 sm:py-24">
+    <Container>
+      <SectionHeading
+        label="Documentation"
+        title="Guides that match the compiler."
+        lead="Every page is written against the actual source code: no invented features, no imaginary output. Search the docs from any page with Ctrl/⌘ K."
+      />
+
+      <div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          { title: 'Getting Started', href: '/documentation/getting-started', desc: 'Install, run an example and write your first program.', icon: Terminal },
+          { title: 'Language', href: '/documentation/language-syntax', desc: 'Syntax, types, functions, arrays, structs and enums.', icon: Braces },
+          { title: 'Built-ins', href: '/documentation/built-in-functions', desc: 'English and Sanskrit names for every builtin.', icon: BookOpen },
+          { title: 'Native builds', href: '/documentation/native-compilation', desc: 'How the C backend works and what it supports.', icon: Cpu },
+        ].map((card) => {
+          const Icon = card.icon;
+          return (
+            <a
+              href={withBase(card.href)}
+              class="group flex flex-col rounded-lg border border-border bg-bg-elevated p-5 transition-colors hover:border-border-strong"
+            >
+              <Icon size={17} className="text-accent" />
+              <h3 class="mt-3 text-[15px] font-semibold text-text group-hover:text-accent">
+                {card.title}
+              </h3>
+              <p class="mt-1.5 flex-1 text-[13px] leading-relaxed text-text-muted">{card.desc}</p>
+              <span class="mt-4 inline-flex items-center gap-1 text-[12.5px] font-medium text-text-faint group-hover:text-accent">
+                Read <ArrowRight size={13} />
+              </span>
+            </a>
+          );
+        })}
+      </div>
+    </Container>
+  </section>
+
+  <!-- Status and roadmap -->
+  <section class="py-20 sm:py-24">
+    <Container>
+      <SectionHeading
+        label="Status & roadmap"
+        title="Beta, unfinished, and honest about it."
+        lead="RAM is usable for real console programs today. These are the gaps the project is open about."
+      />
+
+      <div class="mt-10 grid gap-5 lg:grid-cols-[1fr_1.15fr]">
+        <div class="rounded-lg border border-border bg-bg-elevated p-6 sm:p-7">
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-base font-semibold text-text">Available now</h3>
+            <span class="rounded-full border border-border bg-bg-subtle px-2.5 py-0.5 font-mono text-[11px] text-text-muted">
+              v{SITE.version}
+            </span>
+          </div>
+          <ul class="mt-5 space-y-2.5">
+            {shipped.map((item) => (
+              <li class="flex gap-2.5 text-sm leading-relaxed text-text-muted">
+                <span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-success"></span>
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+          <p class="mt-5 border-t border-border pt-4 text-[13px] leading-relaxed text-text-faint">
+            Not done yet: no memory management, no Option/Result type, no GUI or terminal UI layer.
+          </p>
+        </div>
+
+        <div class="rounded-lg border border-border bg-bg-elevated p-6 sm:p-7">
+          <h3 class="text-base font-semibold text-text">Roadmap</h3>
+          <ul class="mt-5 divide-y divide-border">
+            {roadmap.map((item) => (
+              <li class="flex gap-4 py-3 first:pt-0 last:pb-0">
+                <span class="mt-0.5 h-fit shrink-0 rounded border border-border bg-bg-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-text-faint">
+                  {item.state}
+                </span>
+                <span>
+                  <span class="block text-sm font-medium text-text">{item.title}</span>
+                  <span class="mt-0.5 block text-[13px] leading-relaxed text-text-muted">
+                    {item.detail}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <div class="mt-14 flex flex-col items-start justify-between gap-5 rounded-lg border border-border bg-bg-elevated p-7 sm:flex-row sm:items-center">
+        <div>
+          <h2 class="text-lg font-semibold tracking-[-0.015em] text-text">
+            Start with a single file.
+          </h2>
+          <p class="mt-1.5 max-w-xl text-sm text-text-muted">
+            Build the compiler from source and run your first RAM program in under a minute.
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-3">
+          <a
+            href={withBase('/documentation/getting-started')}
+            class="inline-flex h-10 items-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-contrast transition-colors hover:bg-accent-hover"
+          >
+            Get started <ArrowRight size={15} />
+          </a>
+          <a
+            href={withBase('/learn')}
+            class="inline-flex h-10 items-center gap-2 rounded-md border border-border bg-bg px-4 text-sm font-medium text-text transition-colors hover:border-border-strong"
+          >
+            Tutorials
+          </a>
+        </div>
+      </div>
+    </Container>
+  </section>
+</BaseLayout>

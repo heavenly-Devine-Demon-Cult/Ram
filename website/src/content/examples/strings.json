@@ -1,0 +1,11 @@
+{
+  "title": "Strings",
+  "description": "Split, join, trim, replace, search and Unicode code points.",
+  "language": "sanskrit",
+  "category": "Text",
+  "order": 12,
+  "tags": [
+    "strings"
+  ],
+  "code": "// String builtins: split, join, trim, contains, replace, index_of.\ndhruva bhasha = \"ram,lang,systems\"\ndhruva parts = vibhaj(bhasha, \",\")\nlikh_pankti(\"parts = \", parts, \" (\", maap(parts), \")\")\nlikh_pankti(\"joined = \", sanyojay(parts, \" | \"))\n\n// An empty separator splits a string into code points.\ndhruva akshara = vibhaj(\"राम\", \"\")\nlikh_pankti(\"codepoints = \", akshara, \" (\", maap(akshara), \")\")\nlikh_pankti(\"namaste = \", sanyojay([\"नमस्ते\", \"जगत्\"], \" \"))\n\n// trim removes leading/trailing ASCII whitespace.\nlikh_pankti(\"trimmed = [\", shodhay(\"  \\t namaste \\n \"), \"]\")\nlikh_pankti(\"has lang = \", antargata(\"ram language\", \"lang\"))\nlikh_pankti(\"has xyz = \", antargata(\"ram\", \"xyz\"))\n\nlikh_pankti(\"replace = \", parivartay(\"a-b-a\", \"a\", \"ॐ\"))\nlikh_pankti(\"insert = \", parivartay(\"abc\", \"\", \"-\"))\n\ndhruva text = \"नमस्ते जगत्\"\nlikh_pankti(\"index = \", suchi(text, \"जगत्\"))\nlikh_pankti(\"missing = \", suchi(\"abc\", \"z\"), \", empty = \", suchi(\"abc\", \"\"))\n\ndhruva kosha: [vakya] = []\nlikh_pankti(\"empty join = [\", sanyojay(kosha, \",\"), \"]\")"
+}

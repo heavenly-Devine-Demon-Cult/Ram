@@ -1,0 +1,215 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Container from '@/components/layout/Container.astro';
+import PageHeader from '@/components/layout/PageHeader.astro';
+import CodeBlock from '@/components/code/CodeBlock.astro';
+import {
+  ArrowRight,
+  BookOpen,
+  Boxes,
+  Braces,
+  Download,
+  Layers,
+  Package,
+  Play,
+  Puzzle,
+  Search,
+  Terminal,
+  Wrench,
+} from 'lucide-react';
+import { SITE } from '@/lib/site';
+import { withBase } from '@/lib/url';
+
+const tools = [
+  { name: 'ram run', detail: 'Run a program with the tree-walking interpreter.' },
+  { name: 'ram build', detail: 'Compile to a native binary through C11 and clang/gcc.' },
+  { name: 'ram check', detail: 'Parse and statically type-check a program.' },
+  { name: 'ram emit-c', detail: 'Print the generated C to stdout.' },
+  { name: 'ram version', detail: 'Print the installed compiler version.' },
+  { name: 'ram help', detail: 'Show command usage and build options.' },
+];
+
+const roadmap = [
+  {
+    icon: Play,
+    title: 'Browser compiler and WebAssembly runtime',
+    detail: 'Run RAM in the playground and interactive exercises by compiling the interpreter to WebAssembly. The playground already talks to a runtime adapter.',
+    status: 'Planned',
+  },
+  {
+    icon: Package,
+    title: 'RAM package registry',
+    detail: 'A place to publish and consume libraries once imports grow beyond relative file paths.',
+    status: 'Future',
+  },
+  {
+    icon: BookOpen,
+    title: 'API reference generator',
+    detail: 'Generate reference pages from RAM source so library docs stay in sync with code.',
+    status: 'Future',
+  },
+  {
+    icon: Search,
+    title: 'Advanced documentation search',
+    detail: 'The site ships a client-side docs search today; ranking, keyboard scopes and versioned indexes can grow from it.',
+    status: 'Planned',
+  },
+  {
+    icon: Wrench,
+    title: 'Tooling: REPL, formatter, editor support',
+    detail: 'A REPL, code formatter and editor integrations are on the language roadmap.',
+    status: 'Planned',
+  },
+  {
+    icon: Layers,
+    title: 'Multiple documentation versions',
+    detail: 'Documentation versioning is modelled in the site architecture so older releases can keep their own docs.',
+    status: 'Planned',
+  },
+  {
+    icon: Download,
+    title: 'Download analytics',
+    detail: 'Privacy-conscious release and download metrics, with no paid services.',
+    status: 'Future',
+  },
+  {
+    icon: Puzzle,
+    title: 'Community extensions',
+    detail: 'Language tooling and editor extensions built by the community.',
+    status: 'Future',
+  },
+];
+
+const modulesSnippet = `agama "lib/shapes.ram"
+
+dhruva kendra = bindu(0, 0)
+dhruva sthana = bindu(3, 4)
+likh_pankti("duri = ", duri(kendra, sthana))`;
+---
+
+<BaseLayout
+  title="Ecosystem"
+  description="RAM language tools, libraries and modules available today, and the package ecosystem and tooling planned for the future."
+>
+  <PageHeader
+    label="Ecosystem"
+    title="Small today, built to grow."
+    lead="RAM's ecosystem is intentionally minimal right now: one CLI, a set of example programs and file-based imports. Nothing on this page is presented as available until it actually ships."
+  />
+
+  <Container class="py-14">
+    <section>
+      <div class="flex items-center gap-2.5">
+        <Terminal size={18} className="text-accent" />
+        <h2 class="text-xl font-semibold tracking-[-0.02em] text-text">Language tools available now</h2>
+      </div>
+      <p class="mt-2 max-w-2xl text-sm leading-relaxed text-text-muted">
+        The <code class="font-mono text-[13px]">ram</code> CLI covers interpreting, checking,
+        inspecting and compiling programs. Everything ships in the repository with no external
+        crates.
+      </p>
+      <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {tools.map((tool) => (
+          <div class="rounded-lg border border-border bg-bg-elevated p-5">
+            <p class="font-mono text-[13px] font-medium text-accent">{tool.name}</p>
+            <p class="mt-1.5 text-sm leading-relaxed text-text-muted">{tool.detail}</p>
+          </div>
+        ))}
+      </div>
+      <p class="mt-5 text-sm text-text-muted">
+        Editor support, a REPL and a formatter do not exist yet — they are on the{' '}
+        <a href="#roadmap" class="font-medium text-accent hover:text-accent-hover">roadmap</a>.
+      </p>
+    </section>
+
+    <section class="mt-16">
+      <div class="flex items-center gap-2.5">
+        <Boxes size={18} className="text-accent" />
+        <h2 class="text-xl font-semibold tracking-[-0.02em] text-text">Libraries and modules</h2>
+      </div>
+      <div class="mt-6 grid gap-5 lg:grid-cols-2">
+        <div>
+          <p class="text-sm leading-relaxed text-text-muted">
+            Libraries are ordinary RAM files imported with <code class="font-mono text-[13px]">import</code>{' '}
+            or <code class="font-mono text-[13px]">agama</code>. Paths resolve relative to the
+            importing file, each file is included once, and cycles are reported with the file chain.
+            The repository includes one example library at{' '}
+            <code class="font-mono text-[13px]">examples/lib/shapes.ram</code>.
+          </p>
+          <ul class="mt-4 space-y-2 text-sm text-text-muted">
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> File-based imports only — no package registry yet</li>
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> One global namespace; no aliases or visibility modifiers</li>
+            <li class="flex gap-2.5"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-accent"></span> A broader standard library is planned</li>
+          </ul>
+          <a
+            href={withBase('/documentation/modules-and-imports')}
+            class="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:text-accent-hover"
+          >
+            Modules and imports <ArrowRight size={15} />
+          </a>
+        </div>
+        <CodeBlock code={modulesSnippet} title="modules.ram" />
+      </div>
+    </section>
+
+    <section class="mt-16">
+      <div class="flex items-center gap-2.5">
+        <Braces size={18} className="text-accent" />
+        <h2 class="text-xl font-semibold tracking-[-0.02em] text-text">Community projects</h2>
+      </div>
+      <div class="mt-5 rounded-lg border border-dashed border-border-strong bg-bg-subtle/40 p-6">
+        <p class="max-w-2xl text-sm leading-relaxed text-text-muted">
+          There are no verified third-party libraries, editor extensions or community projects
+          listed here yet. RAM is early beta software, and this page will only list real projects
+          once they exist. Building something on RAM? Share it in{' '}
+          <a
+            href={SITE.discussionsUrl}
+            target="_blank"
+            rel="noreferrer"
+            class="font-medium text-accent hover:text-accent-hover"
+          >
+            GitHub Discussions
+          </a>
+          .
+        </p>
+      </div>
+    </section>
+
+    <section id="roadmap" class="mt-20 scroll-mt-24">
+      <div class="flex items-center gap-2.5">
+        <Package size={18} className="text-accent" />
+        <h2 class="text-xl font-semibold tracking-[-0.02em] text-text">Future ecosystem</h2>
+      </div>
+      <p class="mt-2 max-w-2xl text-sm leading-relaxed text-text-muted">
+        These capabilities are planned or imagined, not shipped. They are listed so the website and
+        documentation architecture can grow into them without a rewrite.
+      </p>
+      <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {roadmap.map((item) => {
+          const Icon = item.icon;
+          return (
+            <div class="flex flex-col rounded-lg border border-border bg-bg-elevated p-5">
+              <div class="flex items-center justify-between">
+                <Icon size={17} className="text-accent" />
+                <span class="rounded-full border border-border bg-bg-subtle px-2 py-0.5 text-[10.5px] font-medium text-text-faint">
+                  {item.status}
+                </span>
+              </div>
+              <h3 class="mt-3 text-sm font-semibold leading-snug text-text">{item.title}</h3>
+              <p class="mt-1.5 text-[13px] leading-relaxed text-text-muted">{item.detail}</p>
+            </div>
+          );
+        })}
+      </div>
+      <div class="mt-6 rounded-lg border border-border bg-bg-subtle/50 px-5 py-4">
+        <p class="text-sm text-text-muted">
+          For compiler-level plans such as memory management, Option/Result and closures, see the
+          language roadmap on the{' '}
+          <a href={withBase('/community')} class="font-medium text-accent hover:text-accent-hover">community page</a>{' '}
+          and in the{' '}
+          <a href={SITE.repoUrl} target="_blank" rel="noreferrer" class="font-medium text-accent hover:text-accent-hover">repository</a>.
+        </p>
+      </div>
+    </section>
+  </Container>
+</BaseLayout>

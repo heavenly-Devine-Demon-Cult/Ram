@@ -1,0 +1,100 @@
+---
+title: Functions
+description: Declaring and calling functions, recursion, parameters and returns.
+section: Language
+order: 6
+---
+
+Functions are declared with `fn` or `kriya`.
+
+```ram
+kriya fib(n: purnanka) -> purnanka {
+    yadi n < 2 { phala n }
+    phala fib(n - 1) + fib(n - 2)
+}
+```
+
+The same function in English:
+
+```ram
+fn fib(n: Int) -> Int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+```
+
+## Parameters and return types
+
+Parameters are typed. A `-> Type` clause declares the return type; omit it for a function that returns `Unit`.
+
+```ram
+kriya greet(name: vakya) -> vakya {
+    "Namaste, " + name
+}
+```
+
+Sanskrit and English type names are interchangeable in annotations.
+
+## Returning values
+
+`return` / `phala` returns immediately. An `if` or `match` used as an expression also returns its value from the enclosing function when it is the last expression of a branch.
+
+```ram
+kriya classify(n: Int) -> Str {
+    yadi n < 0 {
+        "negative"
+    } else if n == 0 {
+        "zero"
+    } else {
+        "positive"
+    }
+}
+```
+
+## Recursion
+
+RAM supports recursion. There is no tail-call optimisation, so deep recursion uses stack space.
+
+```ram
+fn fact(n: Int) -> Int {
+    if n <= 1 { return 1; }
+    return n * fact(n - 1);
+}
+```
+
+## Top-level definitions
+
+Top-level functions can be called before they appear in the file. Forward references between functions are resolved across the whole program.
+
+```ram
+likh_pankti(double(21))
+
+kriya double(x: purnanka) -> purnanka {
+    x * 2
+}
+```
+
+## Multiple outputs
+
+There are no tuples yet. Return a struct to return several values.
+
+```ram
+rachana Pair {
+    first: purnanka
+    second: purnanka
+}
+
+kriya make_pair(a: purnanka, b: purnanka) -> Pair {
+    Pair { first: a, second: b }
+}
+```
+
+## Builtins
+
+User-defined functions can shadow builtins. See [Built-in Functions](/documentation/built-in-functions) for the complete list.
+
+## Limitations
+
+- No closures or function values yet.
+- No generics, traits or method syntax.
+- No overloading; a name has one definition.

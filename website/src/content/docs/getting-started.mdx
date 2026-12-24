@@ -1,0 +1,96 @@
+---
+title: Getting Started
+description: Run your first RAM program, then write one from scratch.
+section: Getting Started
+order: 3
+---
+
+This guide assumes you have built the `ram` binary. See [Installation](/documentation/installation) if you have not.
+
+## Run an example
+
+```sh
+./target/release/ram run examples/fib.ram
+```
+
+`examples/` contains programs for arrays, structs, enums, patterns, modules, files, I/O and more. Most have a pure-English twin ending in `_en.ram`.
+
+## Your first program
+
+Create `hello.ram`:
+
+```ram
+likh_pankti("Namaste, Jagat!")
+```
+
+Run it:
+
+```sh
+./target/release/ram run hello.ram
+```
+
+The same program in English:
+
+```ram
+println("Namaste, Jagat!")
+```
+
+## A slightly larger program
+
+```ram
+kriya fib(n: purnanka) -> purnanka {
+    yadi n < 2 { phala n }
+    phala fib(n - 1) + fib(n - 2)
+}
+
+cara i = 0
+yavat i < 10 {
+    likh_pankti(fib(i))
+    i += 1
+}
+```
+
+And the same thing in English keywords:
+
+```ram
+fn fib(n: Int) -> Int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+let mut i = 0;
+while i < 10 {
+    println(fib(i));
+    i += 1;
+}
+```
+
+## Check and compile
+
+```sh
+# Parse and type-check without running
+./target/release/ram check hello.ram
+
+# Run in the interpreter
+./target/release/ram run hello.ram
+
+# Compile to a native binary
+./target/release/ram build hello.ram -o hello
+./hello
+
+# Inspect the generated C
+./target/release/ram emit-c hello.ram
+```
+
+## The shape of the language
+
+- Bindings are immutable by default with `dhruva` / `let`; use `cara` / `let mut` to make one mutable.
+- Functions are declared with `kriya` / `fn`, parameters are typed, and the last expression can be returned with `phala` / `return`.
+- Newlines and semicolons both terminate statements.
+- Comments start with `//`.
+
+## Next steps
+
+- [Language Syntax](/documentation/language-syntax)
+- [Variables and Types](/documentation/variables-and-types)
+- [Tutorials](/learn) — guided, step-by-step lessons.

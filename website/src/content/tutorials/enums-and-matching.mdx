@@ -1,0 +1,146 @@
+---
+title: Enums and Pattern Matching
+description: Model alternatives with sum types and inspect them with match.
+order: 5
+level: intermediate
+duration: 12 min
+---
+
+Enums let a value be one of several variants, and `match` lets you handle each variant safely.
+
+## Declaring an enum
+
+```ram
+varga Result {
+    ok(purnanka)
+    err(vakya)
+    empty
+}
+```
+
+Each variant is either a unit variant (`empty`) or carries scalar payload fields (`ok` carries an `Int`, `err` carries a `Str`). Payloads may be `Int`, `Float`, `Bool` or `Str`.
+
+Construct values with the enum name:
+
+```ram
+dhruva a = Result.ok(42)
+dhruva b = Result.err("missing file")
+dhruva c = Result.empty
+```
+
+## Matching
+
+`milana` / `match` picks an arm by pattern:
+
+```ram
+kriya describe(r: Result) -> vakya {
+    phala milana r {
+        ok(n) => "ok: " + to_str(n)
+        err(msg) => "error: " + msg
+        empty => "nothing"
+    }
+}
+```
+
+Every variant must be covered, or the program is rejected. A wildcard `_` covers the rest:
+
+```ram
+milana r {
+    ok(n) => n
+    _ => 0
+}
+```
+
+## Literal payload patterns
+
+A pattern can match a specific payload value, with `_` ignoring others:
+
+```ram
+milana r {
+    ok(0) => "zero"
+    ok(n) => "nonzero " + to_str(n)
+    _ => "other"
+}
+```
+
+Literal patterns do not count toward exhaustiveness — add a binding or `_` arm.
+
+## Guards
+
+Add `if` after a pattern to make an arm conditional:
+
+```ram
+milana r {
+    ok(n) yadi n > 0 => "positive"
+    ok(_) => "not positive"
+    err(_) => "error"
+    empty => "nothing"
+}
+```
+
+Guards can use the pattern bindings and must produce a `Bool`. If the guard fails, matching continues to later arms. Guarded arms do not count toward exhaustiveness either.
+
+## Or-patterns
+
+```ram
+milana status {
+    ok(_) | empty => "fine"
+    err(msg) => msg
+}
+```
+
+Or-pattern alternatives cannot bind names yet; use `_` for payload fields.
+
+## Comparing enums
+
+Two values of the same enum type can be compared with `==` and `!=`:
+
+```ram
+yadi a == Result.ok(42) {
+    likh_pankti("matched")
+}
+```
+
+Enum ordering (`<`, `>`) is not defined.
+
+## Exercise
+
+Model a traffic light as an enum with three unit variants. Write a function that returns how many seconds each light lasts, and another that describes it.
+
+<details>
+<summary>Show solution</summary>
+
+```ram
+varga Jyoti {
+    rakta
+    pita
+    harita
+}
+
+kriya seconds(j: Jyoti) -> purnanka {
+    milana j {
+        rakta => 30
+        pita => 5
+        harita => 25
+    }
+}
+
+kriya label(j: Jyoti) -> vakya {
+    milana j {
+        rakta => "stop"
+        pita => "wait"
+        harita => "go"
+    }
+}
+
+dhruva j = Jyoti.rakta
+likh_pankti(label(j), " for ", seconds(j), "s")
+```
+
+</details>
+
+## Where to go next
+
+- Read the full [Enums reference](/documentation/enums).
+- Explore the [Built-in Functions](/documentation/built-in-functions).
+- Browse the [Examples](/documentation/examples) and try them in the [Playground](/playground).

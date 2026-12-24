@@ -1,0 +1,110 @@
+---
+title: Built-in Functions
+description: Complete reference for RAM builtins in English and Sanskrit.
+section: Reference
+order: 11
+---
+
+Builtins can be called by their English name or any accepted Sanskrit form (Romanized ASCII, IAST or Devanagari). Matching is by exact code points; there is no Unicode normalization yet. User-defined functions can shadow builtins.
+
+## Output and input
+
+| English | Sanskrit | Notes |
+|---|---|---|
+| `print` | `likh` | print values without a newline |
+| `println` | `likh_pankti` | print values with a newline |
+| `args` | `yukti` | command-line arguments as `[Str]` (program name excluded) |
+| `read_line` | `patha_pankti` | one line from stdin without the newline, or `""` at EOF |
+| `read_all` | `patha_sarvam` | all remaining stdin until end of input |
+| `exit` | `nirgama` | exit with an integer status code |
+
+`print` and `println` / `likh_pankti` accept multiple arguments.
+
+## Strings
+
+| English | Sanskrit | Notes |
+|---|---|---|
+| `len` | `maap` | Unicode code-point count of a string, or array length |
+| `split` | `vibhaj` | split on a separator, or `""` for one item per code point |
+| `join` | `sanyojay` | join `[Str]` with a separator |
+| `trim` | `shodhay` | strip leading/trailing ASCII whitespace |
+| `trim_start` | `adi_shodhay` | strip leading ASCII whitespace |
+| `trim_end` | `anta_shodhay` | strip trailing ASCII whitespace |
+| `repeat` | `punaravritti` | repeat a string `n` times (`n >= 0`) |
+| `contains` | `antargata` | substring test, or element-in-array test |
+| `replace` | `parivartay` | replace all occurrences |
+| `index_of` | `suchi` | code-point index of a substring or element; `-1` if absent |
+| `starts_with` | `purvapada` | prefix test (exact code points) |
+| `ends_with` | `uttarapada` | suffix test (exact code points) |
+| `to_upper` | `maha_akshara` | ASCII-only uppercase; other characters unchanged |
+| `to_lower` | `laghu_akshara` | ASCII-only lowercase; other characters unchanged |
+| `fmt` | `samskara` | template formatting |
+
+Strings also support `+` concatenation, comparison, indexing `s[i]` and slicing `s[start..end]` by code point. `for ch in s` iterates one code point at a time.
+
+```ram
+dhruva parts = vibhaj("ram,lang,systems", ",")
+likh_pankti(sanyojay(parts, " | "))
+likh_pankti(parivartay("a-b-a", "a", "om"))
+likh_pankti(suchi("नमस्ते जगत्", "जगत्"))
+```
+
+### Formatting
+
+`fmt` / `samskara` replaces `{}` in order. `{0}` selects an argument by index, and `{{` / `}}` produce literal braces. Arguments can be `Int`, `Float`, `Bool` or `Str`, and every argument must be used.
+
+```ram
+likh_pankti(fmt("{} is {}", name, value))
+likh_pankti(fmt("{1} before {0}", "one", "two"))
+```
+
+## Conversion and inspection
+
+| English | Sanskrit | Notes |
+|---|---|---|
+| `to_str` | `vakya_kuru` | scalar to `Str` |
+| `to_int` | `purnanka_kuru` | `Str` to `Int` |
+| `to_float` | `dashamsha_kuru` | `Str` to `Float` |
+| `is_int` | `purnanka_asti` | would `to_int` succeed? |
+| `is_float` | `dashamsha_asti` | would `to_float` succeed? |
+
+Surrounding whitespace is allowed when parsing numbers. Bad conversions stop the program with a runtime error, so validate input with `is_int` / `is_float` first.
+
+## Math
+
+| English | Sanskrit | Notes |
+|---|---|---|
+| `abs` | `shuddha` | absolute value of an `Int` or `Float` |
+| `sqrt` | `vargamula` | square root (returns `Float`) |
+| `floor` / `ceil` / `round` | `bhumi` / `vitana` / `vritta` | `Float` to `Int`; `round` sends halves away from zero |
+| `min` / `max` | `nyunatama` / `adhikatama` | keep `Int` if both are `Int`, otherwise return `Float` |
+
+## Arrays
+
+| English | Sanskrit | Notes |
+|---|---|---|
+| `push` | `yojay` | append to a mutable array variable |
+| `pop` | `apanay` | remove and return the last element |
+| `sort` | `kramay` | new ascending copy of `[Int]`, `[Float]` or `[Str]` |
+| `reverse` | `viparyay` | new reversed copy of any array type |
+| `contains` | `antargata` | element-in-array test for scalar and enum arrays |
+| `index_of` | `suchi` | first matching index, or `-1`, for scalar and enum arrays |
+| `len` | `maap` | array length |
+
+`sort` leaves the original array alone. Floats put NaN at the end; strings sort by UTF-8 bytes, which matches code-point order.
+
+## Files and environment
+
+| English | Sanskrit | Notes |
+|---|---|---|
+| `read_file` | `patha_patra` | read a whole UTF-8 file as `Str` |
+| `write_file` | `likh_patra` | write text to a file, replacing it |
+| `append_file` | `sanyojay_patra` | append text to a file (creates it if needed) |
+| `remove_file` | `apanay_patra` | delete a file |
+| `file_exists` | `patra_asti` | true if the path can be opened as a file |
+| `read_lines` | `patha_panktayah` | read a UTF-8 file into `[Str]` lines |
+| `write_lines` | `likh_panktayah` | write `[Str]` lines, each followed by a newline |
+| `env` | `paryavarana` | environment variable value, or `""` if unset |
+| `env_exists` | `paryavarana_asti` | whether an environment variable is set |
+
+See [File Operations](/documentation/file-operations) for details and caveats.

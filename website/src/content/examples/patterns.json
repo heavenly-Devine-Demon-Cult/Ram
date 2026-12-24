@@ -1,0 +1,12 @@
+{
+  "title": "Guards and or-patterns",
+  "description": "Match guards, or-patterns and wildcards.",
+  "language": "sanskrit",
+  "category": "Types",
+  "order": 10,
+  "tags": [
+    "enums",
+    "match"
+  ],
+  "code": "// Guards and or-patterns with milana (match).\nvarga chinha {\n    dhana(purnanka)\n    rina(purnanka)\n    abhava\n}\n\nvarga ranga {\n    rakta\n    harita\n    nila\n    anya(purnanka)\n}\n\nkriya chinha_nama(s: chinha) -> vakya {\n    phala milana s {\n        dhana(n) yadi n > 0 => \"dhana\"\n        rina(n) yadi n < 0 => \"rina\"\n        dhana(_) => \"shunya\"\n        rina(_) => \"shunya\"\n        abhava => \"shunya\"\n    }\n}\n\nkriya ranga_guna(r: ranga) -> vakya {\n    phala milana r {\n        rakta | harita => \"ushna\"\n        ranga.nila | anya(_) => \"shita\"\n    }\n}\n\nlikh_pankti(chinha_nama(chinha.dhana(5)), \" \", chinha_nama(chinha.rina(-3)), \" \", chinha_nama(chinha.abhava))\nlikh_pankti(ranga_guna(ranga.rakta), \" \", ranga_guna(ranga.nila), \" \", ranga_guna(ranga.anya(7)))"
+}

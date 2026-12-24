@@ -1,0 +1,137 @@
+---
+title: Examples
+description: Complete RAM programs covering the language and standard builtins.
+section: Reference
+order: 16
+---
+
+Every example ships with the repository under `examples/`, and most have a pure-English twin ending in `_en.ram`. Run any of them with the interpreter or compile them natively:
+
+```sh
+./target/release/ram run examples/fib.ram
+./target/release/ram build examples/fib.ram -o fib && ./fib
+```
+
+## Hello, world
+
+```ram
+likh_pankti("Namaste, Jagat!")
+```
+
+```ram
+println("Namaste, Jagat!")
+```
+
+## Fibonacci
+
+```ram
+kriya fib(n: purnanka) -> purnanka {
+    yadi n < 2 { phala n }
+    phala fib(n - 1) + fib(n - 2)
+}
+
+cara i = 0
+yavat i < 10 {
+    likh_pankti(fib(i))
+    i += 1
+}
+```
+
+## A tour of the basics
+
+```ram
+kriya classify(n: Int) -> Str {
+    yadi n < 0 {
+        "negative"
+    } else if n == 0 {
+        "zero"
+    } else {
+        "positive"
+    }
+}
+
+dhruva greeting: vakya = "Namaste"
+likh_pankti(greeting + ", Jagat!")
+likh_pankti(classify(-5))
+likh_pankti(classify(7))
+
+cara total = 0
+prati i in 1..11 {
+    yadi i % 2 == 0 { punah }
+    total += i
+}
+likh_pankti("odd sum = ", total)
+```
+
+## Shapes with enums
+
+```ram
+varga akriti {
+    bindu
+    vritta(dashamsha)
+    ayata(dashamsha, dashamsha)
+}
+
+kriya kshetraphala(a: akriti) -> dashamsha {
+    phala milana a {
+        bindu => 0.0
+        vritta(r) => 3.14 * r * r
+        ayata(w, h) => w * h
+    }
+}
+
+dhruva a = akriti.vritta(2.5)
+likh_pankti(kshetraphala(a))
+```
+
+## Strings and formatting
+
+```ram
+dhruva parts = vibhaj("ram,lang,systems", ",")
+likh_pankti(sanyojay(parts, " | "))
+likh_pankti(shodhay("  namaste \n"))
+likh_pankti(parivartay("a-b-a", "a", "om"))
+likh_pankti(samskara("{} has {} parts", "ram,lang", 2))
+```
+
+## Arrays
+
+```ram
+cara nums = [3, 1, 4, 1, 5, 9, 2, 6]
+push(nums, 7)
+dhruva last = pop(nums)
+likh_pankti("sorted: ", sort(nums))
+likh_pankti("reversed: ", reverse(nums))
+likh_pankti("index of 4: ", index_of(nums, 4))
+```
+
+## Modules
+
+```ram
+agama "lib/shapes.ram"
+
+dhruva kendra = bindu(0, 0)
+dhruva sthana = bindu(3, 4)
+likh_pankti("distance = ", duri(kendra, sthana))
+```
+
+## In the repository
+
+| File | Demonstrates |
+|---|---|
+| `examples/fib.ram` | recursion and loops |
+| `examples/tour.ram` | a guided language tour |
+| `examples/arrays.ram` | arrays, push/pop, iteration |
+| `examples/structs.ram` | structs, value semantics, nested fields |
+| `examples/enums.ram` | enums and `match` |
+| `examples/patterns.ram` | guards and or-patterns |
+| `examples/enum_arrays.ram` | arrays of enum values |
+| `examples/strings.ram` | string builtins |
+| `examples/fmt.ram` | template formatting |
+| `examples/modules.ram` | imports and a library file |
+| `examples/io.ram` | args, stdin, files, conversions |
+| `examples/labels.ram` | labelled loops |
+| `examples/text_files.ram` | line files, case conversion, deletion |
+| `examples/devanagari.ram` | Devanagari keywords |
+
+Try them without installing anything in the [Playground](/playground).

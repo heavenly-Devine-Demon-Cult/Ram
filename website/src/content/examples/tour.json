@@ -1,0 +1,11 @@
+{
+  "title": "Language tour",
+  "description": "A guided tour of bindings, loops, expressions and builtins.",
+  "language": "mixed",
+  "category": "Basics",
+  "order": 5,
+  "tags": [
+    "tour"
+  ],
+  "code": "// A tour of RAM. Sanskrit and English keywords can be mixed freely.\n\nkriya classify(n: Int) -> Str {\n    yadi n < 0 {\n        \"negative\"\n    } else if n == 0 {\n        \"zero\"\n    } else {\n        \"positive\"\n    }\n}\n\ndhruva greeting: vakya = \"Namaste\"\nlikh_pankti(greeting + \", Jagat!\")        // sandhi: string +\n\nlikh_pankti(classify(-5))\nlikh_pankti(classify(0))\nlikh_pankti(classify(7))\n\n// if as an expression\ncara total = 0\nprati i in 1..11 {\n    yadi i % 2 == 0 { punah }\n    total += i\n}\ncara label = yadi total > 20 { \"big\" } else { \"small\" }\nlikh_pankti(\"odd sum = \", total, \" (\", label, \")\")\n\n// floats, with automatic Int -> Float promotion\nkriya average(a: dashamsha, b: dashamsha) -> dashamsha {\n    (a + b) / 2.0\n}\nlikh_pankti(\"average = \", average(3.0, 4.0))\nlikh_pankti(\"promoted = \", 1 + 2.5)\n\n// builtins (Sanskrit names)\nlikh_pankti(\"abs = \", shuddha(-7), \" sqrt = \", vargamula(144), \" len = \", maap(\"ram\"))\n\n// while + break\ncara k = 0\nyavat satya {\n    k += 1\n    yadi k > 5 { viram }\n}\nlikh_pankti(\"k = \", k)\n\n// immutable binding\ndhruva answer: purnanka = 42\nlikh_pankti(\"answer = \", answer)"
+}

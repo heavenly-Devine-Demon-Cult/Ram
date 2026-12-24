@@ -1,0 +1,42 @@
+.code-wrap {
+  position: relative;
+  margin: 1.5rem 0;
+}
+
+.code-wrap .astro-code {
+  margin: 0;
+  padding-right: 4rem;
+}
+
+.docs-copy-btn {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.6rem;
+  z-index: 1;
+  appearance: none;
+  border: 1px solid #333830;
+  border-radius: 0.35rem;
+  background: #1e221d;
+  color: #c9cdc4;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  padding: 0.4rem 0.55rem;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease;
+}
+
+.docs-copy-btn:hover {
+  color: #ffffff;
+  border-color: #4b5246;
+  background: #262b24;
+}
+
+.docs-copy-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.docs-mobile-summary {
+  cursor: pointer;
+}
