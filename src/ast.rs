@@ -19,6 +19,41 @@ pub struct StructDef {
 }
 
 #[derive(Debug, Clone)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Vec<Type>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<EnumVariant>,
+    pub line: usize,
+}
+
+/// A pattern in a `match` / `milana` arm.
+#[derive(Debug, Clone)]
+pub enum Pattern {
+    /// `_` matches any enum value and binds nothing.
+    Wildcard { line: usize },
+    /// `Variant`, `Variant(a, b)`, `Enum.Variant` or `Enum.Variant(a, b)`.
+    /// `None` in `bindings` is a `_` placeholder for an ignored payload value.
+    Variant {
+        enum_name: Option<String>,
+        variant: String,
+        bindings: Vec<Option<String>>,
+        line: usize,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Expr,
+}
+
+#[derive(Debug, Clone)]
 pub struct Param {
     pub name: String,
     pub ty: Option<Type>,
@@ -53,6 +88,7 @@ pub enum Stmt {
     },
     Fn(FnDef),
     StructDef(StructDef),
+    EnumDef(EnumDef),
     /// `import "path.ram"` / `agama "path.ram"`. Resolved by the file loader;
     /// only valid at the top level.
     Import {
@@ -139,6 +175,19 @@ pub enum Expr {
     StructLit {
         name: String,
         fields: Vec<(String, Expr)>,
+        line: usize,
+    },
+    /// Enum variant with payload: `Shape.Circle(2.0)`.
+    EnumInit {
+        enum_name: String,
+        variant: String,
+        args: Vec<Expr>,
+        line: usize,
+    },
+    /// Pattern matching expression: `match x { Variant(a) => ..., _ => ... }`.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<MatchArm>,
         line: usize,
     },
     /// Field access: `p.x`

@@ -64,6 +64,24 @@ pub const KEYWORDS: &[KeywordEntry] = &[
         tier: Tier::ModernExtension,
     },
     KeywordEntry {
+        tok: Tok::Enum,
+        english: "enum",
+        sanskrit_ascii: "varga",
+        sanskrit_iast: "varga",
+        sanskrit_devanagari: "वर्ग",
+        gloss: "class, group, category, division; an enumeration / sum type is a modern technical extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
+        tok: Tok::Match,
+        english: "match",
+        sanskrit_ascii: "milana",
+        sanskrit_iast: "milana",
+        sanskrit_devanagari: "मिलन",
+        gloss: "meeting, joining, matching (root mil); pattern matching is a modern technical extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
         tok: Tok::Import,
         english: "import",
         sanskrit_ascii: "agama",
@@ -290,6 +308,10 @@ mod tests {
         assert_eq!(lookup("let"), Some(Tok::Let));
         assert_eq!(lookup("dhruva"), Some(Tok::Dhruva));
         assert_eq!(lookup("cara"), Some(Tok::Cara));
+        assert_eq!(lookup("enum"), lookup("varga"));
+        assert_eq!(lookup("varga"), lookup("वर्ग"));
+        assert_eq!(lookup("match"), lookup("milana"));
+        assert_eq!(lookup("milana"), lookup("मिलन"));
         assert_eq!(lookup("import"), Some(Tok::Import));
         assert_eq!(lookup("agama"), lookup("import"));
         assert_eq!(lookup("āgama"), lookup("import"));

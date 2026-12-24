@@ -1,0 +1,29 @@
+// An enum introduces a small shape type; match picks a variant.
+enum Shape {
+    Point
+    Circle(Float)
+    Rect(Float, Float)
+}
+
+fn area(s: Shape) -> Float {
+    return match s {
+        Point => 0.0
+        Circle(r) => 3.14 * r * r
+        Rect(w, h) => w * h
+    }
+}
+
+fn describe(s: Shape) -> Str {
+    return match s {
+        Point => "bindu"
+        Circle(r) => "vritta " + to_str(r)
+        Rect(w, h) => "ayata " + to_str(w) + " x " + to_str(h)
+    }
+}
+
+let a = Shape.Circle(2.5)
+let b = Shape.Rect(3.0, 4.0)
+let c = Shape.Point
+println(describe(a), " area = ", area(a))
+println(describe(b), " area = ", area(b))
+println(describe(c), " area = ", area(c))

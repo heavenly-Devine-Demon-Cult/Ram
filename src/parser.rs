@@ -182,6 +182,10 @@ impl Parser {
                 self.advance();
                 self.parse_struct_def(t.line).map(Stmt::StructDef)
             }
+            Tok::Enum => {
+                self.advance();
+                self.parse_enum_def(t.line).map(Stmt::EnumDef)
+            }
             Tok::Import => {
                 self.advance();
                 let next = self.peek().clone();
@@ -326,6 +330,56 @@ impl Parser {
         }
         self.expect(&Tok::RBrace, "`}`")?;
         Ok(StructDef { name, fields, line })
+    }
+
+    fn parse_enum_def(&mut self, line: usize) -> Result<EnumDef, String> {
+        let name = self.expect_ident("enum name")?;
+        self.expect(&Tok::LBrace, "`{`")?;
+        let mut variants = Vec::new();
+        while !self.is(&Tok::RBrace) {
+            if self.at_eof() {
+                return self.err("unexpected end of file: missing `}`");
+            }
+            let vline = self.peek().line;
+            let vname = self.expect_ident("variant name")?;
+            let mut fields = Vec::new();
+            if self.eat(&Tok::LParen) {
+                if !self.is(&Tok::RParen) {
+                    loop {
+                        fields.push(self.parse_type()?);
+                        if self.eat(&Tok::Comma) {
+                            if self.is(&Tok::RParen) {
+                                break; // trailing comma allowed
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect(&Tok::RParen, "`)`")?;
+            }
+            variants.push(EnumVariant {
+                name: vname,
+                fields,
+                line: vline,
+            });
+            if self.eat(&Tok::Comma) {
+                continue;
+            }
+            if self.is(&Tok::RBrace) {
+                break;
+            }
+            if self.at_line_end() {
+                continue; // newline separates variants
+            }
+            return self.err("expected `,`, a newline or `}` after enum variant");
+        }
+        self.expect(&Tok::RBrace, "`}`")?;
+        Ok(EnumDef {
+            name,
+            variants,
+            line,
+        })
     }
 
     fn parse_let(&mut self, mutable: bool, line: usize) -> Result<Stmt, String> {
@@ -646,6 +700,44 @@ impl Parser {
                     field,
                     line: t.line,
                 };
+            } else if self.is(&Tok::LParen) {
+                // `Shape.Circle(2.0)`: an enum variant with payload.
+                let t = self.peek().clone();
+                match expr {
+                    Expr::Field {
+                        target,
+                        field,
+                        line: fline,
+                    } => {
+                        if let Expr::Ident {
+                            name: enum_name,
+                            line: iline,
+                        } = *target
+                        {
+                            self.advance(); // `(`
+                            let mut args = Vec::new();
+                            if !self.is(&Tok::RParen) {
+                                loop {
+                                    args.push(self.parse_expr()?);
+                                    if self.eat(&Tok::Comma) {
+                                        continue;
+                                    }
+                                    break;
+                                }
+                            }
+                            self.expect(&Tok::RParen, "`)`")?;
+                            expr = Expr::EnumInit {
+                                enum_name,
+                                variant: field,
+                                args,
+                                line: iline.max(fline).max(t.line),
+                            };
+                        } else {
+                            return self.err("only enum variants can be called with field syntax");
+                        }
+                    }
+                    _ => return self.err("unexpected `(` after expression"),
+                }
             } else {
                 break;
             }
@@ -751,6 +843,10 @@ impl Parser {
                 self.advance();
                 self.parse_if_expr()
             }
+            Tok::Match => {
+                self.advance();
+                self.parse_match_expr(t.line)
+            }
             Tok::LBrace => {
                 let body = self.parse_block()?;
                 Ok(Expr::Block(body))
@@ -778,6 +874,95 @@ impl Parser {
                 describe(&t.kind)
             )),
         }
+    }
+
+    fn parse_pattern(&mut self) -> Result<Pattern, String> {
+        let t = self.peek().clone();
+        let name = match &t.kind {
+            Tok::Ident(s) => {
+                let s = s.clone();
+                self.advance();
+                s
+            }
+            _ => {
+                return self.err("expected a pattern (`_`, `Variant` or `Enum.Variant`)");
+            }
+        };
+        if name == "_" {
+            if self.is(&Tok::LParen) || self.is(&Tok::Dot) {
+                return self.err("`_` wildcard cannot have a variant path or bindings");
+            }
+            return Ok(Pattern::Wildcard { line: t.line });
+        }
+        let (enum_name, variant) = if self.eat(&Tok::Dot) {
+            let v = self.expect_ident("variant name")?;
+            (Some(name), v)
+        } else {
+            (None, name)
+        };
+        let mut bindings = Vec::new();
+        if self.eat(&Tok::LParen) {
+            if !self.is(&Tok::RParen) {
+                loop {
+                    let b = self.expect_ident("pattern binding name or `_`")?;
+                    bindings.push(if b == "_" { None } else { Some(b) });
+                    if self.eat(&Tok::Comma) {
+                        if self.is(&Tok::RParen) {
+                            break; // trailing comma allowed
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect(&Tok::RParen, "`)`")?;
+        }
+        Ok(Pattern::Variant {
+            enum_name,
+            variant,
+            bindings,
+            line: t.line,
+        })
+    }
+
+    fn parse_match_expr(&mut self, line: usize) -> Result<Expr, String> {
+        let scrutinee = self.parse_expr()?;
+        self.expect(&Tok::LBrace, "`{`")?;
+        let mut arms = Vec::new();
+        while !self.is(&Tok::RBrace) {
+            if self.at_eof() {
+                return self.err("unexpected end of file: missing `}`");
+            }
+            let arm_line = self.peek().line;
+            let pattern = self.parse_pattern()?;
+            self.expect(&Tok::FatArrow, "`=>`")?;
+            let body = self.parse_expr()?;
+            let _ = arm_line;
+            arms.push(MatchArm { pattern, body });
+            if self.eat(&Tok::Comma) {
+                continue;
+            }
+            if self.is(&Tok::RBrace) {
+                break;
+            }
+            if self.at_line_end() {
+                continue;
+            }
+            return self.err("expected `,`, a newline or `}` after match arm");
+        }
+        self.expect(&Tok::RBrace, "`}`")?;
+        if arms.is_empty() {
+            return Err(format!(
+                "{}:{}: match expression needs at least one arm",
+                line,
+                self.peek().col
+            ));
+        }
+        Ok(Expr::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
+            line,
+        })
     }
 
     fn parse_if_expr(&mut self) -> Result<Expr, String> {

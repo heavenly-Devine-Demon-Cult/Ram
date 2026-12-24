@@ -92,7 +92,7 @@ fn check_top_level_only(stmts: &[Stmt]) -> Result<(), String> {
     for s in stmts {
         match s {
             Stmt::Fn(f) => check_body(&f.body)?,
-            Stmt::StructDef(_) => {}
+            Stmt::StructDef(_) | Stmt::EnumDef(_) => {}
             Stmt::Import { line, .. } => {
                 return Err(format!("{}: import is only allowed at the top level", line))
             }
@@ -121,6 +121,10 @@ fn check_stmt(s: &Stmt) -> Result<(), String> {
         | Stmt::Return(_)
         | Stmt::Break(_)
         | Stmt::Continue(_) => Ok(()),
+        Stmt::EnumDef(ed) => Err(format!(
+            "{}: nested enum definition `{}` is not supported (define enums at the top level)",
+            ed.line, ed.name
+        )),
         Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Block(body) => check_body(body),
     }
 }

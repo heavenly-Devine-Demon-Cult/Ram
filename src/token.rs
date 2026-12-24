@@ -11,6 +11,8 @@ pub enum Tok {
     // keywords (canonical token kinds; lexed from English or Sanskrit)
     Fn,       // fn / kriya
     Struct,   // struct / rachana
+    Enum,     // enum / varga
+    Match,    // match / milana
     Import,   // import / agama
     Let,      // let (English immutable declaration)
     Mut,      // mut (English mutable modifier)
@@ -45,6 +47,7 @@ pub enum Tok {
     Colon,
     Semi,
     Arrow,
+    FatArrow,
     DotDot,
     Dot,
 
@@ -90,6 +93,8 @@ pub fn describe(k: &Tok) -> String {
         Tok::Ident(s) => format!("identifier `{}`", s),
         Tok::Fn => "`fn`/`kriya`".into(),
         Tok::Struct => "`struct`/`rachana`".into(),
+        Tok::Enum => "`enum`/`varga`".into(),
+        Tok::Match => "`match`/`milana`".into(),
         Tok::Import => "`import`/`agama`".into(),
         Tok::Let => "`let`".into(),
         Tok::Mut => "`mut`".into(),
@@ -120,6 +125,7 @@ pub fn describe(k: &Tok) -> String {
         Tok::Colon => "`:`".into(),
         Tok::Semi => "`;`".into(),
         Tok::Arrow => "`->`".into(),
+        Tok::FatArrow => "`=>`".into(),
         Tok::DotDot => "`..`".into(),
         Tok::Dot => "`.`".into(),
         Tok::Plus => "`+`".into(),

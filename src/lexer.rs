@@ -232,6 +232,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             ('.', Some('.')) => (Tok::DotDot, 2),
             ('.', _) => (Tok::Dot, 1),
             ('=', Some('=')) => (Tok::EqEq, 2),
+            ('=', Some('>')) => (Tok::FatArrow, 2),
             ('=', _) => (Tok::Eq, 1),
             ('!', Some('=')) => (Tok::BangEq, 2),
             ('!', _) => (Tok::Bang, 1),

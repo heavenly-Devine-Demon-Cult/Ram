@@ -2909,3 +2909,318 @@ fn text_helper_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
+
+// ---- enums and pattern matching ----
+
+const ENUMS_OUT: &str = "vritta 2.5 area = 19.625\nayata 3 x 4 area = 12\nbindu area = 0\n";
+
+#[test]
+fn enum_examples_match_in_both_modes() {
+    for name in ["enums.ram", "enums_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, ENUMS_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("enums_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, ENUMS_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn enum_match_edges_match_in_both_modes() {
+    let src = r#"varga result {
+    ok(purnanka)
+    err(vakya)
+    empty
+}
+
+varga mix {
+    pair(purnanka, dashamsha)
+    flag(tarka)
+    text(vakya)
+}
+
+kriya show(r: result) -> vakya {
+    phala milana r {
+        result.ok(n) => "ok:" + to_str(n)
+        result.err(m) => "err:" + m
+        result.empty => "empty"
+    }
+}
+
+kriya log_result(r: result) {
+    milana r {
+        ok(n) => likh_pankti("log ok ", n)
+        err(_) => likh_pankti("log err")
+        empty => likh_pankti("log empty")
+    }
+}
+
+kriya classify(r: result, sign: result) -> purnanka {
+    phala milana r {
+        ok(n) => milana sign {
+            ok(m) => n + m
+            err(_) => n
+            empty => -n
+        }
+        err(_) => 0
+        empty => 1
+    }
+}
+
+kriya make(ok: tarka) -> result {
+    yadi ok { phala result.ok(1) }
+    phala result.err("no")
+}
+
+rachana box {
+    label: vakya
+    value: result
+}
+
+cara x = 10
+dhruva r = result.ok(5)
+dhruva got = milana r { ok(x) => x, _ => -1 }
+likh_pankti(got, " ", x)
+
+likh_pankti(show(r))
+likh_pankti(show(result.err("bad")))
+likh_pankti(show(result.empty()))
+log_result(r)
+log_result(result.err("ignored"))
+log_result(result.empty)
+
+likh_pankti(classify(result.ok(4), result.ok(3)), " ", classify(result.ok(4), result.err("x")), " ", classify(result.ok(4), result.empty), " ", classify(result.err("x"), result.ok(1)), " ", classify(result.empty, result.ok(1)))
+cara cur = result.ok(1)
+cur = result.err("x")
+likh_pankti(show(cur), " | ", show(make(satya)), " | ", show(make(asatya)))
+
+dhruva b = box { label: "one", value: result.ok(7) }
+likh_pankti(b)
+cara b2 = box { label: "e", value: result.empty }
+b2.value = result.err("bad")
+likh_pankti(b2.value)
+
+dhruva m1 = mix.pair(2, 1.5)
+dhruva m2 = mix.flag(satya)
+dhruva m3 = mix.text("नमस्ते")
+likh_pankti(m1, " | ", m2, " | ", m3)
+
+likh_pankti(milana result.ok(9) { _ => 99, ok(n) => n })
+
+वर्ग परिणाम {
+    सफल(purnanka)
+    असफल(vakya)
+}
+
+kriya दिखा(प: परिणाम) -> vakya {
+    phala मिलन प {
+        सफल(n) => "सफल " + to_str(n)
+        असफल(m) => "असफल " + m
+    }
+}
+
+dhruva फ1 = परिणाम.सफल(3)
+dhruva फ2 = परिणाम.असफल("नहीं")
+likh_pankti(दिखा(फ1), " | ", दिखा(फ2))
+"#;
+    let expected = "\
+5 10
+\
+ok:5
+\
+err:bad
+\
+empty
+\
+log ok 5
+\
+log err
+\
+log empty
+\
+7 4 -4 0 1
+\
+err:x | ok:1 | err:no
+\
+box { label: one, value: result.ok(7) }
+\
+result.err(bad)
+\
+mix.pair(2, 1.5) | mix.flag(true) | mix.text(नमस्ते)
+\
+99
+\
+सफल 3 | असफल नहीं
+";
+    let (ok, out, err) = run_src("enum_edges", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("enum_edges", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn enum_and_match_declaration_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 6] = [
+        (
+            "dup_enum",
+            "varga A { x }\nvarga A { y }\n",
+            "duplicate enum `A`",
+        ),
+        (
+            "dup_variant",
+            "varga A { x, x }\n",
+            "duplicate variant `x` in enum `A`",
+        ),
+        (
+            "empty_enum",
+            "varga A { }\n",
+            "enum `A` must have at least one variant",
+        ),
+        (
+            "bad_payload",
+            "varga A { x([purnanka]) }\n",
+            "payload fields must be Int, Float, Bool or Str, found [Int]",
+        ),
+        (
+            "name_conflict",
+            "rachana A { x: purnanka }\nvarga A { y }\n",
+            "`A` is defined as both a struct and an enum",
+        ),
+        (
+            "nested_enum",
+            "{\n    varga A { x }\n}\n",
+            "nested enum definition `A` is not supported",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("enum_decl_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("enum_decl_{}", name), src);
+        assert!(!cok, "checker unexpectedly accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}
+
+#[test]
+fn enum_construction_and_pattern_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 9] = [
+        (
+            "unknown_enum",
+            "dhruva a = B.x(1)\n",
+            "unknown enum `B`",
+        ),
+        (
+            "unknown_variant",
+            "varga A { x }\ndhruva a = A.y\n",
+            "enum `A` has no variant `y`",
+        ),
+        (
+            "missing_payload",
+            "varga A { x(purnanka) }\ndhruva a = A.x\n",
+            "variant `A.x` expects 1 value(s)",
+        ),
+        (
+            "extra_payload",
+            "varga A { x(purnanka) }\ndhruva a = A.x(1, 2)\n",
+            "variant `A.x` expects 1 value(s), got 2",
+        ),
+        (
+            "payload_type",
+            "varga A { x(purnanka) }\ndhruva a = A.x(\"s\")\n",
+            "value for `A.x` field 1 expects Int, found Str",
+        ),
+        (
+            "match_non_enum",
+            "likh_pankti(milana 1 { _ => 2 })\n",
+            "`match`/`milana` expects an enum value, found Int",
+        ),
+        (
+            "pattern_variant",
+            "varga A { x }\ndhruva a = A.x\nlikh_pankti(milana a { y => 1 })\n",
+            "enum `A` has no variant `y`",
+        ),
+        (
+            "pattern_qualifier",
+            "varga A { x }\nvarga B { y }\ndhruva a = A.x\nlikh_pankti(milana a { B.y => 1, _ => 2 })\n",
+            "pattern enum `B` does not match value of enum `A`",
+        ),
+        (
+            "pattern_arity",
+            "varga A { x(purnanka) }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x => 1 })\n",
+            "pattern `A.x` expects 1 binding(s), got 0",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("enum_err_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("enum_err_{}", name), src);
+        assert!(!cok, "checker unexpectedly accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}
+
+#[test]
+fn duplicate_pattern_binding_is_rejected_in_both_modes() {
+    let src = "varga A { x(purnanka, purnanka) }\ndhruva a = A.x(1, 2)\nlikh_pankti(milana a { x(n, n) => n })\n";
+    let needle = "duplicate binding `n` in pattern";
+    let (ok, _, err) = run_src("enum_dup_binding", src);
+    assert!(!ok, "interpreter unexpectedly succeeded");
+    assert!(err.contains(needle), "interpreter error was: {}", err);
+    let (cok, _, cerr) = check_src("enum_dup_binding", src);
+    assert!(!cok, "checker unexpectedly succeeded");
+    assert!(cerr.contains(needle), "checker error was: {}", cerr);
+}
+
+#[test]
+fn match_without_matching_arm_fails_at_runtime_in_both_modes() {
+    let src = "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { y => 1 })\n";
+    let needle = "no match arm matched";
+    let (ok, _, err) = run_src("enum_no_match", src);
+    assert!(!ok, "interpreter unexpectedly succeeded");
+    assert!(err.contains(needle), "interpreter error was: {}", err);
+    if let Some((n_ok, _, n_err)) = build_and_run_src("enum_no_match", src) {
+        assert!(!n_ok, "native unexpectedly succeeded");
+        assert!(n_err.contains(needle), "native error was: {}", n_err);
+    }
+}
+
+#[test]
+fn match_arm_type_mismatch_is_rejected_by_checker() {
+    let src = "varga A { x(purnanka) }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(n) => n, _ => \"s\" })\n";
+    let (cok, _, cerr) = check_src("enum_arm_types", src);
+    assert!(!cok, "checker unexpectedly accepted mixed arm types");
+    assert!(
+        cerr.contains("`match` arms have different types: Int and Str"),
+        "checker error was: {}",
+        cerr
+    );
+}

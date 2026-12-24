@@ -30,6 +30,15 @@ pub struct StructVal {
     pub fields: Vec<(String, Value)>,
 }
 
+/// Enum value: the enum type name, the variant name and the payload fields
+/// (empty for a unit variant). Enum values are value types like structs.
+#[derive(Clone, Debug)]
+pub struct EnumVal {
+    pub name: String,
+    pub variant: String,
+    pub fields: Vec<Value>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Value {
     Int(i64),
@@ -39,6 +48,7 @@ pub enum Value {
     Unit,
     Array(Rc<RefCell<ArrVal>>),
     Struct(StructVal),
+    Enum(EnumVal),
 }
 
 impl Value {
@@ -62,6 +72,14 @@ impl Value {
                     .collect();
                 format!("{} {{ {} }}", s.name, parts.join(", "))
             }
+            Value::Enum(e) => {
+                if e.fields.is_empty() {
+                    format!("{}.{}", e.name, e.variant)
+                } else {
+                    let parts: Vec<String> = e.fields.iter().map(|v| v.display()).collect();
+                    format!("{}.{}({})", e.name, e.variant, parts.join(", "))
+                }
+            }
         }
     }
 
@@ -74,6 +92,7 @@ impl Value {
             Value::Unit => Type::Unit,
             Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
             Value::Struct(s) => Type::Struct(s.name.clone()),
+            Value::Enum(e) => Type::Struct(e.name.clone()),
         }
     }
 
@@ -184,6 +203,7 @@ const MAX_DEPTH: usize = 1024;
 pub struct Interp<'a> {
     fns: HashMap<&'a str, &'a FnDef>,
     structs: HashMap<String, &'a StructDef>,
+    enums: HashMap<String, &'a EnumDef>,
     scopes: Vec<HashMap<String, Binding>>,
     depth: usize,
     /// Command-line arguments after the program name (`args()` / `yukti()`).
@@ -193,17 +213,21 @@ pub struct Interp<'a> {
 /// Validates struct declarations: unique/known field names, no Unit fields,
 /// and no recursive by-value struct cycles (the C backend cannot represent
 /// those, so both modes reject them).
-fn validate_structs(structs: &HashMap<String, &StructDef>) -> Result<(), String> {
-    fn collect_deps(t: &Type, out: &mut Vec<String>) {
+fn validate_structs(
+    structs: &HashMap<String, &StructDef>,
+    enums: &HashMap<String, &EnumDef>,
+) -> Result<(), String> {
+    fn collect_deps(t: &Type, enums: &HashMap<String, &EnumDef>, out: &mut Vec<String>) {
         match t {
-            Type::Struct(n) => out.push(n.clone()),
-            Type::Array(inner) => collect_deps(inner, out),
+            Type::Struct(n) if !enums.contains_key(n) => out.push(n.clone()),
+            Type::Array(inner) => collect_deps(inner, enums, out),
             _ => {}
         }
     }
     fn visit(
         name: &str,
         structs: &HashMap<String, &StructDef>,
+        enums: &HashMap<String, &EnumDef>,
         state: &mut HashMap<String, u8>,
     ) -> Result<(), String> {
         match state.get(name).copied().unwrap_or(0) {
@@ -220,7 +244,7 @@ fn validate_structs(structs: &HashMap<String, &StructDef>) -> Result<(), String>
         let sd = structs[name];
         for (_, t) in &sd.fields {
             let mut ds = Vec::new();
-            collect_deps(t, &mut ds);
+            collect_deps(t, enums, &mut ds);
             for d in ds {
                 if !structs.contains_key(&d) {
                     return Err(format!(
@@ -228,7 +252,7 @@ fn validate_structs(structs: &HashMap<String, &StructDef>) -> Result<(), String>
                         sd.line, sd.name, d
                     ));
                 }
-                visit(&d, structs, state)?;
+                visit(&d, structs, enums, state)?;
             }
         }
         state.insert(name.to_string(), 2);
@@ -257,7 +281,43 @@ fn validate_structs(structs: &HashMap<String, &StructDef>) -> Result<(), String>
                 ));
             }
         }
-        visit(sd.name.as_str(), structs, &mut state)?;
+        visit(sd.name.as_str(), structs, enums, &mut state)?;
+    }
+    Ok(())
+}
+
+/// Validates enum declarations: at least one variant, unique variant names,
+/// and scalar payload fields only (Int, Float, Bool, Str).
+fn validate_enums(enums: &HashMap<String, &EnumDef>) -> Result<(), String> {
+    let mut names: Vec<&EnumDef> = enums.values().copied().collect();
+    names.sort_by(|a, b| a.name.cmp(&b.name));
+    for ed in names {
+        if ed.variants.is_empty() {
+            return Err(format!(
+                "{}: enum `{}` must have at least one variant",
+                ed.line, ed.name
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for v in &ed.variants {
+            if !seen.insert(v.name.as_str()) {
+                return Err(format!(
+                    "{}: duplicate variant `{}` in enum `{}`",
+                    v.line, v.name, ed.name
+                ));
+            }
+            for fty in &v.fields {
+                if !matches!(fty, Type::Int | Type::Float | Type::Bool | Type::Str) {
+                    return Err(format!(
+                        "{}: enum `{}`, variant `{}`: payload fields must be Int, Float, Bool or Str, found {}",
+                        v.line,
+                        ed.name,
+                        v.name,
+                        type_name(fty)
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -265,6 +325,7 @@ fn validate_structs(structs: &HashMap<String, &StructDef>) -> Result<(), String>
 pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
     let mut fns: HashMap<&str, &FnDef> = HashMap::new();
     let mut structs: HashMap<String, &StructDef> = HashMap::new();
+    let mut enums: HashMap<String, &EnumDef> = HashMap::new();
     for s in prog {
         match s {
             Stmt::Fn(f) => {
@@ -278,19 +339,34 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
                     return Err(format!("{}: duplicate struct `{}`", sd.line, sd.name));
                 }
             }
+            Stmt::EnumDef(ed) => {
+                if enums.insert(ed.name.clone(), ed).is_some() {
+                    return Err(format!("{}: duplicate enum `{}`", ed.line, ed.name));
+                }
+            }
             _ => {}
         }
     }
-    validate_structs(&structs)?;
+    for ed in enums.values() {
+        if structs.contains_key(&ed.name) {
+            return Err(format!(
+                "{}: `{}` is defined as both a struct and an enum",
+                ed.line, ed.name
+            ));
+        }
+    }
+    validate_structs(&structs, &enums)?;
+    validate_enums(&enums)?;
     let mut it = Interp {
         fns,
         structs,
+        enums,
         scopes: vec![HashMap::new()],
         depth: 0,
         cli_args: cli_args.to_vec(),
     };
     for s in prog {
-        if matches!(s, Stmt::Fn(_) | Stmt::StructDef(_)) {
+        if matches!(s, Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_)) {
             continue;
         }
         match it.exec_stmt(s) {
@@ -418,6 +494,10 @@ impl<'a> Interp<'a> {
             Stmt::StructDef(sd) => err(format!(
                 "{}: nested struct definition `{}` is not supported (define structs at the top level)",
                 sd.line, sd.name
+            )),
+            Stmt::EnumDef(ed) => err(format!(
+                "{}: nested enum definition `{}` is not supported (define enums at the top level)",
+                ed.line, ed.name
             )),
             Stmt::Expr { expr, .. } => {
                 self.eval(expr)?;
@@ -754,11 +834,210 @@ impl<'a> Interp<'a> {
                     fields: out_fields,
                 }))
             }
+            Expr::EnumInit {
+                enum_name,
+                variant,
+                args,
+                line,
+            } => {
+                let ed = match self.enums.get(enum_name.as_str()) {
+                    Some(e) => *e,
+                    None => return err(format!("{}: unknown enum `{}`", line, enum_name)),
+                };
+                let vd = match ed.variants.iter().find(|v| &v.name == variant) {
+                    Some(v) => v,
+                    None => {
+                        return err(format!(
+                            "{}: enum `{}` has no variant `{}`",
+                            line, enum_name, variant
+                        ))
+                    }
+                };
+                if args.len() != vd.fields.len() {
+                    return err(format!(
+                        "{}: variant `{}.{}` expects {} value(s), got {}",
+                        line,
+                        enum_name,
+                        variant,
+                        vd.fields.len(),
+                        args.len()
+                    ));
+                }
+                // Evaluate arguments in source order.
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.eval(a)?);
+                }
+                for (i, (v, expected)) in vals.iter().zip(vd.fields.iter()).enumerate() {
+                    let vt = v.type_of();
+                    if vt != *expected {
+                        return err(format!(
+                            "{}: value for `{}.{}` field {} expects {}, found {}",
+                            line,
+                            enum_name,
+                            variant,
+                            i + 1,
+                            type_name(expected),
+                            type_name(&vt)
+                        ));
+                    }
+                }
+                Ok(Value::Enum(EnumVal {
+                    name: enum_name.clone(),
+                    variant: variant.clone(),
+                    fields: vals,
+                }))
+            }
+            Expr::Match {
+                scrutinee,
+                arms,
+                line,
+            } => {
+                let sv = self.eval(scrutinee)?;
+                let ev = match sv {
+                    Value::Enum(e) => e,
+                    other => {
+                        return err(format!(
+                            "{}: `match`/`milana` expects an enum value, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let ed = match self.enums.get(ev.name.as_str()) {
+                    Some(e) => *e,
+                    None => return err(format!("{}: unknown enum `{}`", line, ev.name)),
+                };
+                // Validate every arm against the scrutinee enum before running.
+                for arm in arms {
+                    if let Pattern::Variant {
+                        enum_name,
+                        variant,
+                        bindings,
+                        line: aline,
+                    } = &arm.pattern
+                    {
+                        if let Some(q) = enum_name {
+                            if q != &ev.name {
+                                return err(format!(
+                                    "{}: pattern enum `{}` does not match value of enum `{}`",
+                                    aline, q, ev.name
+                                ));
+                            }
+                        }
+                        let vd = match ed.variants.iter().find(|v| &v.name == variant) {
+                            Some(v) => v,
+                            None => {
+                                return err(format!(
+                                    "{}: enum `{}` has no variant `{}`",
+                                    aline, ev.name, variant
+                                ))
+                            }
+                        };
+                        if bindings.len() != vd.fields.len() {
+                            return err(format!(
+                                "{}: pattern `{}.{}` expects {} binding(s), got {}",
+                                aline,
+                                ev.name,
+                                variant,
+                                vd.fields.len(),
+                                bindings.len()
+                            ));
+                        }
+                        let mut seen: Vec<&str> = Vec::new();
+                        for b in bindings.iter().flatten() {
+                            if seen.contains(&b.as_str()) {
+                                return err(format!(
+                                    "{}: duplicate binding `{}` in pattern",
+                                    aline, b
+                                ));
+                            }
+                            seen.push(b.as_str());
+                        }
+                    }
+                }
+                for arm in arms {
+                    let mut bound: Vec<(String, Value, Type)> = Vec::new();
+                    let matched = match &arm.pattern {
+                        Pattern::Wildcard { .. } => true,
+                        Pattern::Variant {
+                            variant, bindings, ..
+                        } => {
+                            if &ev.variant == variant {
+                                let vd = ed
+                                    .variants
+                                    .iter()
+                                    .find(|v| &v.name == variant)
+                                    .expect("validated variant");
+                                for (i, b) in bindings.iter().enumerate() {
+                                    if let Some(name) = b {
+                                        bound.push((
+                                            name.clone(),
+                                            ev.fields[i].clone(),
+                                            vd.fields[i].clone(),
+                                        ));
+                                    }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    };
+                    if matched {
+                        let mut scope = HashMap::new();
+                        for (name, val, ty) in bound {
+                            scope.insert(
+                                name,
+                                Binding {
+                                    value: val,
+                                    mutable: false,
+                                    ty,
+                                },
+                            );
+                        }
+                        self.scopes.push(scope);
+                        let r = self.eval(&arm.body);
+                        self.scopes.pop();
+                        return r;
+                    }
+                }
+                err(format!("{}: no match arm matched", line))
+            }
             Expr::Field {
                 target,
                 field,
                 line,
             } => {
+                // `Color.Red`: a unit enum variant when the target names an enum.
+                if let Expr::Ident { name, line: iline } = target.as_ref() {
+                    if let Some(ed) = self.enums.get(name.as_str()) {
+                        let ed = *ed;
+                        let vd = match ed.variants.iter().find(|v| &v.name == field) {
+                            Some(v) => v,
+                            None => {
+                                return err(format!(
+                                    "{}: enum `{}` has no variant `{}`",
+                                    iline, name, field
+                                ))
+                            }
+                        };
+                        if !vd.fields.is_empty() {
+                            return err(format!(
+                                "{}: variant `{}.{}` expects {} value(s)",
+                                line,
+                                name,
+                                field,
+                                vd.fields.len()
+                            ));
+                        }
+                        return Ok(Value::Enum(EnumVal {
+                            name: name.clone(),
+                            variant: field.clone(),
+                            fields: Vec::new(),
+                        }));
+                    }
+                }
                 let tv = self.eval(target)?;
                 match tv {
                     Value::Struct(s) => match s.fields.iter().find(|(n, _)| n == field) {

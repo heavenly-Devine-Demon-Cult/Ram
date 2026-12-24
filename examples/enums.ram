@@ -1,0 +1,29 @@
+// varga (enum) introduces a small shape type; milana (match) picks a variant.
+varga akriti {
+    bindu
+    vritta(dashamsha)
+    ayata(dashamsha, dashamsha)
+}
+
+kriya kshetraphala(a: akriti) -> dashamsha {
+    phala milana a {
+        bindu => 0.0
+        vritta(r) => 3.14 * r * r
+        ayata(w, h) => w * h
+    }
+}
+
+kriya varnana(a: akriti) -> vakya {
+    phala milana a {
+        bindu => "bindu"
+        vritta(r) => "vritta " + to_str(r)
+        ayata(w, h) => "ayata " + to_str(w) + " x " + to_str(h)
+    }
+}
+
+dhruva a = akriti.vritta(2.5)
+dhruva b = akriti.ayata(3.0, 4.0)
+dhruva c = akriti.bindu
+likh_pankti(varnana(a), " area = ", kshetraphala(a))
+likh_pankti(varnana(b), " area = ", kshetraphala(b))
+likh_pankti(varnana(c), " area = ", kshetraphala(c))

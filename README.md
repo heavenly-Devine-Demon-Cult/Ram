@@ -10,7 +10,7 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.18.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, and imports all work in both the interpreter and native builds.
+Version **0.19.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -65,7 +65,7 @@ while i < 10 {
 }
 ```
 
-`examples/` has more: arrays, structs, slices, string builtins, text helpers, string iteration, formatting, I/O, input validation, line files, environment variables, labelled loops, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
+`examples/` has more: arrays, structs, enums, slices, string builtins, text helpers, string iteration, formatting, I/O, input validation, line files, environment variables, labelled loops, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
 
 ## What works
 
@@ -80,6 +80,26 @@ while i < 10 {
 **Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `trim_start`, `trim_end`, `repeat`, `contains`, `replace`, `index_of`, `starts_with`, `ends_with`, and `fmt` for templates. `starts_with`/`ends_with` handle Unicode text by exact code points; empty prefixes/suffixes are always true. `for ch in s` walks a string one code point at a time, binding `ch` to a one-character `Str`; `break` and `continue` work as usual. `to_upper` and `to_lower` change ASCII `a-z`/`A-Z` and leave every other character alone.
 
 **Structs.** `struct`/`rachana` with typed fields, struct literals, nested reads and writes (`a.b.c = v`), struct parameters and returns, and `[Struct]` arrays. Structs are value types. A struct field can be an array. Empty structs, `Unit` fields, and recursive by-value structs are rejected.
+
+**Enums and pattern matching.** `enum`/`varga` declares a sum type with unit variants or variants that carry `Int`, `Float`, `Bool` or `Str` payloads. Build values with `Shape.Circle(2.5)` or `Shape.Point`, and inspect them with `match`/`milana`:
+
+```ram
+varga akriti {
+    bindu
+    vritta(dashamsha)
+    ayata(dashamsha, dashamsha)
+}
+
+kriya kshetraphala(a: akriti) -> dashamsha {
+    phala milana a {
+        bindu => 0.0
+        vritta(r) => 3.14 * r * r
+        ayata(w, h) => w * h
+    }
+}
+```
+
+Patterns can be unqualified (`vritta(r)`) or qualified (`akriti.vritta(r)`), and `_` is a wildcard; inside a payload list, `_` ignores that field (`ayata(w, _)`). Arms are checked in order and the first match wins. Match is an expression, so it works in a `return` or a binding; arms can be blocks, and all arms must have the same type. A `match` with no matching arm stops with a runtime error, so include a `_` arm when the enum has variants you do not list. Pattern bindings are immutable and local to their arm. Enum values are value types, can be stored in struct fields, and print as `akriti.vritta(2.5)`.
 
 **I/O and conversions.** `args()` returns the command-line arguments as `[Str]`. `read_line()` reads a line from stdin without the newline (empty string at EOF). `read_all()` reads everything left on stdin until end of input (empty string if nothing is left). `read_file`, `write_file`, `append_file`, `remove_file` and `file_exists` cover whole-file text work (append creates the file if needed). `read_lines` reads a UTF-8 file into a `[Str]` of lines; a trailing newline does not add an extra empty line, and CRLF line endings are stripped. `write_lines` writes a `[Str]` of lines back out, adding a newline after each one and replacing the file (an empty array gives an empty file). `env(name)` returns an environment variable's value or `""` if it is unset, and `env_exists(name)` says whether it is set at all (so you can tell unset from empty). `to_str`, `to_int` and `to_float` convert between scalars and strings. `is_int` and `is_float` check whether a string would convert without stopping the program, so input can be checked before calling `to_int`/`to_float`. `exit(code)` ends the program with a status code. File and parse failures are runtime errors.
 
@@ -132,6 +152,7 @@ IAST forms from `src/builtins.rs` are accepted as well. Matching is by exact cod
 | English | Romanized Sanskrit | Devanagari |
 |---|---|---|
 | `fn` / `struct` / `import` | `kriya` / `rachana` / `agama` | क्रिया / रचना / आगम |
+| `enum` / `match` | `varga` / `milana` | वर्ग / मिलन |
 | `let` / `let mut` | `dhruva` / `cara` | ध्रुव / चर |
 | `if` / `else` | `yadi` / `anyatha` | यदि / अन्यथा |
 | `while` / `for` / `in` | `yavat` / `prati` / `madhye` | यावत् / प्रति / मध्ये |
@@ -139,22 +160,23 @@ IAST forms from `src/builtins.rs` are accepted as well. Matching is by exact cod
 | `true` / `false` | `satya` / `asatya` | सत्य / असत्य |
 | `Int` / `Float` / `Bool` / `Str` / `Unit` | `purnanka` / `dashamsha` / `tarka` / `vakya` / `shunya` | पूर्णाङ्क / दशांश / तर्क / वाक्य / शून्य |
 
-`src/lexicon.rs` carries the full table with glosses and a tier for each word (Classical, ModernExtension, or ModernCoinage). Some words are old words given a new technical meaning (`kriya` for function, `rachana` for struct); `purnanka` and `dashamsha` are modern formations. They are labelled that way rather than passed off as classical usage.
+`src/lexicon.rs` carries the full table with glosses and a tier for each word (Classical, ModernExtension, or ModernCoinage). Some words are old words given a new technical meaning (`kriya` for function, `rachana` for struct, `varga` for enum, `milana` for pattern matching); `purnanka` and `dashamsha` are modern formations. They are labelled that way rather than passed off as classical usage.
 
 Newlines and semicolons both terminate statements. `./target/release/ram emit-c <file>` is the easiest way to see what the native backend does.
 
 ## Not done yet
 
 - **Memory.** Strings, arrays, and struct copies in arrays are heap allocated and never freed. Fine for short programs, not for long-running ones.
-- **Error handling.** There is no `Option` or `Result`. `is_int` and `is_float` let you pre-check number text, but bad files, bad conversions and other failures still stop the program with a runtime error.
+- **Error handling.** Enums and pattern matching are in, but there is no built-in `Option` or `Result` yet. `is_int` and `is_float` let you pre-check number text, but bad files, bad conversions and other failures still stop the program with a runtime error.
 - **Strings.** No methods, padding, or Unicode whitespace trimming. `trim`, `trim_start` and `trim_end` only strip ASCII whitespace, and `to_upper`/`to_lower` only change ASCII letters (there is no Unicode case mapping yet). `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text. `for ch in s` also yields code points, so combining marks and emoji modifiers come out as separate iterations.
 - **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories. `read_lines` splits on `\n` only (a lone `\r` is not a separator) and strips one trailing `\r` from each line; `write_lines` always puts a newline after every line (join with `sanyojay`/`join` and use `write_file` if you need exact bytes).
 - **Environment.** `env` cannot tell an unset variable from an empty one by itself; use `env_exists`. There is no way to set or unset variables from RAM. The interpreter errors on non-UTF-8 values, while native code returns the raw bytes.
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.
 - **Array helpers.** `sort` only takes `[Int]`, `[Float]` or `[Str]` and has no custom comparator; `[Bool]` and struct arrays are rejected. `reverse` copies the elements, so on arrays of structs the native backend shares the per-element heap copies between the old and new array (neither backend lets you mutate a struct in place inside an array, so this is not observable yet). `contains`/`index_of` search scalar arrays only (`Int`, `Float`, `Bool`, `Str`) and return the first match; struct arrays, nested arrays, binary search, `filter` and `map` are not supported.
 - **Structs.** No `==`/`!=`, methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back.
+- **Enums and match.** Enum payloads are limited to `Int`, `Float`, `Bool` and `Str` (no struct, array or enum payloads yet). Match only inspects enums and has no guards, literal patterns, or or-patterns, and it does not check exhaustiveness at compile time; an unmatched value fails at runtime with `no match arm matched`. Enum values have no `==`/`!=`, and arrays of enums are not supported by the native backend yet. In the interpreter, a `match` inside a function that is never called is not checked until the function runs, so bad pattern arity or arm types can slip past `ram run` even though `ram check` rejects them.
 - **Modules.** One global namespace; no selective imports, aliases, or private items. Imported files are parsed as RAM. Semantic errors from imported code show the line number without the file name (load-time syntax errors do show the path).
-- **Missing language features.** Closures, enums and pattern matching, generics/interfaces, and a broader standard library. Loop labels only attach to `while` and `for` (not to `if` or plain blocks), and nested loops may reuse a label, in which case the innermost matching loop wins.
+- **Missing language features.** Closures, generics/interfaces, and a broader standard library. Loop labels only attach to `while` and `for` (not to `if` or plain blocks), and nested loops may reuse a label, in which case the innermost matching loop wins.
 - **Number parsing.** `is_int`/`is_float` follow the same rules as `to_int`/`to_float` in the same backend: surrounding whitespace is allowed, `Float` parsing accepts `inf` and `nan`, and out-of-range integers are rejected. The interpreter trims Unicode whitespace; the native runtime trims ASCII whitespace only. The native `strtod` also accepts a few C spellings the interpreter rejects, such as hex floats (`0x1p3`) and NaN payloads (`nan(x)`).
 - **Float printing.** Native uses `%.15g`, the interpreter uses Rust's formatting, so long or irrational values can differ in the last digits.
 - **Small things.** No negative indexing. Slices need both bounds (`a[0..n]`, not `a[n..]`). `%` is integer-only. The native backend supports GNU statement expressions, so a strict ISO C compiler may not accept its output. The interpreter lets function parameters omit types; the native backend does not.
@@ -184,8 +206,8 @@ Both backends enforce the same type, mutability, and return rules. Every example
 ## Roadmap
 
 - Memory management (arena, reference counting, or GC; I haven't picked one yet).
-- `Option`/`Result`-style error handling and an `enum`/pattern-matching system.
-- Closures, generics, labelled loops, nested arrays in native mode.
+- `Option`/`Result`-style error handling built on enums, plus richer patterns (guards, literal patterns, exhaustiveness checking).
+- Closures, generics, nested arrays and enum arrays in native mode.
 - Higher-order array helpers (`map`/`filter`) once closures exist, and more of a standard library: math, text, path/file helpers.
 - Terminal helpers for TUI apps, then platform bindings for GUI/mobile later.
 - Performance work and an LLVM backend option.
