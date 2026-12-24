@@ -185,6 +185,14 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "सूची",
         meaning: "code-point index of the first occurrence of a substring, or -1 if absent (sūcī 'needle; index')",
     },
+    Builtin {
+        canonical: "fmt",
+        english: "fmt",
+        sanskrit_ascii: "samskara",
+        sanskrit_iast: "saṃskāra",
+        sanskrit_devanagari: "संस्कार",
+        meaning: "format a template: {} takes arguments in order, {N} picks argument N (0-based), {{ and }} are literal braces; values may be Int, Float, Bool or Str, and every argument must be used (saṃskāra 'preparation, refinement, form')",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -232,6 +240,8 @@ mod tests {
         assert_eq!(canonical("antargata"), Some("contains"));
         assert_eq!(canonical("parivartay"), Some("replace"));
         assert_eq!(canonical("sūcī"), Some("index_of"));
+        assert_eq!(canonical("fmt"), Some("fmt"));
+        assert_eq!(canonical("saṃskāra"), Some("fmt"));
         assert_eq!(canonical("nope"), None);
     }
 }

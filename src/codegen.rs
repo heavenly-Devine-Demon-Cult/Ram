@@ -492,6 +492,95 @@ static const char* ram_str_replace(const char* s, const char* old, const char* n
     return r;
 }
 
+/* ---- string formatting: fmt(template, args...) ---- */
+typedef struct { char* data; size_t len; size_t cap; } RamBuf;
+
+static void ram_buf_init(RamBuf* b) {
+    b->cap = 64;
+    b->len = 0;
+    b->data = (char*)malloc(b->cap);
+    if (!b->data) ram_fatal("out of memory");
+    b->data[0] = '\0';
+}
+
+static void ram_buf_add(RamBuf* b, const char* p, size_t n) {
+    if (b->len + n + 1 > b->cap) {
+        while (b->len + n + 1 > b->cap) b->cap *= 2;
+        char* d = (char*)realloc(b->data, b->cap);
+        if (!d) ram_fatal("out of memory");
+        b->data = d;
+    }
+    memcpy(b->data + b->len, p, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+}
+
+static void ram_buf_ch(RamBuf* b, char c) {
+    ram_buf_add(b, &c, 1);
+}
+
+/* `{}` takes arguments in order, `{N}` picks argument N (0-based), and
+   `{{` / `}}` are literal braces. Every supplied argument must be used. */
+static const char* ram_fmt(const char* tmpl, int64_t n, const char** parts) {
+    RamBuf b;
+    ram_buf_init(&b);
+    char* used = (char*)calloc((size_t)(n > 0 ? n : 1), 1);
+    if (!used) ram_fatal("out of memory");
+    int64_t next = 0;
+    size_t i = 0, len = strlen(tmpl);
+    while (i < len) {
+        char c = tmpl[i];
+        if (c == '{') {
+            if (i + 1 < len && tmpl[i + 1] == '{') {
+                ram_buf_ch(&b, '{');
+                i += 2;
+                continue;
+            }
+            size_t j = i + 1;
+            int64_t idx = -1;
+            if (j < len && tmpl[j] == '}') {
+                idx = next++;
+                j++;
+            } else {
+                size_t start = j;
+                int64_t v = 0;
+                while (j < len && tmpl[j] >= '0' && tmpl[j] <= '9') {
+                    if (v <= n) v = v * 10 + (int64_t)(tmpl[j] - '0');
+                    j++;
+                }
+                if (j > start && j < len && tmpl[j] == '}') {
+                    idx = v;
+                    j++;
+                }
+            }
+            if (idx < 0) ram_fatal("invalid format placeholder in format string");
+            if (idx >= n) ram_fatal("not enough arguments for format placeholder");
+            ram_buf_add(&b, parts[idx], strlen(parts[idx]));
+            used[idx] = 1;
+            i = j;
+        } else if (c == '}') {
+            if (i + 1 < len && tmpl[i + 1] == '}') {
+                ram_buf_ch(&b, '}');
+                i += 2;
+                continue;
+            }
+            ram_fatal("unmatched `}` in format string");
+        } else {
+            ram_buf_ch(&b, c);
+            i++;
+        }
+    }
+    for (int64_t k = 0; k < n; k++) {
+        if (!used[k]) {
+            char msg[96];
+            snprintf(msg, sizeof msg, "format argument %lld is never used", (long long)(k + 1));
+            ram_fatal(msg);
+        }
+    }
+    free(used);
+    return b.data;
+}
+
 static int64_t ram_div(int64_t a, int64_t b, int is_mod) {
     if (b == 0) ram_fatal(is_mod ? "remainder by zero" : "division by zero");
     return is_mod ? (a % b) : (a / b);
@@ -2963,6 +3052,63 @@ impl Cg {
                         atmp, ac, btmp, bc, atmp, btmp
                     ),
                     CType::Int,
+                ))
+            }
+            "fmt" => {
+                if args.is_empty() {
+                    return Err(format!(
+                        "{}: `fmt`/`samskara` expects at least 1 argument (template), got 0",
+                        line_no
+                    ));
+                }
+                let (tc, tt) = self.emit_expr(&args[0])?;
+                if tt != CType::Str {
+                    return Err(format!(
+                        "{}: `fmt`/`samskara` expects a Str template, found {}",
+                        line_no,
+                        tt.name()
+                    ));
+                }
+                let ttmp = self.fresh("tmpl");
+                let mut setup = format!("const char* {} = {}; ", ttmp, tc);
+                let mut names = Vec::new();
+                for a in &args[1..] {
+                    let (c, t) = self.emit_expr(a)?;
+                    let p = self.fresh("fp");
+                    match t {
+                        CType::Int => {
+                            setup.push_str(&format!("const char* {} = ram_i2s({}); ", p, c))
+                        }
+                        CType::Float => {
+                            setup.push_str(&format!("const char* {} = ram_d2s({}); ", p, c))
+                        }
+                        CType::Str => setup.push_str(&format!("const char* {} = {}; ", p, c)),
+                        CType::Bool => {
+                            let bt = self.fresh("fb");
+                            setup.push_str(&format!(
+                                "bool {} = {}; const char* {} = {} ? \"true\" : \"false\"; ",
+                                bt, c, p, bt
+                            ));
+                        }
+                        other => {
+                            return Err(format!(
+                            "{}: `fmt`/`samskara` expects Int, Float, Bool or Str values, found {}",
+                            line_no,
+                            other.name()
+                        ))
+                        }
+                    }
+                    names.push(p);
+                }
+                let n = names.len();
+                let parts_expr = if n == 0 {
+                    "(const char**)0".to_string()
+                } else {
+                    format!("(const char*[]){{{}}}", names.join(", "))
+                };
+                Ok((
+                    format!("({{ {}ram_fmt({}, {}, {}); }})", setup, ttmp, n, parts_expr),
+                    CType::Str,
                 ))
             }
             _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),

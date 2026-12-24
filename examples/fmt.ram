@@ -1,0 +1,12 @@
+// String formatting with fmt / samskara.
+// {} takes arguments in order, {N} picks an argument by index,
+// and {{ / }} produce literal braces.
+dhruva nama = "Sita"
+dhruva umar = 21
+
+likh_pankti(samskara("Namaste, {}! Next year you are {}.", nama, umar + 1))
+likh_pankti(samskara("{1} before {0}", "one", "two"))
+likh_pankti(samskara("{{not a placeholder}} = {}", 42))
+likh_pankti(samskara("no args, literal braces {{ }}"))
+likh_pankti(samskara("unicode: {} / {} / {}", "नमस्ते", 3.5, satya))
+likh_pankti(samskara("{0} + {0} = {1}", 7, 14))

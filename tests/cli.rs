@@ -1585,3 +1585,143 @@ fn import_errors_are_reported_in_both_modes() {
         );
     }
 }
+
+// ---- String formatting: fmt / samskara ----
+
+const FMT_OUT: &str = "Namaste, Sita! Next year you are 22.\ntwo before one\n{not a placeholder} = 42\nno args, literal braces { }\nunicode: नमस्ते / 3.5 / true\n7 + 7 = 14\n";
+
+#[test]
+fn fmt_examples_sanskrit_and_english_match_in_both_modes() {
+    for name in ["fmt.ram", "fmt_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, FMT_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("fmt_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, FMT_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn fmt_edges_match_in_both_modes() {
+    let src = r#"dhruva t = "{}: {1} and {}"
+likh_pankti(samskara(t, "a", "b"))
+likh_pankti("[", samskara(""), "]")
+likh_pankti(samskara("{}", 1 == 2), " ", samskara("{}", 0 - 5), " ", samskara("{}", 2.5))
+"#;
+    let expected = "a: b and b\n[]\nfalse -5 2.5\n";
+    let (ok, out, err) = run_src("fmt_edges", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("fmt_edges", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn fmt_runtime_errors_are_reported_in_both_modes() {
+    let cases: [(&str, &str, &str); 8] = [
+        (
+            "fmt_missing",
+            "likh_pankti(fmt(\"{}\"))\n",
+            "not enough arguments for format placeholder",
+        ),
+        (
+            "fmt_index_oob",
+            "likh_pankti(fmt(\"{5}\", \"a\"))\n",
+            "not enough arguments for format placeholder",
+        ),
+        (
+            "fmt_bad",
+            "likh_pankti(fmt(\"{x}\", 1))\n",
+            "invalid format placeholder",
+        ),
+        (
+            "fmt_lone_open",
+            "likh_pankti(fmt(\"a {\", 1))\n",
+            "invalid format placeholder",
+        ),
+        (
+            "fmt_rbrace",
+            "likh_pankti(fmt(\"a } b\"))\n",
+            "unmatched `}` in format string",
+        ),
+        (
+            "fmt_unused",
+            "likh_pankti(fmt(\"hi\", 1))\n",
+            "format argument 1 is never used",
+        ),
+        (
+            "fmt_unused2",
+            "likh_pankti(fmt(\"{} {}\", 1))\n",
+            "not enough arguments",
+        ),
+        (
+            "fmt_extra",
+            "likh_pankti(fmt(\"{} {0}\", 1, 2))\n",
+            "format argument 2 is never used",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("fmt_rt_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        if let Some((n_ok, _, n_err)) = build_and_run_src(&format!("fmt_rt_{}", name), src) {
+            assert!(!n_ok, "native binary unexpectedly accepted `{}`", name);
+            assert!(
+                n_err.contains(needle),
+                "native error for {} was: {}",
+                name,
+                n_err
+            );
+        }
+    }
+}
+
+#[test]
+fn fmt_type_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 3] = [
+        (
+            "fmt_noargs",
+            "likh_pankti(fmt())\n",
+            "`fmt`/`samskara` expects at least 1 argument",
+        ),
+        (
+            "fmt_tmpl",
+            "likh_pankti(fmt(5))\n",
+            "`fmt`/`samskara` expects a Str template",
+        ),
+        (
+            "fmt_arr",
+            "likh_pankti(fmt(\"{}\", [1, 2]))\n",
+            "`fmt`/`samskara` expects Int, Float, Bool or Str values",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("fmt_type_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("fmt_type_{}", name), src);
+        assert!(!cok, "checker unexpectedly accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}

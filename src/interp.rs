@@ -1541,6 +1541,41 @@ impl<'a> Interp<'a> {
                         }
                     };
                 }
+                "fmt" => {
+                    if args.is_empty() {
+                        return err(format!(
+                            "{}: `fmt`/`samskara` expects at least 1 argument (template), got 0",
+                            line
+                        ));
+                    }
+                    let tmpl = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `fmt`/`samskara` expects a Str template, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let mut parts: Vec<String> = Vec::new();
+                    for v in &args[1..] {
+                        match scalar_to_string(v) {
+                            Some(s) => parts.push(s),
+                            None => {
+                                return err(format!(
+                                    "{}: `fmt`/`samskara` expects Int, Float, Bool or Str values, found {}",
+                                    line,
+                                    v.ty_name()
+                                ))
+                            }
+                        }
+                    }
+                    return match format_template(&tmpl, &parts, line) {
+                        Ok(s) => Ok(Value::Str(s)),
+                        Err(e) => Err(EvalErr::Error(e)),
+                    };
+                }
                 _ => {}
             }
         }
@@ -1709,4 +1744,86 @@ fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
         _ => {}
     }
     type_error(op, &l, &r, line)
+}
+
+/// String form of a scalar value (the same set accepted by `to_str`).
+fn scalar_to_string(v: &Value) -> Option<String> {
+    match v {
+        Value::Int(i) => Some(i.to_string()),
+        Value::Float(f) => Some(format!("{}", f)),
+        Value::Bool(b) => Some(if *b { "true" } else { "false" }.to_string()),
+        Value::Str(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// Template expansion for `fmt`: `{}` takes arguments in order, `{N}` picks
+/// argument N (0-based), `{{` / `}}` are literal braces, and every argument
+/// must be used.
+fn format_template(tmpl: &str, parts: &[String], line: usize) -> Result<String, String> {
+    let chars: Vec<char> = tmpl.chars().collect();
+    let mut out = String::new();
+    let mut used = vec![false; parts.len()];
+    let mut next = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '{' {
+            if i + 1 < chars.len() && chars[i + 1] == '{' {
+                out.push('{');
+                i += 2;
+                continue;
+            }
+            let mut j = i + 1;
+            let mut idx: Option<usize> = None;
+            if j < chars.len() && chars[j] == '}' {
+                idx = Some(next);
+                next += 1;
+                j += 1;
+            } else {
+                let start = j;
+                let mut v: usize = 0;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    let d = chars[j] as usize - '0' as usize;
+                    v = v.saturating_mul(10).saturating_add(d);
+                    j += 1;
+                }
+                if j > start && j < chars.len() && chars[j] == '}' {
+                    idx = Some(v);
+                    j += 1;
+                }
+            }
+            let Some(k) = idx else {
+                return Err(format!(
+                    "{}: invalid format placeholder in format string",
+                    line
+                ));
+            };
+            if k >= parts.len() {
+                return Err(format!(
+                    "{}: not enough arguments for format placeholder",
+                    line
+                ));
+            }
+            out.push_str(&parts[k]);
+            used[k] = true;
+            i = j;
+        } else if c == '}' {
+            if i + 1 < chars.len() && chars[i + 1] == '}' {
+                out.push('}');
+                i += 2;
+                continue;
+            }
+            return Err(format!("{}: unmatched `}}` in format string", line));
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    for (k, u) in used.iter().enumerate() {
+        if !*u {
+            return Err(format!("{}: format argument {} is never used", line, k + 1));
+        }
+    }
+    Ok(out)
 }

@@ -1,0 +1,12 @@
+// String formatting with fmt.
+// {} takes arguments in order, {N} picks an argument by index,
+// and {{ / }} produce literal braces.
+let nama = "Sita"
+let umar = 21
+
+println(fmt("Namaste, {}! Next year you are {}.", nama, umar + 1))
+println(fmt("{1} before {0}", "one", "two"))
+println(fmt("{{not a placeholder}} = {}", 42))
+println(fmt("no args, literal braces {{ }}"))
+println(fmt("unicode: {} / {} / {}", "नमस्ते", 3.5, true))
+println(fmt("{0} + {0} = {1}", 7, 14))
