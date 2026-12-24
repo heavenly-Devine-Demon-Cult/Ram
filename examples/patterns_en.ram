@@ -1,0 +1,33 @@
+// Guards and or-patterns with match.
+enum Sign {
+    Positive(Int)
+    Negative(Int)
+    Zero
+}
+
+enum Color {
+    Red
+    Green
+    Blue
+    Other(Int)
+}
+
+fn sign_name(s: Sign) -> Str {
+    return match s {
+        Positive(n) if n > 0 => "dhana"
+        Negative(n) if n < 0 => "rina"
+        Positive(_) => "shunya"
+        Negative(_) => "shunya"
+        Zero => "shunya"
+    }
+}
+
+fn color_tone(c: Color) -> Str {
+    return match c {
+        Red | Green => "ushna"
+        Color.Blue | Other(_) => "shita"
+    }
+}
+
+println(sign_name(Sign.Positive(5)), " ", sign_name(Sign.Negative(-3)), " ", sign_name(Sign.Zero))
+println(color_tone(Color.Red), " ", color_tone(Color.Blue), " ", color_tone(Color.Other(7)))

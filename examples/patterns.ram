@@ -1,0 +1,33 @@
+// Guards and or-patterns with milana (match).
+varga chinha {
+    dhana(purnanka)
+    rina(purnanka)
+    abhava
+}
+
+varga ranga {
+    rakta
+    harita
+    nila
+    anya(purnanka)
+}
+
+kriya chinha_nama(s: chinha) -> vakya {
+    phala milana s {
+        dhana(n) yadi n > 0 => "dhana"
+        rina(n) yadi n < 0 => "rina"
+        dhana(_) => "shunya"
+        rina(_) => "shunya"
+        abhava => "shunya"
+    }
+}
+
+kriya ranga_guna(r: ranga) -> vakya {
+    phala milana r {
+        rakta | harita => "ushna"
+        ranga.nila | anya(_) => "shita"
+    }
+}
+
+likh_pankti(chinha_nama(chinha.dhana(5)), " ", chinha_nama(chinha.rina(-3)), " ", chinha_nama(chinha.abhava))
+likh_pankti(ranga_guna(ranga.rakta), " ", ranga_guna(ranga.nila), " ", ranga_guna(ranga.anya(7)))

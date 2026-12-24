@@ -242,6 +242,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             ('>', _) => (Tok::Gt, 1),
             ('&', Some('&')) => (Tok::AndAnd, 2),
             ('|', Some('|')) => (Tok::OrOr, 2),
+            ('|', _) => (Tok::Pipe, 1),
             ('+', Some('=')) => (Tok::PlusEq, 2),
             ('+', _) => (Tok::Plus, 1),
             ('-', Some('=')) => (Tok::MinusEq, 2),

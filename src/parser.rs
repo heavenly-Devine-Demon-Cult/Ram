@@ -877,6 +877,24 @@ impl Parser {
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, String> {
+        let first = self.parse_single_pattern()?;
+        let line = match &first {
+            Pattern::Wildcard { line } => *line,
+            Pattern::Variant { line, .. } => *line,
+            Pattern::Or { line, .. } => *line,
+        };
+        let mut alternatives = vec![first];
+        while self.eat(&Tok::Pipe) {
+            alternatives.push(self.parse_single_pattern()?);
+        }
+        if alternatives.len() == 1 {
+            Ok(alternatives.pop().unwrap())
+        } else {
+            Ok(Pattern::Or { alternatives, line })
+        }
+    }
+
+    fn parse_single_pattern(&mut self) -> Result<Pattern, String> {
         let t = self.peek().clone();
         let name = match &t.kind {
             Tok::Ident(s) => {
@@ -933,12 +951,20 @@ impl Parser {
             if self.at_eof() {
                 return self.err("unexpected end of file: missing `}`");
             }
-            let arm_line = self.peek().line;
             let pattern = self.parse_pattern()?;
+            let guard = if self.eat(&Tok::If) {
+                let guard_line = self.peek().line;
+                Some((self.parse_expr()?, guard_line))
+            } else {
+                None
+            };
             self.expect(&Tok::FatArrow, "`=>`")?;
             let body = self.parse_expr()?;
-            let _ = arm_line;
-            arms.push(MatchArm { pattern, body });
+            arms.push(MatchArm {
+                pattern,
+                guard,
+                body,
+            });
             if self.eat(&Tok::Comma) {
                 continue;
             }

@@ -2930,6 +2930,22 @@ fn enum_examples_match_in_both_modes() {
 }
 
 #[test]
+fn pattern_examples_match_in_both_modes() {
+    let expected = "dhana rina shunya\nushna shita shita\n";
+    for name in ["patterns.ram", "patterns_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, expected, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("patterns_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, expected, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
 fn enum_match_edges_match_in_both_modes() {
     let src = r#"varga result {
     ok(purnanka)
@@ -3263,6 +3279,118 @@ fn exhaustive_match_with_wildcard_and_qualified_variants_works_in_both_modes() {
     if let Some((n_ok, n_out, n_err)) = build_and_run_src("enum_exh_ok", src) {
         assert!(n_ok, "native failed: {}", n_err);
         assert_eq!(n_out, "2\n3\n");
+    }
+}
+
+#[test]
+fn match_guards_and_or_patterns_work_in_both_modes() {
+    let src = r#"varga sign {
+    pos(purnanka)
+    neg(purnanka)
+    zero
+}
+
+varga color {
+    red
+    green
+    blue
+    other(purnanka)
+}
+
+kriya sign_name(s: sign) -> vakya {
+    phala milana s {
+        pos(n) if n > 0 => "pos"
+        neg(n) if n < 0 => "neg"
+        pos(_) => "zero-ish"
+        neg(_) => "zero-ish"
+        zero => "zero"
+    }
+}
+
+kriya kind(c: color) -> vakya {
+    phala milana c {
+        red | green => "warm"
+        color.blue | other(_) => "cool"
+    }
+}
+
+kriya fallback(c: color) -> purnanka {
+    phala milana c {
+        _ if satya => 10
+        red | green | blue | other(_) => 20
+    }
+}
+
+likh_pankti(sign_name(sign.pos(5)), " ", sign_name(sign.neg(-3)), " ", sign_name(sign.pos(0)), " ", sign_name(sign.neg(0)), " ", sign_name(sign.zero))
+likh_pankti(kind(color.red), " ", kind(color.green), " ", kind(color.blue), " ", kind(color.other(7)))
+likh_pankti(fallback(color.red), " ", fallback(color.blue), " ", fallback(color.other(1)), " ", fallback(color.green))
+"#;
+    let expected = "pos neg zero-ish zero-ish zero\nwarm warm cool cool\n10 10 10 10\n";
+    let (ok, out, err) = run_src("match_guard_or", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("match_guard_or", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn match_guard_and_or_pattern_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 7] = [
+        (
+            "guard_not_bool",
+            "varga A { x(purnanka), y }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(n) if n => 1, _ => 2 })\n",
+            "`match` guard must be Bool, found Int",
+        ),
+        (
+            "guarded_not_exhaustive",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { x if satya => 1, y => 2 })\n",
+            "non-exhaustive `match`: missing `A.x` (guarded arms do not count toward coverage)",
+        ),
+        (
+            "guarded_wildcard_not_exhaustive",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { _ if satya => 1 })\n",
+            "non-exhaustive `match`: missing `A.x`, `A.y` (guarded arms do not count toward coverage)",
+        ),
+        (
+            "or_wildcard",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { _ | x => 1, y => 2 })\n",
+            "`_` cannot be combined with `|` in a pattern",
+        ),
+        (
+            "or_bindings",
+            "varga A { x(purnanka), y(purnanka) }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(n) | y(m) => 1 })\n",
+            "or-pattern alternatives cannot bind names yet; use `_` for payload fields",
+        ),
+        (
+            "or_duplicate",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { x | x => 1, y => 2 })\n",
+            "unreachable pattern alternative: variant `A.x` appears twice",
+        ),
+        (
+            "or_already_covered",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { x => 1, x | y => 2 })\n",
+            "unreachable pattern alternative: variant `A.x` is already covered",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("guard_or_i_{}", name), src);
+        assert!(!ok, "interpreter accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for `{}` was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("guard_or_c_{}", name), src);
+        assert!(!cok, "checker accepted `{}`", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for `{}` was: {}",
+            name,
+            cerr
+        );
     }
 }
 

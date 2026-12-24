@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::builtins;
-use crate::match_check::{check_match, VariantShape};
+use crate::match_check::{check_match, pattern_line, VariantShape};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CType {
@@ -1320,7 +1320,16 @@ fn expr_has_return(e: &Expr) -> bool {
         Expr::EnumInit { args, .. } => args.iter().any(expr_has_return),
         Expr::Match {
             scrutinee, arms, ..
-        } => expr_has_return(scrutinee) || arms.iter().any(|a| expr_has_return(&a.body)),
+        } => {
+            expr_has_return(scrutinee)
+                || arms.iter().any(|a| {
+                    a.guard
+                        .as_ref()
+                        .map(|(g, _)| expr_has_return(g))
+                        .unwrap_or(false)
+                        || expr_has_return(&a.body)
+                })
+        }
         Expr::Field { target, .. } => expr_has_return(target),
         Expr::FieldAssign { value, .. } => expr_has_return(value),
         Expr::Assign { value, .. } => expr_has_return(value),
@@ -2442,14 +2451,11 @@ impl Cg {
                     .collect();
                 check_match(&ename, &shapes, arms, *line_no)?;
                 let mtmp = self.fresh("m");
-                let mut compiled: Vec<(String, String, String, CType)> = Vec::new();
+                let mut compiled: Vec<(String, String, String, String, CType)> = Vec::new();
                 let mut result_ty: Option<CType> = None;
                 for arm in arms {
                     self.scopes.push(HashMap::new());
-                    let pat_line = match &arm.pattern {
-                        Pattern::Wildcard { line } => *line,
-                        Pattern::Variant { line, .. } => *line,
-                    };
+                    let pat_line = pattern_line(&arm.pattern);
                     let (cond, binds_res): (String, Result<String, String>) = match &arm.pattern {
                         Pattern::Wildcard { .. } => ("1".to_string(), Ok(String::new())),
                         Pattern::Variant {
@@ -2533,9 +2539,67 @@ impl Cg {
                                 Err(e) => (String::new(), Err(e)),
                             }
                         }
+                        Pattern::Or { alternatives, .. } => {
+                            let mut conds = Vec::new();
+                            let mut res: Result<(), String> = Ok(());
+                            for alt in alternatives {
+                                match alt {
+                                    Pattern::Variant { variant, line, .. } => {
+                                        match info.variants.iter().position(|v| &v.name == variant)
+                                        {
+                                            Some(tag) => {
+                                                conds.push(format!("({}.tag == {})", mtmp, tag))
+                                            }
+                                            None => {
+                                                res = Err(format!(
+                                                    "{}: enum `{}` has no variant `{}`",
+                                                    line, ename, variant
+                                                ));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    _ => {
+                                        res = Err(format!(
+                                            "{}: invalid or-pattern alternative",
+                                            pattern_line(alt)
+                                        ));
+                                        break;
+                                    }
+                                }
+                            }
+                            match res {
+                                Ok(()) => (conds.join(" || "), Ok(String::new())),
+                                Err(e) => (String::new(), Err(e)),
+                            }
+                        }
                     };
                     let binds = match binds_res {
                         Ok(b) => b,
+                        Err(e) => {
+                            self.scopes.pop();
+                            return Err(e);
+                        }
+                    };
+                    let guard_res: Result<String, String> = match &arm.guard {
+                        None => Ok("1".to_string()),
+                        Some((gexpr, gline)) => match self.emit_expr(gexpr) {
+                            Ok((gc, gt)) => {
+                                if gt == CType::Bool {
+                                    Ok(gc)
+                                } else {
+                                    Err(format!(
+                                        "{}: `match` guard must be Bool, found {}",
+                                        gline,
+                                        gt.name()
+                                    ))
+                                }
+                            }
+                            Err(e) => Err(e),
+                        },
+                    };
+                    let guard = match guard_res {
+                        Ok(g) => g,
                         Err(e) => {
                             self.scopes.pop();
                             return Err(e);
@@ -2556,7 +2620,7 @@ impl Cg {
                             }
                         }
                     }
-                    compiled.push((cond, binds, bc, bt));
+                    compiled.push((cond, binds, guard, bc, bt));
                 }
                 let rt = result_ty.unwrap_or(CType::Unit);
                 let done = self.fresh("done");
@@ -2573,16 +2637,16 @@ impl Cg {
                         done
                     ));
                 }
-                for (cond, binds, body, _) in &compiled {
+                for (cond, binds, guard, body, _) in &compiled {
                     if rt == CType::Unit {
                         s.push_str(&format!(
-                            "if (!{} && ({})) {{ {} = 1; {} (void)({}); }} ",
-                            done, cond, done, binds, body
+                            "if (!{} && ({})) {{ {} if ({}) {{ {} = 1; (void)({}); }} }} ",
+                            done, cond, binds, guard, done, body
                         ));
                     } else {
                         s.push_str(&format!(
-                            "if (!{} && ({})) {{ {} = 1; {} {} = {}; }} ",
-                            done, cond, done, binds, res, body
+                            "if (!{} && ({})) {{ {} if ({}) {{ {} = 1; {} = {}; }} }} ",
+                            done, cond, binds, guard, done, res, body
                         ));
                     }
                 }

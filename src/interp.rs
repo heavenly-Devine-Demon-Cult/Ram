@@ -553,7 +553,11 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                             }
                         }
                     }
-                    let r = self.validate_expr(&arm.body, env);
+                    let r = match &arm.guard {
+                        Some((g, _)) => self.validate_expr(g, env),
+                        None => Ok(()),
+                    }
+                    .and_then(|()| self.validate_expr(&arm.body, env));
                     env.pop();
                     r?;
                 }
@@ -1344,6 +1348,12 @@ impl<'a> Interp<'a> {
                                 false
                             }
                         }
+                        Pattern::Or { alternatives, .. } => {
+                            alternatives.iter().any(|alt| match alt {
+                                Pattern::Variant { variant, .. } => &ev.variant == variant,
+                                _ => false,
+                            })
+                        }
                     };
                     if matched {
                         let mut scope = Scope::new();
@@ -1358,9 +1368,32 @@ impl<'a> Interp<'a> {
                             );
                         }
                         self.scopes.push(scope);
-                        let r = self.eval(&arm.body);
-                        self.scopes.pop();
-                        return r;
+                        let guard_ok: Result<bool, EvalErr> = match &arm.guard {
+                            None => Ok(true),
+                            Some((g, gline)) => match self.eval(g) {
+                                Ok(Value::Bool(b)) => Ok(b),
+                                Ok(other) => err(format!(
+                                    "{}: `match` guard must be Bool, found {}",
+                                    gline,
+                                    other.ty_name()
+                                )),
+                                Err(e) => Err(e),
+                            },
+                        };
+                        match guard_ok {
+                            Ok(true) => {
+                                let r = self.eval(&arm.body);
+                                self.scopes.pop();
+                                return r;
+                            }
+                            Ok(false) => {
+                                self.scopes.pop();
+                            }
+                            Err(e) => {
+                                self.scopes.pop();
+                                return Err(e);
+                            }
+                        }
                     }
                 }
                 err(format!("{}: no match arm matched", line))

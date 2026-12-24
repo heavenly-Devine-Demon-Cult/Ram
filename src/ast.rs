@@ -45,11 +45,18 @@ pub enum Pattern {
         bindings: Vec<Option<String>>,
         line: usize,
     },
+    /// Alternatives separated by `|`: `A.x | A.y`.
+    Or {
+        alternatives: Vec<Pattern>,
+        line: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    /// Optional `if cond` guard and the line where `if` appeared.
+    pub guard: Option<(Expr, usize)>,
     pub body: Expr,
 }
 
