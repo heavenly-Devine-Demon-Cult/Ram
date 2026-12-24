@@ -2,13 +2,15 @@
 
 **Sanskrit within, speed without.**
 
+> **Warning: beta software.** RAM is an early beta. It is fine for small programs, experiments and learning, but the language, syntax, builtins and generated C can still change without notice. There are real gaps too (no memory management, no error/result type, no GUI yet). Please don't use it for anything important.
+
 RAM is an independent, general-purpose programming language written in Rust. Its keywords come from Sanskrit, and the default style is plain Romanized Sanskrit (`kriya`, `yadi`, `phala`). English keywords (`fn`, `if`, `return`) are just as valid. IAST spellings (`kriyā`) and Devanagari (`क्रिया`) work too. All of them are resolved in the lexer, so `kriya`, `fn` and `क्रिया` compile to the same thing.
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
 ## Status
 
-Version **0.10.0**. It is usable for real console programs now: arguments, stdin, file read/write/append/remove, string functions, formatting, math helpers, arrays, structs, and imports all work in both the interpreter and native builds.
+Version **0.11.0**. It is usable for real console programs now: arguments, stdin, file read/write/append/remove, string functions, formatting, math helpers, array sorting/reversing, structs, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -73,7 +75,7 @@ while i < 10 {
 
 **Functions.** `fn`/`kriya`, recursion, tail-expression returns, and top-level definitions that can be called before they appear in the file. Parameters are typed, which is required by the native backend.
 
-**Arrays.** Literals, bounds-checked indexing, element and compound assignment, `len`, `push` (`yojay`), `pop` (`apanay`), and `for` over arrays. Arrays are reference values: passing one around shares the same storage. Slicing (`a[start..end]`) returns a new independent array. An empty literal needs a type, e.g. `cara xs: [purnanka] = []`.
+**Arrays.** Literals, bounds-checked indexing, element and compound assignment, `len`, `push` (`yojay`), `pop` (`apanay`), and `for` over arrays. Arrays are reference values: passing one around shares the same storage. Slicing (`a[start..end]`), `sort` (`kramay`) and `reverse` (`viparyay`) return new independent arrays and leave the original alone. `sort` works on `[Int]`, `[Float]` and `[Str]` (ascending; floats put NaN at the end; strings sort by UTF-8 bytes, which matches code-point order); `reverse` works on any array type. An empty literal needs a type, e.g. `cara xs: [purnanka] = []`.
 
 **Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `contains`, `replace`, `index_of`, `starts_with`, `ends_with`, and `fmt` for templates. `starts_with`/`ends_with` handle Unicode text by exact code points; empty prefixes/suffixes are always true.
 
@@ -112,6 +114,8 @@ while i < 10 {
 | `append_file` / `remove_file` | `sanyojay_patra` / `apanay_patra` | संयोजय_पत्र / अपनय_पत्र | append text to a file / delete a file |
 | `floor` / `ceil` / `round` | `bhumi` / `vitana` / `vritta` | भूमि / वितान / वृत्त | `Float` to `Int` rounding (centre: nearest, halves away from zero) |
 | `min` / `max` | `nyunatama` / `adhikatama` | न्यूनतम / अधिकतम | smaller / larger of two numbers; mixed `Int`/`Float` gives `Float` |
+| `sort` | `kramay` | क्रमय | new ascending-sorted copy of an `[Int]`, `[Float]` or `[Str]` array |
+| `reverse` | `viparyay` | विपर्यय | new array with the elements in reverse order |
 
 IAST forms from `src/builtins.rs` are accepted as well. Matching is by exact code points; there is no Unicode normalization yet. User-defined functions can shadow builtins.
 
@@ -138,9 +142,10 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 - **Strings.** No methods, case conversion, padding, or Unicode whitespace trimming. `trim` only strips ASCII whitespace. `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text.
 - **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories.
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.
+- **Array helpers.** `sort` only takes `[Int]`, `[Float]` or `[Str]` and has no custom comparator; `[Bool]` and struct arrays are rejected. `reverse` copies the elements, so on arrays of structs the native backend shares the per-element heap copies between the old and new array (neither backend lets you mutate a struct in place inside an array, so this is not observable yet). No array `index_of`/binary search/filter/map helpers.
 - **Structs.** No `==`/`!=`, methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back.
 - **Modules.** One global namespace; no selective imports, aliases, or private items. Imported files are parsed as RAM. Semantic errors from imported code show the line number without the file name (load-time syntax errors do show the path).
-- **Missing language features.** Closures, enums and pattern matching, generics/interfaces, labelled loops, array sort/search helpers, and a broader standard library.
+- **Missing language features.** Closures, enums and pattern matching, generics/interfaces, labelled loops, and a broader standard library.
 - **Float printing.** Native uses `%.15g`, the interpreter uses Rust's formatting, so long or irrational values can differ in the last digits.
 - **Small things.** No negative indexing. Slices need both bounds (`a[0..n]`, not `a[n..]`). `%` is integer-only. The native backend supports GNU statement expressions, so a strict ISO C compiler may not accept its output. The interpreter lets function parameters omit types; the native backend does not.
 
@@ -171,7 +176,7 @@ Both backends enforce the same type, mutability, and return rules. Every example
 - Memory management (arena, reference counting, or GC; I haven't picked one yet).
 - `Option`/`Result`-style error handling and an `enum`/pattern-matching system.
 - Closures, generics, labelled loops, nested arrays in native mode.
-- Array helpers (sort, reverse, search) and more of a standard library: math, text, path/file helpers.
+- Array search/filter helpers and more of a standard library: math, text, path/file helpers.
 - Terminal helpers for TUI apps, then platform bindings for GUI/mobile later.
 - Performance work and an LLVM backend option.
 - Tooling: REPL, formatter, editor support.

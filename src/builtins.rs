@@ -273,6 +273,22 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "अधिकतम",
         meaning: "greatest (superlative of adhika 'more'); larger of two Int/Float values (mixed Int/Float gives Float)",
     },
+    Builtin {
+        canonical: "sort",
+        english: "sort",
+        sanskrit_ascii: "kramay",
+        sanskrit_iast: "kramay",
+        sanskrit_devanagari: "क्रमय",
+        meaning: "arrange in order (causative of kram 'step, go in order'); return a new ascending-sorted copy of an [Int], [Float] or [Str] array (inputs of NaN sort to the end)",
+    },
+    Builtin {
+        canonical: "reverse",
+        english: "reverse",
+        sanskrit_ascii: "viparyay",
+        sanskrit_iast: "viparyay",
+        sanskrit_devanagari: "विपर्यय",
+        meaning: "reversal, inversion; return a new array with the elements in reverse order",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -332,6 +348,8 @@ mod tests {
         assert_eq!(canonical("vṛtta"), Some("round"));
         assert_eq!(canonical("nyūnatama"), Some("min"));
         assert_eq!(canonical("adhikatama"), Some("max"));
+        assert_eq!(canonical("kramay"), Some("sort"));
+        assert_eq!(canonical("viparyay"), Some("reverse"));
         assert_eq!(canonical("nope"), None);
     }
 }

@@ -1,0 +1,16 @@
+// sort / kramay returns a new ascending-sorted array.
+// reverse / viparyay returns a new array in reverse order.
+dhruva nums = [5, 2, 9, 1, 5, 6]
+dhruva sorted = kramay(nums)
+
+likh_pankti("nums   = ", nums)
+likh_pankti("sorted = ", sorted)
+likh_pankti("rev    = ", viparyay(nums))
+likh_pankti("strs   = ", kramay(["pita", "mata", "suta", "eka"]))
+likh_pankti("floats = ", kramay([2.5, 0 - 1.5, 3.25, 0.0]))
+
+dhruva flags = [satya, asatya, satya, asatya]
+likh_pankti("flags  = ", viparyay(flags))
+
+dhruva empty: [purnanka] = []
+likh_pankti("empty  = ", kramay(empty), " ", viparyay(empty))

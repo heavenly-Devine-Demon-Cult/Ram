@@ -1822,6 +1822,77 @@ impl<'a> Interp<'a> {
                         }
                     };
                 }
+                "sort" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `sort`/`kramay` expects 1 argument (array), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let arr = match &args[0] {
+                        Value::Array(a) => a,
+                        other => {
+                            return err(format!(
+                                "{}: `sort`/`kramay` expects an array, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let elem = arr.borrow().elem.clone();
+                    let mut items = arr.borrow().items.clone();
+                    match &elem {
+                        Type::Int => items.sort_by(|a, b| match (a, b) {
+                            (Value::Int(x), Value::Int(y)) => x.cmp(y),
+                            _ => std::cmp::Ordering::Equal,
+                        }),
+                        Type::Float => items.sort_by(|a, b| match (a, b) {
+                            (Value::Float(x), Value::Float(y)) => match (x.is_nan(), y.is_nan()) {
+                                (true, true) => std::cmp::Ordering::Equal,
+                                (true, false) => std::cmp::Ordering::Greater,
+                                (false, true) => std::cmp::Ordering::Less,
+                                _ => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+                            },
+                            _ => std::cmp::Ordering::Equal,
+                        }),
+                        Type::Str => items.sort_by(|a, b| match (a, b) {
+                            (Value::Str(x), Value::Str(y)) => x.cmp(y),
+                            _ => std::cmp::Ordering::Equal,
+                        }),
+                        other => {
+                            return err(format!(
+                            "{}: `sort`/`kramay` expects an array of Int, Float or Str, found [{}]",
+                            line,
+                            type_name(other)
+                        ))
+                        }
+                    }
+                    return Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))));
+                }
+                "reverse" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `reverse`/`viparyay` expects 1 argument (array), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let arr = match &args[0] {
+                        Value::Array(a) => a,
+                        other => {
+                            return err(format!(
+                                "{}: `reverse`/`viparyay` expects an array, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let elem = arr.borrow().elem.clone();
+                    let mut items = arr.borrow().items.clone();
+                    items.reverse();
+                    return Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))));
+                }
                 _ => {}
             }
         }

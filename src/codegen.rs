@@ -731,6 +731,50 @@ static uint64_t ram_arr_pop(RamArr* a) {
     return a->data[--a->len];
 }
 
+/* ---- array helpers: sort (new array), reverse (new array) ---- */
+static RamArr* ram_arr_copy(RamArr* a) {
+    RamArr* r = ram_arr_new(a->len);
+    for (int64_t i = 0; i < a->len; i++) ram_arr_push(r, a->data[i]);
+    return r;
+}
+
+static int ram_cmp_i(const void* pa, const void* pb) {
+    int64_t x = (int64_t)(*(const uint64_t*)pa);
+    int64_t y = (int64_t)(*(const uint64_t*)pb);
+    return (x > y) - (x < y);
+}
+
+static int ram_cmp_d(const void* pa, const void* pb) {
+    double x, y;
+    memcpy(&x, pa, sizeof x);
+    memcpy(&y, pb, sizeof y);
+    int nx = isnan(x), ny = isnan(y);
+    if (nx || ny) return nx - ny;
+    return (x > y) - (x < y);
+}
+
+static int ram_cmp_s(const void* pa, const void* pb) {
+    const char* x = (const char*)(uintptr_t)(*(const uint64_t*)pa);
+    const char* y = (const char*)(uintptr_t)(*(const uint64_t*)pb);
+    return strcmp(x, y);
+}
+
+static RamArr* ram_arr_sort(RamArr* a, int kind) {
+    RamArr* r = ram_arr_copy(a);
+    if (r->len > 1) {
+        if (kind == 0) qsort(r->data, (size_t)r->len, sizeof(uint64_t), ram_cmp_i);
+        else if (kind == 1) qsort(r->data, (size_t)r->len, sizeof(uint64_t), ram_cmp_d);
+        else qsort(r->data, (size_t)r->len, sizeof(uint64_t), ram_cmp_s);
+    }
+    return r;
+}
+
+static RamArr* ram_arr_reverse(RamArr* a) {
+    RamArr* r = ram_arr_new(a->len);
+    for (int64_t i = a->len - 1; i >= 0; i--) ram_arr_push(r, a->data[i]);
+    return r;
+}
+
 static uint64_t ram_f2u(double d) { uint64_t u; memcpy(&u, &d, sizeof u); return u; }
 static double ram_u2f(uint64_t u) { double d; memcpy(&d, &u, sizeof d); return d; }
 
@@ -3379,6 +3423,72 @@ impl Cg {
                         CType::Float,
                     ))
                 }
+            }
+            "sort" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `sort`/`kramay` expects 1 argument (array), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                let kind = match t {
+                    CType::ArrInt => 0,
+                    CType::ArrFloat => 1,
+                    CType::ArrStr => 2,
+                    CType::ArrBool | CType::ArrStruct(_) => {
+                        return Err(format!(
+                            "{}: `sort`/`kramay` expects an array of Int, Float or Str, found {}",
+                            line_no,
+                            t.name()
+                        ))
+                    }
+                    other => {
+                        return Err(format!(
+                            "{}: `sort`/`kramay` expects an array, found {}",
+                            line_no,
+                            other.name()
+                        ))
+                    }
+                };
+                let tmp = self.fresh("arr");
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; ram_arr_sort({}, {}); }})",
+                        tmp, c, tmp, kind
+                    ),
+                    t,
+                ))
+            }
+            "reverse" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `reverse`/`viparyay` expects 1 argument (array), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if !matches!(
+                    t,
+                    CType::ArrInt
+                        | CType::ArrFloat
+                        | CType::ArrBool
+                        | CType::ArrStr
+                        | CType::ArrStruct(_)
+                ) {
+                    return Err(format!(
+                        "{}: `reverse`/`viparyay` expects an array, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("arr");
+                Ok((
+                    format!("({{ RamArr* {} = {}; ram_arr_reverse({}); }})", tmp, c, tmp),
+                    t,
+                ))
             }
             _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),
         }
