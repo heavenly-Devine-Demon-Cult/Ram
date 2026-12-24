@@ -10,7 +10,7 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.17.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion and string iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, and imports all work in both the interpreter and native builds.
+Version **0.18.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -65,7 +65,7 @@ while i < 10 {
 }
 ```
 
-`examples/` has more: arrays, structs, slices, string builtins, string iteration, formatting, I/O, input validation, line files, environment variables, labelled loops, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
+`examples/` has more: arrays, structs, slices, string builtins, text helpers, string iteration, formatting, I/O, input validation, line files, environment variables, labelled loops, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
 
 ## What works
 
@@ -77,7 +77,7 @@ while i < 10 {
 
 **Arrays.** Literals, bounds-checked indexing, element and compound assignment, `len`, `push` (`yojay`), `pop` (`apanay`), and `for` over arrays. Arrays are reference values: passing one around shares the same storage. Slicing (`a[start..end]`), `sort` (`kramay`) and `reverse` (`viparyay`) return new independent arrays and leave the original alone. `sort` works on `[Int]`, `[Float]` and `[Str]` (ascending; floats put NaN at the end; strings sort by UTF-8 bytes, which matches code-point order); `reverse` works on any array type. `contains` and `index_of` also work on arrays of `Int`, `Float`, `Bool` or `Str`, checking for an equal element and returning the first matching index or `-1`. An empty literal needs a type, e.g. `cara xs: [purnanka] = []`.
 
-**Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `contains`, `replace`, `index_of`, `starts_with`, `ends_with`, and `fmt` for templates. `starts_with`/`ends_with` handle Unicode text by exact code points; empty prefixes/suffixes are always true. `for ch in s` walks a string one code point at a time, binding `ch` to a one-character `Str`; `break` and `continue` work as usual. `to_upper` and `to_lower` change ASCII `a-z`/`A-Z` and leave every other character alone.
+**Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `trim_start`, `trim_end`, `repeat`, `contains`, `replace`, `index_of`, `starts_with`, `ends_with`, and `fmt` for templates. `starts_with`/`ends_with` handle Unicode text by exact code points; empty prefixes/suffixes are always true. `for ch in s` walks a string one code point at a time, binding `ch` to a one-character `Str`; `break` and `continue` work as usual. `to_upper` and `to_lower` change ASCII `a-z`/`A-Z` and leave every other character alone.
 
 **Structs.** `struct`/`rachana` with typed fields, struct literals, nested reads and writes (`a.b.c = v`), struct parameters and returns, and `[Struct]` arrays. Structs are value types. A struct field can be an array. Empty structs, `Unit` fields, and recursive by-value structs are rejected.
 
@@ -111,6 +111,8 @@ while i < 10 {
 | `split` | `vibhaj` | विभज् | separator, or `""` for one item per code point |
 | `join` | `sanyojay` | संयोजय | join `[Str]` with a separator |
 | `trim` | `shodhay` | शोधय | strip leading/trailing ASCII whitespace |
+| `trim_start` / `trim_end` | `adi_shodhay` / `anta_shodhay` | आदि_शोधय / अन्त_शोधय | strip leading / trailing ASCII whitespace |
+| `repeat` | `punaravritti` | पुनरावृत्ति | repeat a string `n` times (`n >= 0`) |
 | `contains` | `antargata` | अन्तर्गत | substring test, or element-in-array test |
 | `replace` | `parivartay` | परिवर्तय | replace all occurrences |
 | `index_of` | `suchi` | सूची | code-point index of a substring, or array index of an element; `-1` if absent |
@@ -145,7 +147,7 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 
 - **Memory.** Strings, arrays, and struct copies in arrays are heap allocated and never freed. Fine for short programs, not for long-running ones.
 - **Error handling.** There is no `Option` or `Result`. `is_int` and `is_float` let you pre-check number text, but bad files, bad conversions and other failures still stop the program with a runtime error.
-- **Strings.** No methods, padding, or Unicode whitespace trimming. `trim` only strips ASCII whitespace, and `to_upper`/`to_lower` only change ASCII letters (there is no Unicode case mapping yet). `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text. `for ch in s` also yields code points, so combining marks and emoji modifiers come out as separate iterations.
+- **Strings.** No methods, padding, or Unicode whitespace trimming. `trim`, `trim_start` and `trim_end` only strip ASCII whitespace, and `to_upper`/`to_lower` only change ASCII letters (there is no Unicode case mapping yet). `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text. `for ch in s` also yields code points, so combining marks and emoji modifiers come out as separate iterations.
 - **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories. `read_lines` splits on `\n` only (a lone `\r` is not a separator) and strips one trailing `\r` from each line; `write_lines` always puts a newline after every line (join with `sanyojay`/`join` and use `write_file` if you need exact bytes).
 - **Environment.** `env` cannot tell an unset variable from an empty one by itself; use `env_exists`. There is no way to set or unset variables from RAM. The interpreter errors on non-UTF-8 values, while native code returns the raw bytes.
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.

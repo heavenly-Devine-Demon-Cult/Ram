@@ -1,0 +1,5 @@
+// trim_start / adi_shodhay, trim_end / anta_shodhay and repeat / punaravritti.
+likh_pankti("[", adi_shodhay("  namaste  "), "]")
+likh_pankti("[", anta_shodhay("  namaste  "), "]")
+likh_pankti("[", punaravritti("राम ", 3), "]")
+likh_pankti("[", punaravritti("abc", 0), "]")

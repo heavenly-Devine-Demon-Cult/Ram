@@ -1585,6 +1585,96 @@ impl<'a> Interp<'a> {
                         )),
                     };
                 }
+                "trim_start" | "trim_end" => {
+                    let (label, is_start) = if canon == "trim_start" {
+                        ("`trim_start`/`adi_shodhay`", true)
+                    } else {
+                        ("`trim_end`/`anta_shodhay`", false)
+                    };
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: {} expects 1 argument (string), got {}",
+                            line,
+                            label,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(s) => {
+                            let is_ws = |c: char| c.is_ascii_whitespace();
+                            let out = if is_start {
+                                s.trim_start_matches(is_ws)
+                            } else {
+                                s.trim_end_matches(is_ws)
+                            };
+                            Ok(Value::Str(out.to_string()))
+                        }
+                        other => err(format!(
+                            "{}: {} expects a Str, found {}",
+                            line,
+                            label,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "repeat" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `repeat`/`punaravritti` expects 2 arguments (string, count), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let s = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `repeat`/`punaravritti` expects a Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let n = match &args[1] {
+                        Value::Int(n) => *n,
+                        other => {
+                            return err(format!(
+                                "{}: `repeat`/`punaravritti` expects an Int count, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    if n < 0 {
+                        return err(format!(
+                            "{}: repeat count must be non-negative, got {}",
+                            line, n
+                        ));
+                    }
+                    let n = n as usize;
+                    let total = match s.len().checked_mul(n) {
+                        Some(t) if t <= isize::MAX as usize => t,
+                        _ => {
+                            return err(format!(
+                                "{}: repeat result is too large ({} bytes x {})",
+                                line,
+                                s.len(),
+                                n
+                            ))
+                        }
+                    };
+                    let mut out = String::new();
+                    if out.try_reserve_exact(total).is_err() {
+                        return err(format!(
+                            "{}: repeat result is too large or out of memory ({} bytes)",
+                            line, total
+                        ));
+                    }
+                    for _ in 0..n {
+                        out.push_str(&s);
+                    }
+                    return Ok(Value::Str(out));
+                }
                 "contains" => {
                     if args.len() != 2 {
                         return err(format!(

@@ -536,6 +536,34 @@ static const char* ram_str_trim(const char* s) {
     return ram_str_dup_range(a, (size_t)(b - a));
 }
 
+static const char* ram_str_trim_start(const char* s) {
+    const char* a = s;
+    while (*a && ram_is_space(*a)) a++;
+    return ram_str_dup_range(a, strlen(a));
+}
+
+static const char* ram_str_trim_end(const char* s) {
+    size_t n = strlen(s);
+    while (n > 0 && ram_is_space(s[n - 1])) n--;
+    return ram_str_dup_range(s, n);
+}
+
+static const char* ram_str_repeat(const char* s, int64_t n) {
+    if (n < 0) {
+        char msg[96];
+        snprintf(msg, sizeof msg, "repeat count must be non-negative, got %lld", (long long)n);
+        ram_fatal(msg);
+    }
+    size_t len = strlen(s);
+    if (len != 0 && (uint64_t)n > (SIZE_MAX - 1) / len) ram_fatal("repeat result is too large");
+    size_t total = len * (size_t)n;
+    char* r = (char*)malloc(total + 1);
+    if (!r) ram_fatal("out of memory");
+    for (int64_t i = 0; i < n; i++) memcpy(r + (size_t)i * len, s, len);
+    r[total] = '\0';
+    return r;
+}
+
 static bool ram_str_contains(const char* s, const char* sub) {
     return strstr(s, sub) != NULL;
 }
@@ -3282,6 +3310,65 @@ impl Cg {
                     ));
                 }
                 Ok((format!("ram_str_trim({})", c), CType::Str))
+            }
+            "trim_start" | "trim_end" => {
+                let (label, helper) = if canon == "trim_start" {
+                    ("`trim_start`/`adi_shodhay`", "ram_str_trim_start")
+                } else {
+                    ("`trim_end`/`anta_shodhay`", "ram_str_trim_end")
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (string), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                Ok((format!("{}({})", helper, c), CType::Str))
+            }
+            "repeat" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `repeat`/`punaravritti` expects 2 arguments (string, count), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (sc, st) = self.emit_expr(&args[0])?;
+                let (nc, nt) = self.emit_expr(&args[1])?;
+                if st != CType::Str {
+                    return Err(format!(
+                        "{}: `repeat`/`punaravritti` expects a Str, found {}",
+                        line_no,
+                        st.name()
+                    ));
+                }
+                if nt != CType::Int {
+                    return Err(format!(
+                        "{}: `repeat`/`punaravritti` expects an Int count, found {}",
+                        line_no,
+                        nt.name()
+                    ));
+                }
+                let stmp = self.fresh("s");
+                let ntmp = self.fresh("n");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; int64_t {} = {}; ram_str_repeat({}, {}); }})",
+                        stmp, sc, ntmp, nc, stmp, ntmp
+                    ),
+                    CType::Str,
+                ))
             }
             "contains" => {
                 if args.len() != 2 {

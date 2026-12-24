@@ -162,6 +162,30 @@ pub const BUILTINS: &[Builtin] = &[
         meaning: "remove leading and trailing ASCII whitespace from a string (śudh 'purify, clean', causative)",
     },
     Builtin {
+        canonical: "trim_start",
+        english: "trim_start",
+        sanskrit_ascii: "adi_shodhay",
+        sanskrit_iast: "ādi_śodhay",
+        sanskrit_devanagari: "आदि_शोधय",
+        meaning: "remove leading ASCII whitespace from a string (adi 'beginning' + shodhay 'clean')",
+    },
+    Builtin {
+        canonical: "trim_end",
+        english: "trim_end",
+        sanskrit_ascii: "anta_shodhay",
+        sanskrit_iast: "anta_śodhay",
+        sanskrit_devanagari: "अन्त_शोधय",
+        meaning: "remove trailing ASCII whitespace from a string (anta 'end' + shodhay 'clean')",
+    },
+    Builtin {
+        canonical: "repeat",
+        english: "repeat",
+        sanskrit_ascii: "punaravritti",
+        sanskrit_iast: "punarāvṛtti",
+        sanskrit_devanagari: "पुनरावृत्ति",
+        meaning: "repeat a string n times; n must be 0 or more (punaravritti 'repetition', modern extension)",
+    },
+    Builtin {
         canonical: "contains",
         english: "contains",
         sanskrit_ascii: "antargata",
@@ -429,6 +453,9 @@ mod tests {
         assert_eq!(canonical("paryāvaraṇa"), Some("env"));
         assert_eq!(canonical("paryāvaraṇa_asti"), Some("env_exists"));
         assert_eq!(canonical("likh_paṅktayaḥ"), Some("write_lines"));
+        assert_eq!(canonical("ādi_śodhay"), Some("trim_start"));
+        assert_eq!(canonical("anta_śodhay"), Some("trim_end"));
+        assert_eq!(canonical("punarāvṛtti"), Some("repeat"));
         assert_eq!(canonical("mahā_akṣara"), Some("to_upper"));
         assert_eq!(canonical("laghu_akṣara"), Some("to_lower"));
         assert_eq!(canonical("nope"), None);

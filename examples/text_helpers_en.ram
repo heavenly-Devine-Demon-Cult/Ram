@@ -1,0 +1,5 @@
+// trim_start, trim_end and repeat.
+println("[", trim_start("  namaste  "), "]")
+println("[", trim_end("  namaste  "), "]")
+println("[", repeat("राम ", 3), "]")
+println("[", repeat("abc", 0), "]")
