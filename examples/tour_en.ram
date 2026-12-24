@@ -1,0 +1,49 @@
+// Pure English RAM: no Sanskrit needed. Same program as tour.ram.
+
+fn classify(n: Int) -> Str {
+    if n < 0 {
+        "negative"
+    } else if n == 0 {
+        "zero"
+    } else {
+        "positive"
+    }
+}
+
+let greeting: Str = "Namaste"
+println(greeting + ", Jagat!")            // sandhi: string +
+
+println(classify(-5))
+println(classify(0))
+println(classify(7))
+
+// if as an expression
+let mut total = 0
+for i in 1..11 {
+    if i % 2 == 0 { continue }
+    total += i
+}
+let label = if total > 20 { "big" } else { "small" }
+println("odd sum = ", total, " (", label, ")")
+
+// floats, with automatic Int -> Float promotion
+fn average(a: Float, b: Float) -> Float {
+    (a + b) / 2.0
+}
+println("average = ", average(3.0, 4.0))
+println("promoted = ", 1 + 2.5)
+
+// builtins
+println("abs = ", abs(-7), " sqrt = ", sqrt(144), " len = ", len("ram"))
+
+// while + break
+let mut k = 0
+while true {
+    k += 1
+    if k > 5 { break }
+}
+println("k = ", k)
+
+// immutable binding
+let answer: Int = 42
+println("answer = ", answer)

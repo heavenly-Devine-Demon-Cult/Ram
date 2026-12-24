@@ -133,6 +133,16 @@ fn mixed_keyword_tour_runs() {
 }
 
 #[test]
+fn pure_english_program_matches_sanskrit_program() {
+    let (ok_sa, out_sa, err_sa) = run_file(&example("tour.ram"));
+    assert!(ok_sa, "tour.ram failed: {}", err_sa);
+    let (ok_en, out_en, err_en) = run_file(&example("tour_en.ram"));
+    assert!(ok_en, "tour_en.ram failed: {}", err_en);
+    assert_eq!(out_en, TOUR_OUT);
+    assert_eq!(out_sa, out_en, "English and Sanskrit programs must produce identical output");
+}
+
+#[test]
 fn devanagari_program_runs() {
     let (ok, out, err) = run_file(&example("devanagari.ram"));
     assert!(ok, "devanagari failed: {}", err);
@@ -141,10 +151,11 @@ fn devanagari_program_runs() {
 
 #[test]
 fn native_build_matches_interpreter_on_all_examples() {
-    let cases: [(&str, &str, &str); 4] = [
+    let cases: [(&str, &str, &str); 5] = [
         ("fib", "fib.ram", FIB_OUT),
         ("fib_en", "fib_en.ram", FIB_OUT),
         ("tour", "tour.ram", TOUR_OUT),
+        ("tour_en", "tour_en.ram", TOUR_OUT),
         ("devanagari", "devanagari.ram", DEVA_OUT),
     ];
     for (name, file, expected) in cases {
