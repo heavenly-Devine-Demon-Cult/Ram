@@ -1,0 +1,10 @@
+// contains and index_of work on strings and on scalar arrays.
+let names = ["ram", "sita", "lakshmana"]
+println(contains(names, "sita"), " ", index_of(names, "sita"), " ", index_of(names, "hanuman"))
+
+let nums = [3, 1, 4, 1, 5]
+println(contains(nums, 4), " ", index_of(nums, 4), " ", index_of(nums, 9))
+
+println(contains([1.5, 2.5], 2.5), " ", index_of([true, false], false))
+
+println(contains("ramayana", "maya"), " ", index_of("ramayana", "maya"), " ", index_of("नमस्ते", "स्ते"))

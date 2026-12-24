@@ -1,0 +1,10 @@
+// contains / antargata and index_of / suchi work on strings and on scalar arrays.
+dhruva names = ["ram", "sita", "lakshmana"]
+likh_pankti(antargata(names, "sita"), " ", suchi(names, "sita"), " ", suchi(names, "hanuman"))
+
+dhruva nums = [3, 1, 4, 1, 5]
+likh_pankti(antargata(nums, 4), " ", suchi(nums, 4), " ", suchi(nums, 9))
+
+likh_pankti(antargata([1.5, 2.5], 2.5), " ", suchi([satya, asatya], asatya))
+
+likh_pankti(antargata("ramayana", "maya"), " ", suchi("ramayana", "maya"), " ", suchi("नमस्ते", "स्ते"))

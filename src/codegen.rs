@@ -800,6 +800,38 @@ static uint64_t ram_arr_pop(RamArr* a) {
     return a->data[--a->len];
 }
 
+/* ---- array search: index_of / contains ---- */
+static int64_t ram_arr_index_i(RamArr* a, int64_t v) {
+    for (int64_t i = 0; i < a->len; i++) {
+        if ((int64_t)a->data[i] == v) return i;
+    }
+    return -1;
+}
+
+static int64_t ram_arr_index_d(RamArr* a, double v) {
+    for (int64_t i = 0; i < a->len; i++) {
+        double x;
+        memcpy(&x, &a->data[i], sizeof x);
+        if (x == v) return i;
+    }
+    return -1;
+}
+
+static int64_t ram_arr_index_b(RamArr* a, bool v) {
+    for (int64_t i = 0; i < a->len; i++) {
+        if ((a->data[i] != 0) == v) return i;
+    }
+    return -1;
+}
+
+static int64_t ram_arr_index_s(RamArr* a, const char* v) {
+    for (int64_t i = 0; i < a->len; i++) {
+        const char* x = (const char*)(uintptr_t)a->data[i];
+        if (strcmp(x, v) == 0) return i;
+    }
+    return -1;
+}
+
 /* ---- array helpers: sort (new array), reverse (new array) ---- */
 static RamArr* ram_arr_copy(RamArr* a) {
     RamArr* r = ram_arr_new(a->len);
@@ -3145,35 +3177,72 @@ impl Cg {
             "contains" => {
                 if args.len() != 2 {
                     return Err(format!(
-                        "{}: `contains`/`antargata` expects 2 arguments (string, substring), got {}",
+                        "{}: `contains`/`antargata` expects 2 arguments (string and substring, or array and element), got {}",
                         line_no,
                         args.len()
                     ));
                 }
                 let (ac, at) = self.emit_expr(&args[0])?;
                 let (bc, bt) = self.emit_expr(&args[1])?;
-                if at != CType::Str {
-                    return Err(format!(
-                        "{}: `contains`/`antargata` expects Str arguments, found {}",
-                        line_no,
-                        at.name()
+                if at == CType::Str {
+                    if bt != CType::Str {
+                        return Err(format!(
+                            "{}: `contains`/`antargata` expects Str arguments, found {}",
+                            line_no,
+                            bt.name()
+                        ));
+                    }
+                    let atmp = self.fresh("a");
+                    let btmp = self.fresh("b");
+                    return Ok((
+                        format!(
+                            "({{ const char* {} = {}; const char* {} = {}; ram_str_contains({}, {}); }})",
+                            atmp, ac, btmp, bc, atmp, btmp
+                        ),
+                        CType::Bool,
                     ));
                 }
-                if bt != CType::Str {
-                    return Err(format!(
-                        "{}: `contains`/`antargata` expects Str arguments, found {}",
-                        line_no,
-                        bt.name()
+                if let Some(elem) = at.elem() {
+                    let helper = match elem {
+                        CType::Int => "ram_arr_index_i",
+                        CType::Float => "ram_arr_index_d",
+                        CType::Bool => "ram_arr_index_b",
+                        CType::Str => "ram_arr_index_s",
+                        _ => {
+                            return Err(format!(
+                                "{}: `contains`/`antargata` expects an array of Int, Float, Bool or Str, found {}",
+                                line_no,
+                                at.name()
+                            ))
+                        }
+                    };
+                    if bt != elem {
+                        return Err(format!(
+                            "{}: `contains`/`antargata` expects an element of type {} for this array, found {}",
+                            line_no,
+                            elem.name(),
+                            bt.name()
+                        ));
+                    }
+                    let atmp = self.fresh("a");
+                    let btmp = self.fresh("b");
+                    let decl = if elem == CType::Str {
+                        format!("const char* {} = {};", btmp, bc)
+                    } else {
+                        format!("{} {} = {};", elem.c_name(), btmp, bc)
+                    };
+                    return Ok((
+                        format!(
+                            "({{ RamArr* {} = {}; {} {}({}, {}) >= 0; }})",
+                            atmp, ac, decl, helper, atmp, btmp
+                        ),
+                        CType::Bool,
                     ));
                 }
-                let atmp = self.fresh("a");
-                let btmp = self.fresh("b");
-                Ok((
-                    format!(
-                        "({{ const char* {} = {}; const char* {} = {}; ram_str_contains({}, {}); }})",
-                        atmp, ac, btmp, bc, atmp, btmp
-                    ),
-                    CType::Bool,
+                Err(format!(
+                    "{}: `contains`/`antargata` expects a Str or an array as its first argument, found {}",
+                    line_no,
+                    at.name()
                 ))
             }
             "replace" => {
@@ -3222,35 +3291,72 @@ impl Cg {
             "index_of" => {
                 if args.len() != 2 {
                     return Err(format!(
-                        "{}: `index_of`/`suchi` expects 2 arguments (string, substring), got {}",
+                        "{}: `index_of`/`suchi` expects 2 arguments (string and substring, or array and element), got {}",
                         line_no,
                         args.len()
                     ));
                 }
                 let (ac, at) = self.emit_expr(&args[0])?;
                 let (bc, bt) = self.emit_expr(&args[1])?;
-                if at != CType::Str {
-                    return Err(format!(
-                        "{}: `index_of`/`suchi` expects Str arguments, found {}",
-                        line_no,
-                        at.name()
+                if at == CType::Str {
+                    if bt != CType::Str {
+                        return Err(format!(
+                            "{}: `index_of`/`suchi` expects Str arguments, found {}",
+                            line_no,
+                            bt.name()
+                        ));
+                    }
+                    let atmp = self.fresh("a");
+                    let btmp = self.fresh("b");
+                    return Ok((
+                        format!(
+                            "({{ const char* {} = {}; const char* {} = {}; ram_str_index_of({}, {}); }})",
+                            atmp, ac, btmp, bc, atmp, btmp
+                        ),
+                        CType::Int,
                     ));
                 }
-                if bt != CType::Str {
-                    return Err(format!(
-                        "{}: `index_of`/`suchi` expects Str arguments, found {}",
-                        line_no,
-                        bt.name()
+                if let Some(elem) = at.elem() {
+                    let helper = match elem {
+                        CType::Int => "ram_arr_index_i",
+                        CType::Float => "ram_arr_index_d",
+                        CType::Bool => "ram_arr_index_b",
+                        CType::Str => "ram_arr_index_s",
+                        _ => {
+                            return Err(format!(
+                                "{}: `index_of`/`suchi` expects an array of Int, Float, Bool or Str, found {}",
+                                line_no,
+                                at.name()
+                            ))
+                        }
+                    };
+                    if bt != elem {
+                        return Err(format!(
+                            "{}: `index_of`/`suchi` expects an element of type {} for this array, found {}",
+                            line_no,
+                            elem.name(),
+                            bt.name()
+                        ));
+                    }
+                    let atmp = self.fresh("a");
+                    let btmp = self.fresh("b");
+                    let decl = if elem == CType::Str {
+                        format!("const char* {} = {};", btmp, bc)
+                    } else {
+                        format!("{} {} = {};", elem.c_name(), btmp, bc)
+                    };
+                    return Ok((
+                        format!(
+                            "({{ RamArr* {} = {}; {} {}({}, {}); }})",
+                            atmp, ac, decl, helper, atmp, btmp
+                        ),
+                        CType::Int,
                     ));
                 }
-                let atmp = self.fresh("a");
-                let btmp = self.fresh("b");
-                Ok((
-                    format!(
-                        "({{ const char* {} = {}; const char* {} = {}; ram_str_index_of({}, {}); }})",
-                        atmp, ac, btmp, bc, atmp, btmp
-                    ),
-                    CType::Int,
+                Err(format!(
+                    "{}: `index_of`/`suchi` expects a Str or an array as its first argument, found {}",
+                    line_no,
+                    at.name()
                 ))
             }
             "fmt" => {

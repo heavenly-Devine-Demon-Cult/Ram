@@ -10,7 +10,7 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.14.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading, environment variables, string functions and string iteration, formatting, math helpers, array sorting/reversing, structs, and imports all work in both the interpreter and native builds.
+Version **0.15.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading, environment variables, string functions and string iteration, formatting, math helpers, array sorting/reversing/searching, structs, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -75,7 +75,7 @@ while i < 10 {
 
 **Functions.** `fn`/`kriya`, recursion, tail-expression returns, and top-level definitions that can be called before they appear in the file. Parameters are typed, which is required by the native backend.
 
-**Arrays.** Literals, bounds-checked indexing, element and compound assignment, `len`, `push` (`yojay`), `pop` (`apanay`), and `for` over arrays. Arrays are reference values: passing one around shares the same storage. Slicing (`a[start..end]`), `sort` (`kramay`) and `reverse` (`viparyay`) return new independent arrays and leave the original alone. `sort` works on `[Int]`, `[Float]` and `[Str]` (ascending; floats put NaN at the end; strings sort by UTF-8 bytes, which matches code-point order); `reverse` works on any array type. An empty literal needs a type, e.g. `cara xs: [purnanka] = []`.
+**Arrays.** Literals, bounds-checked indexing, element and compound assignment, `len`, `push` (`yojay`), `pop` (`apanay`), and `for` over arrays. Arrays are reference values: passing one around shares the same storage. Slicing (`a[start..end]`), `sort` (`kramay`) and `reverse` (`viparyay`) return new independent arrays and leave the original alone. `sort` works on `[Int]`, `[Float]` and `[Str]` (ascending; floats put NaN at the end; strings sort by UTF-8 bytes, which matches code-point order); `reverse` works on any array type. `contains` and `index_of` also work on arrays of `Int`, `Float`, `Bool` or `Str`, checking for an equal element and returning the first matching index or `-1`. An empty literal needs a type, e.g. `cara xs: [purnanka] = []`.
 
 **Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `contains`, `replace`, `index_of`, `starts_with`, `ends_with`, and `fmt` for templates. `starts_with`/`ends_with` handle Unicode text by exact code points; empty prefixes/suffixes are always true. `for ch in s` walks a string one code point at a time, binding `ch` to a one-character `Str`; `break` and `continue` work as usual.
 
@@ -109,9 +109,9 @@ while i < 10 {
 | `split` | `vibhaj` | विभज् | separator, or `""` for one item per code point |
 | `join` | `sanyojay` | संयोजय | join `[Str]` with a separator |
 | `trim` | `shodhay` | शोधय | strip leading/trailing ASCII whitespace |
-| `contains` | `antargata` | अन्तर्गत | substring test |
+| `contains` | `antargata` | अन्तर्गत | substring test, or element-in-array test |
 | `replace` | `parivartay` | परिवर्तय | replace all occurrences |
-| `index_of` | `suchi` | सूची | code-point index, or `-1` |
+| `index_of` | `suchi` | सूची | code-point index of a substring, or array index of an element; `-1` if absent |
 | `fmt` | `samskara` | संस्कार | template formatting |
 | `starts_with` / `ends_with` | `purvapada` / `uttarapada` | पूर्वपद / उत्तरपद | prefix / suffix test on a string |
 | `file_exists` | `patra_asti` | पत्र_अस्ति | true if the path opens as a file |
@@ -147,7 +147,7 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 - **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories. `read_lines` splits on `\n` only (a lone `\r` is not a separator) and strips one trailing `\r` from each line; there is no `write_lines` helper yet, so join with `sanyojay`/`join` and call `write_file`.
 - **Environment.** `env` cannot tell an unset variable from an empty one by itself; use `env_exists`. There is no way to set or unset variables from RAM. The interpreter errors on non-UTF-8 values, while native code returns the raw bytes.
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.
-- **Array helpers.** `sort` only takes `[Int]`, `[Float]` or `[Str]` and has no custom comparator; `[Bool]` and struct arrays are rejected. `reverse` copies the elements, so on arrays of structs the native backend shares the per-element heap copies between the old and new array (neither backend lets you mutate a struct in place inside an array, so this is not observable yet). No array `index_of`/binary search/filter/map helpers.
+- **Array helpers.** `sort` only takes `[Int]`, `[Float]` or `[Str]` and has no custom comparator; `[Bool]` and struct arrays are rejected. `reverse` copies the elements, so on arrays of structs the native backend shares the per-element heap copies between the old and new array (neither backend lets you mutate a struct in place inside an array, so this is not observable yet). `contains`/`index_of` search scalar arrays only (`Int`, `Float`, `Bool`, `Str`) and return the first match; struct arrays, nested arrays, binary search, `filter` and `map` are not supported.
 - **Structs.** No `==`/`!=`, methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back.
 - **Modules.** One global namespace; no selective imports, aliases, or private items. Imported files are parsed as RAM. Semantic errors from imported code show the line number without the file name (load-time syntax errors do show the path).
 - **Missing language features.** Closures, enums and pattern matching, generics/interfaces, labelled loops, and a broader standard library.
@@ -182,7 +182,7 @@ Both backends enforce the same type, mutability, and return rules. Every example
 - Memory management (arena, reference counting, or GC; I haven't picked one yet).
 - `Option`/`Result`-style error handling and an `enum`/pattern-matching system.
 - Closures, generics, labelled loops, nested arrays in native mode.
-- Array search/filter helpers and more of a standard library: math, text, path/file helpers.
+- Higher-order array helpers (`map`/`filter`) once closures exist, and more of a standard library: math, text, path/file helpers.
 - Terminal helpers for TUI apps, then platform bindings for GUI/mobile later.
 - Performance work and an LLVM backend option.
 - Tooling: REPL, formatter, editor support.

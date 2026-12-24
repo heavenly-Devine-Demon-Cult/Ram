@@ -2442,3 +2442,97 @@ fn for_over_non_iterable_is_rejected_in_both_modes() {
     assert!(!cok, "checker unexpectedly accepted");
     assert!(cerr.contains(needle), "checker error was: {}", cerr);
 }
+
+// ---- contains / index_of on arrays ----
+
+const SEARCH_OUT: &str = "true 1 -1\ntrue 2 -1\ntrue 1\ntrue 2 2\n";
+
+#[test]
+fn search_examples_match_in_both_modes() {
+    for name in ["search.ram", "search_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, SEARCH_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("search_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, SEARCH_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn array_search_edges_match_in_both_modes() {
+    let src = r#"dhruva empty: [purnanka] = []
+likh_pankti(antargata(empty, 1), " ", suchi(empty, 1))
+likh_pankti(antargata([1, 2, 1], 1), " ", suchi([1, 2, 1], 1), " ", suchi([1, 2, 1], 3))
+dhruva nan = to_float("nan")
+likh_pankti(antargata([nan, 1.0], nan), " ", suchi([nan, 1.0], nan), " ", suchi([0.0, 1.0], 0.0 - 0.0))
+likh_pankti(antargata(["नमस्ते", "राम"], "राम"), " ", suchi(["नमस्ते", "राम"], "राम"))
+likh_pankti(suchi("नमस्ते", ""), " ", suchi("abc", "z"), " ", antargata("abc", ""))
+"#;
+    let expected = "false -1\ntrue 0 -1\nfalse -1 0\ntrue 1\n0 -1 true\n";
+    let (ok, out, err) = run_src("search_edges", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("search_edges", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn array_search_type_errors_are_rejected_in_both_modes() {
+    let struct_case = "rachana Bindu {\n    x: purnanka\n}\ndhruva bs = [Bindu { x: 1 }]\nlikh_pankti(antargata(bs, Bindu { x: 1 }))\n";
+    let cases: [(&str, &str, &str); 6] = [
+        (
+            "contains_elem_type",
+            "likh_pankti(antargata([1, 2], \"2\"))\n",
+            "`contains`/`antargata` expects an element of type Int for this array, found Str",
+        ),
+        (
+            "index_elem_type",
+            "likh_pankti(suchi([1.5], 1))\n",
+            "`index_of`/`suchi` expects an element of type Float for this array, found Int",
+        ),
+        (
+            "contains_first_int",
+            "likh_pankti(antargata(5, 5))\n",
+            "`contains`/`antargata` expects a Str or an array as its first argument, found Int",
+        ),
+        (
+            "index_first_int",
+            "likh_pankti(suchi(5, 5))\n",
+            "`index_of`/`suchi` expects a Str or an array as its first argument, found Int",
+        ),
+        (
+            "contains_structs",
+            struct_case,
+            "`contains`/`antargata` expects an array of Int, Float, Bool or Str, found [Bindu]",
+        ),
+        (
+            "contains_arity",
+            "likh_pankti(antargata([1]))\n",
+            "`contains`/`antargata` expects 2 arguments",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("search_type_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("search_type_{}", name), src);
+        assert!(!cok, "checker unexpectedly accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}
