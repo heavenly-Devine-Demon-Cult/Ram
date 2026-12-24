@@ -3009,7 +3009,7 @@ dhruva m2 = mix.flag(satya)
 dhruva m3 = mix.text("नमस्ते")
 likh_pankti(m1, " | ", m2, " | ", m3)
 
-likh_pankti(milana result.ok(9) { _ => 99, ok(n) => n })
+likh_pankti(milana result.ok(9) { ok(n) => n, _ => 99 })
 
 वर्ग परिणाम {
     सफल(purnanka)
@@ -3052,7 +3052,7 @@ result.err(bad)
 \
 mix.pair(2, 1.5) | mix.flag(true) | mix.text(नमस्ते)
 \
-99
+9
 \
 सफल 3 | असफल नहीं
 ";
@@ -3201,21 +3201,74 @@ fn duplicate_pattern_binding_is_rejected_in_both_modes() {
 }
 
 #[test]
-fn match_without_matching_arm_fails_at_runtime_in_both_modes() {
-    let src = "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { y => 1 })\n";
-    let needle = "no match arm matched";
-    let (ok, _, err) = run_src("enum_no_match", src);
-    assert!(!ok, "interpreter unexpectedly succeeded");
-    assert!(err.contains(needle), "interpreter error was: {}", err);
-    if let Some((n_ok, _, n_err)) = build_and_run_src("enum_no_match", src) {
-        assert!(!n_ok, "native unexpectedly succeeded");
-        assert!(n_err.contains(needle), "native error was: {}", n_err);
+fn non_exhaustive_match_is_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 6] = [
+        (
+            "missing_one",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { y => 1 })\n",
+            "non-exhaustive `match`: missing `A.x`",
+        ),
+        (
+            "missing_two",
+            "varga A { x, y, z }\ndhruva a = A.x\nlikh_pankti(milana a { y => 1 })\n",
+            "non-exhaustive `match`: missing `A.x`, `A.z`",
+        ),
+        (
+            "unreachable_after_wildcard",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { _ => 1, x => 2 })\n",
+            "unreachable match arm: wildcard `_` at line 3 already matches every value",
+        ),
+        (
+            "duplicate_variant",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { x => 1, x => 2, y => 3 })\n",
+            "unreachable match arm: variant `A.x` is already covered",
+        ),
+        (
+            "wildcard_after_all",
+            "varga A { x, y }\ndhruva a = A.x\nlikh_pankti(milana a { x => 1, y => 2, _ => 3 })\n",
+            "unreachable match arm: all variants are already covered",
+        ),
+        (
+            "unused_function",
+            "varga A { x, y }\nkriya unused(a: A) -> purnanka { phala milana a { y => 1 } }\nlikh_pankti(0)\n",
+            "non-exhaustive `match`: missing `A.x`",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("enum_exh_i_{}", name), src);
+        assert!(!ok, "interpreter accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for `{}` was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("enum_exh_c_{}", name), src);
+        assert!(!cok, "checker accepted `{}`", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for `{}` was: {}",
+            name,
+            cerr
+        );
+    }
+}
+
+#[test]
+fn exhaustive_match_with_wildcard_and_qualified_variants_works_in_both_modes() {
+    let src = "varga A { x, y, z }\ndhruva a = A.y\nlikh_pankti(milana a { A.x => 1, y => 2, _ => 3 })\nlikh_pankti(milana A.z { A.x => 1, A.y => 2, z => 3 })\n";
+    let (ok, out, err) = run_src("enum_exh_ok", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, "2\n3\n");
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("enum_exh_ok", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, "2\n3\n");
     }
 }
 
 #[test]
 fn match_arm_type_mismatch_is_rejected_by_checker() {
-    let src = "varga A { x(purnanka) }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(n) => n, _ => \"s\" })\n";
+    let src = "varga A { x(purnanka), y }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(n) => n, _ => \"s\" })\n";
     let (cok, _, cerr) = check_src("enum_arm_types", src);
     assert!(!cok, "checker unexpectedly accepted mixed arm types");
     assert!(

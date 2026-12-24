@@ -16,6 +16,7 @@ mod interp;
 mod lexer;
 mod lexicon;
 mod loader;
+mod match_check;
 mod parser;
 mod token;
 

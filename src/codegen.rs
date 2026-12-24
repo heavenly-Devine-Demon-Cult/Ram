@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::builtins;
+use crate::match_check::{check_match, VariantShape};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CType {
@@ -2431,6 +2432,15 @@ impl Cg {
                     .get(&ename)
                     .cloned()
                     .ok_or_else(|| format!("{}: unknown enum `{}`", line_no, ename))?;
+                let shapes: Vec<VariantShape<'_>> = info
+                    .variants
+                    .iter()
+                    .map(|v| VariantShape {
+                        name: &v.name,
+                        arity: v.fields.len(),
+                    })
+                    .collect();
+                check_match(&ename, &shapes, arms, *line_no)?;
                 let mtmp = self.fresh("m");
                 let mut compiled: Vec<(String, String, String, CType)> = Vec::new();
                 let mut result_ty: Option<CType> = None;

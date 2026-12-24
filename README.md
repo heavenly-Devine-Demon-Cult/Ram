@@ -10,11 +10,11 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.20.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching, and imports all work in both the interpreter and native builds.
+Version **0.21.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
-0.20.0 is a speed pass for the interpreter. It now keeps each scope in a small vector instead of a hash map, which makes variable lookups cheaper in tight loops. Native builds are unchanged, and nothing about the language semantics changed.
+0.21.0 makes `match`/`milana` check its arms up front. A missing enum variant is now a compile-time error, and so is an unreachable arm (a duplicate variant, or anything after `_`). The interpreter runs the same checks before executing the program, including inside functions that are never called, whenever it can infer the enum type. 0.20.0 was a speed pass for the interpreter: each scope is kept in a small vector instead of a hash map, which makes variable lookups cheaper in tight loops.
 
 ## Quick start
 
@@ -101,7 +101,7 @@ kriya kshetraphala(a: akriti) -> dashamsha {
 }
 ```
 
-Patterns can be unqualified (`vritta(r)`) or qualified (`akriti.vritta(r)`), and `_` is a wildcard; inside a payload list, `_` ignores that field (`ayata(w, _)`). Arms are checked in order and the first match wins. Match is an expression, so it works in a `return` or a binding; arms can be blocks, and all arms must have the same type. A `match` with no matching arm stops with a runtime error, so include a `_` arm when the enum has variants you do not list. Pattern bindings are immutable and local to their arm. Enum values are value types, can be stored in struct fields, and print as `akriti.vritta(2.5)`.
+Patterns can be unqualified (`vritta(r)`) or qualified (`akriti.vritta(r)`), and `_` is a wildcard; inside a payload list, `_` ignores that field (`ayata(w, _)`). Arms are checked in order and the first match wins. Match is an expression, so it works in a `return` or a binding; arms can be blocks, and all arms must have the same type. A `match` must cover every variant of the enum, either by listing them all or by ending with `_`. Duplicate variants and arms after `_` are rejected as unreachable. Pattern bindings are immutable and local to their arm. Enum values are value types, can be stored in struct fields, and print as `akriti.vritta(2.5)`.
 
 **I/O and conversions.** `args()` returns the command-line arguments as `[Str]`. `read_line()` reads a line from stdin without the newline (empty string at EOF). `read_all()` reads everything left on stdin until end of input (empty string if nothing is left). `read_file`, `write_file`, `append_file`, `remove_file` and `file_exists` cover whole-file text work (append creates the file if needed). `read_lines` reads a UTF-8 file into a `[Str]` of lines; a trailing newline does not add an extra empty line, and CRLF line endings are stripped. `write_lines` writes a `[Str]` of lines back out, adding a newline after each one and replacing the file (an empty array gives an empty file). `env(name)` returns an environment variable's value or `""` if it is unset, and `env_exists(name)` says whether it is set at all (so you can tell unset from empty). `to_str`, `to_int` and `to_float` convert between scalars and strings. `is_int` and `is_float` check whether a string would convert without stopping the program, so input can be checked before calling `to_int`/`to_float`. `exit(code)` ends the program with a status code. File and parse failures are runtime errors.
 
@@ -176,7 +176,7 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.
 - **Array helpers.** `sort` only takes `[Int]`, `[Float]` or `[Str]` and has no custom comparator; `[Bool]` and struct arrays are rejected. `reverse` copies the elements, so on arrays of structs the native backend shares the per-element heap copies between the old and new array (neither backend lets you mutate a struct in place inside an array, so this is not observable yet). `contains`/`index_of` search scalar arrays only (`Int`, `Float`, `Bool`, `Str`) and return the first match; struct arrays, nested arrays, binary search, `filter` and `map` are not supported.
 - **Structs.** No `==`/`!=`, methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back.
-- **Enums and match.** Enum payloads are limited to `Int`, `Float`, `Bool` and `Str` (no struct, array or enum payloads yet). Match only inspects enums and has no guards, literal patterns, or or-patterns, and it does not check exhaustiveness at compile time; an unmatched value fails at runtime with `no match arm matched`. Enum values have no `==`/`!=`, and arrays of enums are not supported by the native backend yet. In the interpreter, a `match` inside a function that is never called is not checked until the function runs, so bad pattern arity or arm types can slip past `ram run` even though `ram check` rejects them.
+- **Enums and match.** Enum payloads are limited to `Int`, `Float`, `Bool` and `Str` (no struct, array or enum payloads yet). Match only inspects enums and has no guards, literal patterns, or or-patterns. Exhaustiveness and unreachable arms are checked statically whenever the scrutinee's enum type is known (all native programs, and interpreter matches whose type can be inferred). If the interpreter cannot infer the enum type, for example a match on an untyped parameter, the same check runs when the match is reached; the generated runtime fallback for an unmatched value is still `no match arm matched`. Enum values have no `==`/`!=`, and arrays of enums are not supported by the native backend yet. The interpreter's pre-run check covers patterns and coverage, not every arm's result type, so a type mismatch in a never-called function can still pass `ram run` while `ram check` rejects it.
 - **Modules.** One global namespace; no selective imports, aliases, or private items. Imported files are parsed as RAM. Semantic errors from imported code show the line number without the file name (load-time syntax errors do show the path).
 - **Missing language features.** Closures, generics/interfaces, and a broader standard library. Loop labels only attach to `while` and `for` (not to `if` or plain blocks), and nested loops may reuse a label, in which case the innermost matching loop wins.
 - **Number parsing.** `is_int`/`is_float` follow the same rules as `to_int`/`to_float` in the same backend: surrounding whitespace is allowed, `Float` parsing accepts `inf` and `nan`, and out-of-range integers are rejected. The interpreter trims Unicode whitespace; the native runtime trims ASCII whitespace only. The native `strtod` also accepts a few C spellings the interpreter rejects, such as hex floats (`0x1p3`) and NaN payloads (`nan(x)`).
@@ -198,6 +198,7 @@ source + imports ──► loader ──► lexer ──► parser ──► AST
 | `src/lexer.rs` | Unicode-aware lexer |
 | `src/parser.rs`, `src/ast.rs` | parser and language-neutral AST |
 | `src/loader.rs` | resolves `import`/`agama` |
+| `src/match_check.rs` | shared match pattern/exhaustiveness checks |
 | `src/interp.rs` | interpreter |
 | `src/codegen.rs` | static checks, C runtime helpers, C generation |
 | `src/main.rs` | CLI: `run`, `build`, `check`, `emit-c`, `version` |
@@ -208,7 +209,7 @@ Both backends enforce the same type, mutability, and return rules. Every example
 ## Roadmap
 
 - Memory management (arena, reference counting, or GC; I haven't picked one yet).
-- `Option`/`Result`-style error handling built on enums, plus richer patterns (guards, literal patterns, exhaustiveness checking).
+- `Option`/`Result`-style error handling built on enums, plus richer patterns (guards and literal patterns).
 - Closures, generics, nested arrays and enum arrays in native mode.
 - Higher-order array helpers (`map`/`filter`) once closures exist, and more of a standard library: math, text, path/file helpers.
 - Terminal helpers for TUI apps, then platform bindings for GUI/mobile later.

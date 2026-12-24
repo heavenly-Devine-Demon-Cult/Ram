@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::builtins;
+use crate::match_check::{check_match, VariantShape};
 
 /// Heap array value. Arrays are reference values: assigning or passing an array
 /// shares the same underlying storage (like a handle), while the binding itself
@@ -360,6 +361,363 @@ fn validate_enums(enums: &HashMap<String, &EnumDef>) -> Result<(), String> {
     Ok(())
 }
 
+/// Walks the whole program (including functions that are never called) and
+/// checks every `match` whose scrutinee type can be inferred. This makes the
+/// interpreter reject non-exhaustive matches and unreachable arms up front,
+/// matching the C backend's static checks.
+struct MatchValidator<'p, 'm> {
+    fns: &'m HashMap<&'p str, &'p FnDef>,
+    structs: &'m HashMap<String, &'p StructDef>,
+    enums: &'m HashMap<String, &'p EnumDef>,
+}
+
+fn validate_matches<'p>(
+    prog: &'p [Stmt],
+    fns: &HashMap<&'p str, &'p FnDef>,
+    structs: &HashMap<String, &'p StructDef>,
+    enums: &HashMap<String, &'p EnumDef>,
+) -> Result<(), String> {
+    let v = MatchValidator {
+        fns,
+        structs,
+        enums,
+    };
+    v.validate_program(prog)
+}
+
+impl<'p, 'm> MatchValidator<'p, 'm> {
+    fn validate_program(&self, prog: &'p [Stmt]) -> Result<(), String> {
+        let mut env: Vec<HashMap<String, Type>> = vec![HashMap::new()];
+        for s in prog {
+            match s {
+                Stmt::Fn(f) => self.validate_fn(f)?,
+                Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => {}
+                _ => self.validate_stmt(s, &mut env)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_fn(&self, f: &FnDef) -> Result<(), String> {
+        let mut env: Vec<HashMap<String, Type>> = vec![HashMap::new()];
+        for p in &f.params {
+            if let Some(t) = &p.ty {
+                env[0].insert(p.name.clone(), t.clone());
+            }
+        }
+        self.validate_stmts(&f.body, &mut env)
+    }
+
+    fn validate_block(
+        &self,
+        stmts: &[Stmt],
+        env: &mut Vec<HashMap<String, Type>>,
+    ) -> Result<(), String> {
+        env.push(HashMap::new());
+        let r = self.validate_stmts(stmts, env);
+        env.pop();
+        r
+    }
+
+    fn validate_stmts(
+        &self,
+        stmts: &[Stmt],
+        env: &mut Vec<HashMap<String, Type>>,
+    ) -> Result<(), String> {
+        for s in stmts {
+            self.validate_stmt(s, env)?;
+        }
+        Ok(())
+    }
+
+    fn validate_stmt(
+        &self,
+        stmt: &Stmt,
+        env: &mut Vec<HashMap<String, Type>>,
+    ) -> Result<(), String> {
+        match stmt {
+            Stmt::Let {
+                name, ty, value, ..
+            } => {
+                self.validate_expr(value, env)?;
+                let bind_ty = ty.clone().or_else(|| self.infer_type(value, env));
+                if let Some(t) = bind_ty {
+                    env.last_mut().unwrap().insert(name.clone(), t);
+                }
+                Ok(())
+            }
+            Stmt::Fn(f) => self.validate_fn(f),
+            Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => Ok(()),
+            Stmt::Expr { expr, .. } => self.validate_expr(expr, env),
+            Stmt::While { cond, body, .. } => {
+                self.validate_expr(cond, env)?;
+                self.validate_block(body, env)
+            }
+            Stmt::For {
+                var, iter, body, ..
+            } => {
+                let var_ty = match iter {
+                    ForIter::Range { start, end } => {
+                        self.validate_expr(start, env)?;
+                        self.validate_expr(end, env)?;
+                        Some(Type::Int)
+                    }
+                    ForIter::Array(e) => {
+                        self.validate_expr(e, env)?;
+                        match self.infer_type(e, env) {
+                            Some(Type::Array(inner)) => Some(*inner),
+                            Some(Type::Str) => Some(Type::Str),
+                            _ => None,
+                        }
+                    }
+                };
+                env.push(HashMap::new());
+                if let Some(t) = var_ty {
+                    env.last_mut().unwrap().insert(var.clone(), t);
+                }
+                let r = self.validate_stmts(body, env);
+                env.pop();
+                r
+            }
+            Stmt::Return(Some(e)) => self.validate_expr(e, env),
+            Stmt::Return(None) | Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
+            Stmt::Block(stmts) => self.validate_block(stmts, env),
+        }
+    }
+
+    fn validate_expr(
+        &self,
+        expr: &Expr,
+        env: &mut Vec<HashMap<String, Type>>,
+    ) -> Result<(), String> {
+        match expr {
+            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Str(_) | Expr::Ident { .. } => {
+                Ok(())
+            }
+            Expr::Array(elems) => {
+                for e in elems {
+                    self.validate_expr(e, env)?;
+                }
+                Ok(())
+            }
+            Expr::StructLit { fields, .. } => {
+                for (_, e) in fields {
+                    self.validate_expr(e, env)?;
+                }
+                Ok(())
+            }
+            Expr::EnumInit { args, .. } => {
+                for e in args {
+                    self.validate_expr(e, env)?;
+                }
+                Ok(())
+            }
+            Expr::Match {
+                scrutinee,
+                arms,
+                line,
+            } => {
+                self.validate_expr(scrutinee, env)?;
+                let enum_name = match self.infer_type(scrutinee, env) {
+                    Some(Type::Struct(n)) if self.enums.contains_key(&n) => Some(n),
+                    _ => None,
+                };
+                if let Some(en) = &enum_name {
+                    let ed = self.enums[en];
+                    let shapes: Vec<VariantShape<'_>> = ed
+                        .variants
+                        .iter()
+                        .map(|v| VariantShape {
+                            name: &v.name,
+                            arity: v.fields.len(),
+                        })
+                        .collect();
+                    check_match(en, &shapes, arms, *line)?;
+                }
+                for arm in arms {
+                    env.push(HashMap::new());
+                    if let (
+                        Some(en),
+                        Pattern::Variant {
+                            variant, bindings, ..
+                        },
+                    ) = (&enum_name, &arm.pattern)
+                    {
+                        if let Some(vd) =
+                            self.enums[en].variants.iter().find(|v| &v.name == variant)
+                        {
+                            for (i, b) in bindings.iter().enumerate() {
+                                if let (Some(name), Some(fty)) = (b, vd.fields.get(i)) {
+                                    env.last_mut().unwrap().insert(name.clone(), fty.clone());
+                                }
+                            }
+                        }
+                    }
+                    let r = self.validate_expr(&arm.body, env);
+                    env.pop();
+                    r?;
+                }
+                Ok(())
+            }
+            Expr::Field { target, .. } => self.validate_expr(target, env),
+            Expr::Unary { expr, .. } => self.validate_expr(expr, env),
+            Expr::Binary { lhs, rhs, .. } => {
+                self.validate_expr(lhs, env)?;
+                self.validate_expr(rhs, env)
+            }
+            Expr::Call { args, .. } => {
+                for e in args {
+                    self.validate_expr(e, env)?;
+                }
+                Ok(())
+            }
+            Expr::Index { target, index, .. } => {
+                self.validate_expr(target, env)?;
+                self.validate_expr(index, env)
+            }
+            Expr::Slice {
+                target, start, end, ..
+            } => {
+                self.validate_expr(target, env)?;
+                self.validate_expr(start, env)?;
+                self.validate_expr(end, env)
+            }
+            Expr::Assign { value, .. } => self.validate_expr(value, env),
+            Expr::FieldAssign { value, .. } => self.validate_expr(value, env),
+            Expr::IndexAssign { index, value, .. } => {
+                self.validate_expr(index, env)?;
+                self.validate_expr(value, env)
+            }
+            Expr::If {
+                cond,
+                then_body,
+                else_branch,
+            } => {
+                self.validate_expr(cond, env)?;
+                self.validate_block(then_body, env)?;
+                if let Some(e) = else_branch {
+                    self.validate_expr(e, env)?;
+                }
+                Ok(())
+            }
+            Expr::Block(stmts) => self.validate_block(stmts, env),
+        }
+    }
+
+    fn infer_type(&self, expr: &Expr, env: &[HashMap<String, Type>]) -> Option<Type> {
+        match expr {
+            Expr::Int(_) => Some(Type::Int),
+            Expr::Float(_) => Some(Type::Float),
+            Expr::Bool(_) => Some(Type::Bool),
+            Expr::Str(_) => Some(Type::Str),
+            Expr::Array(elems) => {
+                let first = self.infer_type(elems.first()?, env)?;
+                for e in elems.iter().skip(1) {
+                    if self.infer_type(e, env)? != first {
+                        return None;
+                    }
+                }
+                Some(Type::Array(Box::new(first)))
+            }
+            Expr::StructLit { name, .. } => Some(Type::Struct(name.clone())),
+            Expr::EnumInit { enum_name, .. } => Some(Type::Struct(enum_name.clone())),
+            Expr::Match { arms, .. } => {
+                let mut result: Option<Type> = None;
+                for arm in arms {
+                    let t = self.infer_type(&arm.body, env)?;
+                    match &result {
+                        None => result = Some(t),
+                        Some(prev) if *prev == t => {}
+                        Some(_) => return None,
+                    }
+                }
+                result
+            }
+            Expr::Field { target, field, .. } => {
+                if let Expr::Ident { name, .. } = target.as_ref() {
+                    if let Some(ed) = self.enums.get(name) {
+                        if ed.variants.iter().any(|v| &v.name == field) {
+                            return Some(Type::Struct(name.clone()));
+                        }
+                    }
+                }
+                if let Some(Type::Struct(sname)) = self.infer_type(target, env) {
+                    if let Some(sd) = self.structs.get(&sname) {
+                        if let Some((_, fty)) = sd.fields.iter().find(|(n, _)| n == field) {
+                            return Some(fty.clone());
+                        }
+                    }
+                }
+                None
+            }
+            Expr::Ident { name, .. } => lookup_env_type(env, name),
+            Expr::Unary { op, expr, .. } => match op {
+                UnOp::Not => Some(Type::Bool),
+                UnOp::Neg => self.infer_type(expr, env),
+            },
+            Expr::Binary { op, lhs, rhs, .. } => match op {
+                BinOp::Eq
+                | BinOp::Ne
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge
+                | BinOp::And
+                | BinOp::Or => Some(Type::Bool),
+                _ => {
+                    let l = self.infer_type(lhs, env)?;
+                    let r = self.infer_type(rhs, env)?;
+                    if l == r {
+                        Some(l)
+                    } else {
+                        None
+                    }
+                }
+            },
+            Expr::Call { name, .. } => self.fns.get(name.as_str()).and_then(|f| f.ret.clone()),
+            Expr::Index { target, .. } => match self.infer_type(target, env)? {
+                Type::Array(inner) => Some(*inner),
+                Type::Str => Some(Type::Str),
+                _ => None,
+            },
+            Expr::Slice { target, .. } => self.infer_type(target, env),
+            Expr::Assign { .. } | Expr::FieldAssign { .. } | Expr::IndexAssign { .. } => {
+                Some(Type::Unit)
+            }
+            Expr::If {
+                then_body,
+                else_branch,
+                ..
+            } => {
+                let t = self.infer_block(then_body, env)?;
+                let e = self.infer_type(else_branch.as_ref()?, env)?;
+                if t == e {
+                    Some(t)
+                } else {
+                    None
+                }
+            }
+            Expr::Block(stmts) => self.infer_block(stmts, env),
+        }
+    }
+
+    fn infer_block(&self, stmts: &[Stmt], env: &[HashMap<String, Type>]) -> Option<Type> {
+        match stmts.last()? {
+            Stmt::Expr { expr, semi: false } => self.infer_type(expr, env),
+            _ => None,
+        }
+    }
+}
+
+fn lookup_env_type(env: &[HashMap<String, Type>], name: &str) -> Option<Type> {
+    for scope in env.iter().rev() {
+        if let Some(t) = scope.get(name) {
+            return Some(t.clone());
+        }
+    }
+    None
+}
+
 pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
     let mut fns: HashMap<&str, &FnDef> = HashMap::new();
     let mut structs: HashMap<String, &StructDef> = HashMap::new();
@@ -395,6 +753,7 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
     }
     validate_structs(&structs, &enums)?;
     validate_enums(&enums)?;
+    validate_matches(prog, &fns, &structs, &enums)?;
     let mut it = Interp {
         fns,
         structs,
@@ -946,53 +1305,17 @@ impl<'a> Interp<'a> {
                     Some(e) => *e,
                     None => return err(format!("{}: unknown enum `{}`", line, ev.name)),
                 };
-                // Validate every arm against the scrutinee enum before running.
-                for arm in arms {
-                    if let Pattern::Variant {
-                        enum_name,
-                        variant,
-                        bindings,
-                        line: aline,
-                    } = &arm.pattern
-                    {
-                        if let Some(q) = enum_name {
-                            if q != &ev.name {
-                                return err(format!(
-                                    "{}: pattern enum `{}` does not match value of enum `{}`",
-                                    aline, q, ev.name
-                                ));
-                            }
-                        }
-                        let vd = match ed.variants.iter().find(|v| &v.name == variant) {
-                            Some(v) => v,
-                            None => {
-                                return err(format!(
-                                    "{}: enum `{}` has no variant `{}`",
-                                    aline, ev.name, variant
-                                ))
-                            }
-                        };
-                        if bindings.len() != vd.fields.len() {
-                            return err(format!(
-                                "{}: pattern `{}.{}` expects {} binding(s), got {}",
-                                aline,
-                                ev.name,
-                                variant,
-                                vd.fields.len(),
-                                bindings.len()
-                            ));
-                        }
-                        let mut seen: Vec<&str> = Vec::new();
-                        for b in bindings.iter().flatten() {
-                            if seen.contains(&b.as_str()) {
-                                return err(format!(
-                                    "{}: duplicate binding `{}` in pattern",
-                                    aline, b
-                                ));
-                            }
-                            seen.push(b.as_str());
-                        }
-                    }
+                // Validate every arm and require exhaustive coverage before running.
+                let shapes: Vec<VariantShape<'_>> = ed
+                    .variants
+                    .iter()
+                    .map(|v| VariantShape {
+                        name: &v.name,
+                        arity: v.fields.len(),
+                    })
+                    .collect();
+                if let Err(e) = check_match(&ev.name, &shapes, arms, *line) {
+                    return err(e);
                 }
                 for arm in arms {
                     let mut bound: Vec<(String, Value, Type)> = Vec::new();
