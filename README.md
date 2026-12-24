@@ -10,9 +10,11 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.19.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching, and imports all work in both the interpreter and native builds.
+Version **0.20.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
+
+0.20.0 is a speed pass for the interpreter. It now keeps each scope in a small vector instead of a hash map, which makes variable lookups cheaper in tight loops. Native builds are unchanged, and nothing about the language semantics changed.
 
 ## Quick start
 

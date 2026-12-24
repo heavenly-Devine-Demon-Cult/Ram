@@ -170,6 +170,44 @@ struct Binding {
     ty: Type,
 }
 
+/// One lexical scope. Programs usually have only a handful of variables in a
+/// scope, so a small vector beats a hash map and keeps lookup cache-friendly.
+/// The most recent entry wins, which matches shadowing inside one scope.
+#[derive(Default)]
+struct Scope {
+    vars: Vec<(String, Binding)>,
+}
+
+impl Scope {
+    fn new() -> Self {
+        Scope { vars: Vec::new() }
+    }
+
+    fn get(&self, name: &str) -> Option<&Binding> {
+        self.vars
+            .iter()
+            .rev()
+            .find(|(n, _)| n.as_str() == name)
+            .map(|(_, b)| b)
+    }
+
+    fn get_mut(&mut self, name: &str) -> Option<&mut Binding> {
+        self.vars
+            .iter_mut()
+            .rev()
+            .find(|(n, _)| n.as_str() == name)
+            .map(|(_, b)| b)
+    }
+
+    fn contains_key(&self, name: &str) -> bool {
+        self.vars.iter().any(|(n, _)| n.as_str() == name)
+    }
+
+    fn insert(&mut self, name: String, binding: Binding) {
+        self.vars.push((name, binding));
+    }
+}
+
 enum EvalErr {
     Error(String),
     Return(Value),
@@ -204,7 +242,7 @@ pub struct Interp<'a> {
     fns: HashMap<&'a str, &'a FnDef>,
     structs: HashMap<String, &'a StructDef>,
     enums: HashMap<String, &'a EnumDef>,
-    scopes: Vec<HashMap<String, Binding>>,
+    scopes: Vec<Scope>,
     depth: usize,
     /// Command-line arguments after the program name (`args()` / `yukti()`).
     cli_args: Vec<String>,
@@ -361,7 +399,7 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
         fns,
         structs,
         enums,
-        scopes: vec![HashMap::new()],
+        scopes: vec![Scope::new()],
         depth: 0,
         cli_args: cli_args.to_vec(),
     };
@@ -569,7 +607,7 @@ impl<'a> Interp<'a> {
                         };
                         let mut i = s;
                         while i < e {
-                            let mut scope = HashMap::new();
+                            let mut scope = Scope::new();
                             scope.insert(
                                 var.clone(),
                                 Binding {
@@ -619,7 +657,7 @@ impl<'a> Interp<'a> {
                                         }
                                         b.items[idx].clone()
                                     };
-                                    let mut scope = HashMap::new();
+                                    let mut scope = Scope::new();
                                     scope.insert(
                                         var.clone(),
                                         Binding {
@@ -652,7 +690,7 @@ impl<'a> Interp<'a> {
                             }
                             Value::Str(s) => {
                                 for ch in s.chars() {
-                                    let mut scope = HashMap::new();
+                                    let mut scope = Scope::new();
                                     scope.insert(
                                         var.clone(),
                                         Binding {
@@ -706,7 +744,7 @@ impl<'a> Interp<'a> {
     /// Executes a block. Returns the value of its tail expression (or Unit).
     fn exec_block(&mut self, stmts: &[Stmt], new_scope: bool) -> EvalResult {
         if new_scope {
-            self.scopes.push(HashMap::new());
+            self.scopes.push(Scope::new());
         }
         let n = stmts.len();
         let mut result = Value::Unit;
@@ -985,7 +1023,7 @@ impl<'a> Interp<'a> {
                         }
                     };
                     if matched {
-                        let mut scope = HashMap::new();
+                        let mut scope = Scope::new();
                         for (name, val, ty) in bound {
                             scope.insert(
                                 name,
@@ -2652,7 +2690,7 @@ impl<'a> Interp<'a> {
         if self.depth >= MAX_DEPTH {
             return err(format!("{}: maximum recursion depth exceeded", line));
         }
-        let mut scope = HashMap::new();
+        let mut scope = Scope::new();
         for (p, a) in f.params.iter().zip(args) {
             let ty = match &p.ty {
                 Some(t) => {
