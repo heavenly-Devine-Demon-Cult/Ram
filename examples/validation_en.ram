@@ -1,0 +1,19 @@
+// Check text with is_int / is_float before converting; read_all reads the rest of stdin.
+let inputs = ["42", " -7 ", "3.5", "1e3", "abc", ""]
+let mut i = 0
+while i < len(inputs) {
+    let s = inputs[i]
+    if is_int(s) {
+        println("int   [", s, "] -> ", to_int(s) + 1)
+    } else if is_float(s) {
+        println("float [", s, "] -> ", to_float(s) * 2.0)
+    } else {
+        println("bad   [", s, "]")
+    }
+    i += 1
+}
+
+println("big int ok? ", is_int("99999999999999999999"), ", big float ok? ", is_float("99999999999999999999"))
+
+let rest = read_all()
+if rest != "" { println("stdin: [", rest, "]") }

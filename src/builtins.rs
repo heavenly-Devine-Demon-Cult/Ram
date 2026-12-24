@@ -289,6 +289,30 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "विपर्यय",
         meaning: "reversal, inversion; return a new array with the elements in reverse order",
     },
+    Builtin {
+        canonical: "is_int",
+        english: "is_int",
+        sanskrit_ascii: "purnanka_asti",
+        sanskrit_iast: "pūrṇāṅka_asti",
+        sanskrit_devanagari: "पूर्णाङ्क_अस्ति",
+        meaning: "whether a string would parse as an Int in to_int, allowing surrounding whitespace (purnanka 'integer' + asti 'is')",
+    },
+    Builtin {
+        canonical: "is_float",
+        english: "is_float",
+        sanskrit_ascii: "dashamsha_asti",
+        sanskrit_iast: "daśāṃśa_asti",
+        sanskrit_devanagari: "दशांश_अस्ति",
+        meaning: "whether a string would parse as a Float in to_float, allowing surrounding whitespace (dashamsha 'decimal fraction' + asti 'is')",
+    },
+    Builtin {
+        canonical: "read_all",
+        english: "read_all",
+        sanskrit_ascii: "patha_sarvam",
+        sanskrit_iast: "paṭha_sarvam",
+        sanskrit_devanagari: "पठ_सर्वम्",
+        meaning: "read all remaining text from standard input until end of input; empty string if nothing remains (patha 'read' + sarvam 'all')",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -350,6 +374,9 @@ mod tests {
         assert_eq!(canonical("adhikatama"), Some("max"));
         assert_eq!(canonical("kramay"), Some("sort"));
         assert_eq!(canonical("viparyay"), Some("reverse"));
+        assert_eq!(canonical("pūrṇāṅka_asti"), Some("is_int"));
+        assert_eq!(canonical("daśāṃśa_asti"), Some("is_float"));
+        assert_eq!(canonical("paṭha_sarvam"), Some("read_all"));
         assert_eq!(canonical("nope"), None);
     }
 }

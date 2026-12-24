@@ -10,7 +10,7 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.11.0**. It is usable for real console programs now: arguments, stdin, file read/write/append/remove, string functions, formatting, math helpers, array sorting/reversing, structs, and imports all work in both the interpreter and native builds.
+Version **0.12.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove, string functions, formatting, math helpers, array sorting/reversing, structs, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -65,7 +65,7 @@ while i < 10 {
 }
 ```
 
-`examples/` has more: arrays, structs, slices, string builtins, formatting, I/O, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
+`examples/` has more: arrays, structs, slices, string builtins, formatting, I/O, input validation, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
 
 ## What works
 
@@ -81,7 +81,7 @@ while i < 10 {
 
 **Structs.** `struct`/`rachana` with typed fields, struct literals, nested reads and writes (`a.b.c = v`), struct parameters and returns, and `[Struct]` arrays. Structs are value types. A struct field can be an array. Empty structs, `Unit` fields, and recursive by-value structs are rejected.
 
-**I/O and conversions.** `args()` returns the command-line arguments as `[Str]`. `read_line()` reads a line from stdin without the newline (empty string at EOF). `read_file`, `write_file`, `append_file`, `remove_file` and `file_exists` cover whole-file text work (append creates the file if needed). `to_str`, `to_int` and `to_float` convert between scalars and strings. `exit(code)` ends the program with a status code. File and parse failures are runtime errors.
+**I/O and conversions.** `args()` returns the command-line arguments as `[Str]`. `read_line()` reads a line from stdin without the newline (empty string at EOF). `read_all()` reads everything left on stdin until end of input (empty string if nothing is left). `read_file`, `write_file`, `append_file`, `remove_file` and `file_exists` cover whole-file text work (append creates the file if needed). `to_str`, `to_int` and `to_float` convert between scalars and strings. `is_int` and `is_float` check whether a string would convert without stopping the program, so input can be checked before calling `to_int`/`to_float`. `exit(code)` ends the program with a status code. File and parse failures are runtime errors.
 
 **Math helpers.** Alongside `abs` and `sqrt`: `floor`, `ceil` and `round` take a `Float` and return an `Int` (`round` sends halves away from zero); `min` and `max` take two `Int`/`Float` values, keep `Int` when both are `Int`, and otherwise return `Float`.
 
@@ -99,6 +99,8 @@ while i < 10 {
 | `push` / `pop` | `yojay` / `apanay` | योजय / अपनय | append to / remove last from a mutable array variable |
 | `args` | `yukti` | युक्ति | command-line arguments (`[Str]`, program name excluded) |
 | `read_line` | `patha_pankti` | पठ_पङ्क्ति | one line from stdin, or `""` at EOF |
+| `read_all` | `patha_sarvam` | पठ_सर्वम् | all remaining stdin until end of input |
+| `is_int` / `is_float` | `purnanka_asti` / `dashamsha_asti` | पूर्णाङ्क_अस्ति / दशांश_अस्ति | would `to_int` / `to_float` succeed on this string? |
 | `read_file` / `write_file` | `patha_patra` / `likh_patra` | पठ_पत्र / लिख्_पत्र | whole-file UTF-8 read / replace |
 | `to_str` / `to_int` / `to_float` | `vakya_kuru` / `purnanka_kuru` / `dashamsha_kuru` | वाक्य_कुरु / पूर्णाङ्क_कुरु / दशांश_कुरु | scalar conversions |
 | `exit` | `nirgama` | निर्गम | exit with an integer status |
@@ -138,7 +140,7 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 ## Not done yet
 
 - **Memory.** Strings, arrays, and struct copies in arrays are heap allocated and never freed. Fine for short programs, not for long-running ones.
-- **Error handling.** There is no `Option` or `Result`. Bad files or bad number parses stop the program with a runtime error.
+- **Error handling.** There is no `Option` or `Result`. `is_int` and `is_float` let you pre-check number text, but bad files, bad conversions and other failures still stop the program with a runtime error.
 - **Strings.** No methods, case conversion, padding, or Unicode whitespace trimming. `trim` only strips ASCII whitespace. `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text.
 - **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories.
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.
@@ -146,6 +148,7 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 - **Structs.** No `==`/`!=`, methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back.
 - **Modules.** One global namespace; no selective imports, aliases, or private items. Imported files are parsed as RAM. Semantic errors from imported code show the line number without the file name (load-time syntax errors do show the path).
 - **Missing language features.** Closures, enums and pattern matching, generics/interfaces, labelled loops, and a broader standard library.
+- **Number parsing.** `is_int`/`is_float` follow the same rules as `to_int`/`to_float` in the same backend: surrounding whitespace is allowed, `Float` parsing accepts `inf` and `nan`, and out-of-range integers are rejected. The interpreter trims Unicode whitespace; the native runtime trims ASCII whitespace only. The native `strtod` also accepts a few C spellings the interpreter rejects, such as hex floats (`0x1p3`) and NaN payloads (`nan(x)`).
 - **Float printing.** Native uses `%.15g`, the interpreter uses Rust's formatting, so long or irrational values can differ in the last digits.
 - **Small things.** No negative indexing. Slices need both bounds (`a[0..n]`, not `a[n..]`). `%` is integer-only. The native backend supports GNU statement expressions, so a strict ISO C compiler may not accept its output. The interpreter lets function parameters omit types; the native backend does not.
 

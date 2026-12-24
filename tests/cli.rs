@@ -2038,3 +2038,154 @@ fn sorting_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
+
+// ---- Input validation helpers and read_all ----
+
+const VALIDATION_OUT: &str = "int   [42] -> 43\nint   [ -7 ] -> -6\nfloat [3.5] -> 7\nfloat [1e3] -> 2000\nbad   [abc]\nbad   []\nbig int ok? false, big float ok? true\n";
+
+#[test]
+fn validation_examples_match_in_both_modes() {
+    for name in ["validation.ram", "validation_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, VALIDATION_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("validation_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, VALIDATION_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn validation_example_reads_rest_of_stdin_in_both_modes() {
+    let expected = format!("{}stdin: [hello\n]\n", VALIDATION_OUT);
+    let path = example("validation.ram");
+    let (code, out, err) = run_io(
+        {
+            let mut c = Command::new(ram());
+            c.arg("run").arg(&path);
+            c
+        },
+        Some("hello\n"),
+    );
+    assert_eq!(code, Some(0), "interpreter stderr: {}", err);
+    assert_eq!(out, expected);
+    if let Some(exe) = build_exe("validation_stdin", &path) {
+        let (code, nout, nerr) = run_io(Command::new(&exe), Some("hello\n"));
+        assert_eq!(code, Some(0), "native stderr: {}", nerr);
+        assert_eq!(nout, expected);
+    }
+}
+
+#[test]
+fn read_line_then_read_all_matches_in_both_modes() {
+    let src = r#"likh_pankti("line=[", patha_pankti(), "]")
+likh_pankti("rest=[", patha_sarvam(), "]")
+"#;
+    let expected = "line=[first]\nrest=[second\nthird\n]\n";
+    let input = Some("first\r\nsecond\nthird\n");
+
+    let dir = workdir("readall_i");
+    let file = dir.join("main.ram");
+    fs::write(&file, src).unwrap();
+    let (code, out, err) = run_io(
+        {
+            let mut c = Command::new(ram());
+            c.arg("run").arg(&file);
+            c
+        },
+        input,
+    );
+    assert_eq!(code, Some(0), "interpreter stderr: {}", err);
+    assert_eq!(out, expected);
+
+    let ndir = workdir("readall_n");
+    let nfile = ndir.join("main.ram");
+    fs::write(&nfile, src).unwrap();
+    if let Some(exe) = build_exe("readall", &nfile) {
+        let (code, nout, nerr) = run_io(Command::new(&exe), input);
+        assert_eq!(code, Some(0), "native stderr: {}", nerr);
+        assert_eq!(nout, expected);
+    }
+}
+
+#[test]
+fn read_all_with_empty_stdin_matches_in_both_modes() {
+    let src = "likh_pankti(\"[\", read_all(), \"]\")\n";
+    let (ok, out, err) = run_src("readall_empty", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, "[]\n");
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("readall_empty", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, "[]\n");
+    }
+}
+
+#[test]
+fn validation_edges_and_iast_builtins_match_in_both_modes() {
+    let src = r#"likh_pankti(purnanka_asti("0"), " ", purnanka_asti("+12"), " ", purnanka_asti("-9223372036854775808"), " ", purnanka_asti("9223372036854775807"), " ", purnanka_asti("9223372036854775808"))
+likh_pankti(purnanka_asti(" 42\n"), " ", purnanka_asti("1.5"), " ", purnanka_asti(""), " ", purnanka_asti("  "), " ", purnanka_asti("12x"), " ", purnanka_asti("0x10"))
+likh_pankti(dashamsha_asti("1.5"), " ", dashamsha_asti(" -2.5 "), " ", dashamsha_asti("1e3"), " ", dashamsha_asti("inf"), " ", dashamsha_asti("nan"), " ", dashamsha_asti("abc"), " ", dashamsha_asti(""), " ", dashamsha_asti("1.5x"))
+likh_pankti(pūrṇāṅka_asti("12"), " ", daśāṃśa_asti("1.5"))
+likh_pankti(पूर्णाङ्क_अस्ति("12"), " ", दशांश_अस्ति("1.5"), " [", पठ_सर्वम्(), "]")
+"#;
+    let expected = "true true true true false\ntrue false false false false false\ntrue true true true true false false false\ntrue true\ntrue true []\n";
+    let (ok, out, err) = run_src("validation_edges", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("validation_edges", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn validation_type_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 5] = [
+        (
+            "is_int_int",
+            "likh_pankti(purnanka_asti(1))\n",
+            "`is_int`/`purnanka_asti` expects a Str, found Int",
+        ),
+        (
+            "is_float_bool",
+            "likh_pankti(dashamsha_asti(satya))\n",
+            "`is_float`/`dashamsha_asti` expects a Str, found Bool",
+        ),
+        (
+            "is_int_arity0",
+            "likh_pankti(purnanka_asti())\n",
+            "`is_int`/`purnanka_asti` expects 1 argument (string), got 0",
+        ),
+        (
+            "is_float_arity2",
+            "likh_pankti(dashamsha_asti(\"1\", \"2\"))\n",
+            "`is_float`/`dashamsha_asti` expects 1 argument (string), got 2",
+        ),
+        (
+            "read_all_arity",
+            "likh_pankti(patha_sarvam(1))\n",
+            "`read_all`/`patha_sarvam` expects 0 arguments, got 1",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("validation_type_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("validation_type_{}", name), src);
+        assert!(!cok, "checker unexpectedly accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}

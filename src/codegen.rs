@@ -278,6 +278,48 @@ static double ram_s2f(const char* s) {
     return v;
 }
 
+static bool ram_is_i(const char* s) {
+    const char* p = s;
+    while (ram_is_space(*p)) p++;
+    errno = 0;
+    char* end = 0;
+    (void)strtoll(p, &end, 10);
+    if (end == p || errno == ERANGE) return false;
+    while (ram_is_space(*end)) end++;
+    return *end == '\0';
+}
+
+static bool ram_is_f(const char* s) {
+    const char* p = s;
+    while (ram_is_space(*p)) p++;
+    errno = 0;
+    char* end = 0;
+    (void)strtod(p, &end);
+    if (end == p) return false;
+    while (ram_is_space(*end)) end++;
+    return *end == '\0';
+}
+
+static const char* ram_read_all(void) {
+    size_t cap = 256, len = 0;
+    char* buf = (char*)malloc(cap);
+    if (!buf) ram_fatal("out of memory");
+    for (;;) {
+        if (len + 1 >= cap) {
+            cap *= 2;
+            char* nb = (char*)realloc(buf, cap);
+            if (!nb) ram_fatal("out of memory");
+            buf = nb;
+        }
+        size_t n = fread(buf + len, 1, cap - len - 1, stdin);
+        len += n;
+        if (n == 0) break;
+    }
+    if (ferror(stdin)) ram_fatal("cannot read standard input");
+    buf[len] = '\0';
+    return buf;
+}
+
 static const char* ram_read_line(void) {
     size_t cap = 128, len = 0;
     char* buf = (char*)malloc(cap);
@@ -3489,6 +3531,45 @@ impl Cg {
                     format!("({{ RamArr* {} = {}; ram_arr_reverse({}); }})", tmp, c, tmp),
                     t,
                 ))
+            }
+            "is_int" | "is_float" => {
+                let (label, helper) = if canon == "is_int" {
+                    ("`is_int`/`purnanka_asti`", "ram_is_i")
+                } else {
+                    ("`is_float`/`dashamsha_asti`", "ram_is_f")
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (string), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("s");
+                Ok((
+                    format!("({{ const char* {} = {}; {}({}); }})", tmp, c, helper, tmp),
+                    CType::Bool,
+                ))
+            }
+            "read_all" => {
+                if !args.is_empty() {
+                    return Err(format!(
+                        "{}: `read_all`/`patha_sarvam` expects 0 arguments, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                Ok(("ram_read_all()".to_string(), CType::Str))
             }
             _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),
         }

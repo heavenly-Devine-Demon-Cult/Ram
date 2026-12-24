@@ -1893,6 +1893,55 @@ impl<'a> Interp<'a> {
                     items.reverse();
                     return Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))));
                 }
+                "is_int" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `is_int`/`purnanka_asti` expects 1 argument (string), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(s) => Ok(Value::Bool(s.trim().parse::<i64>().is_ok())),
+                        other => err(format!(
+                            "{}: `is_int`/`purnanka_asti` expects a Str, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "is_float" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `is_float`/`dashamsha_asti` expects 1 argument (string), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(s) => Ok(Value::Bool(s.trim().parse::<f64>().is_ok())),
+                        other => err(format!(
+                            "{}: `is_float`/`dashamsha_asti` expects a Str, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "read_all" => {
+                    use std::io::Read;
+                    if !args.is_empty() {
+                        return err(format!(
+                            "{}: `read_all`/`patha_sarvam` expects 0 arguments, got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let mut buf = String::new();
+                    return match std::io::stdin().read_to_string(&mut buf) {
+                        Ok(_) => Ok(Value::Str(buf)),
+                        Err(e) => err(format!("{}: cannot read standard input: {}", line, e)),
+                    };
+                }
                 _ => {}
             }
         }

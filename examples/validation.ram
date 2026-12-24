@@ -1,0 +1,19 @@
+// Check text with is_int / is_float before converting; read_all reads the rest of stdin.
+dhruva inputs = ["42", " -7 ", "3.5", "1e3", "abc", ""]
+cara i = 0
+yavat i < maap(inputs) {
+    dhruva s = inputs[i]
+    yadi purnanka_asti(s) {
+        likh_pankti("int   [", s, "] -> ", purnanka_kuru(s) + 1)
+    } anyatha yadi dashamsha_asti(s) {
+        likh_pankti("float [", s, "] -> ", dashamsha_kuru(s) * 2.0)
+    } anyatha {
+        likh_pankti("bad   [", s, "]")
+    }
+    i += 1
+}
+
+likh_pankti("big int ok? ", purnanka_asti("99999999999999999999"), ", big float ok? ", dashamsha_asti("99999999999999999999"))
+
+dhruva rest = patha_sarvam()
+yadi rest != "" { likh_pankti("stdin: [", rest, "]") }
