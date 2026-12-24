@@ -2946,6 +2946,22 @@ fn pattern_examples_match_in_both_modes() {
 }
 
 #[test]
+fn literal_pattern_examples_match_in_both_modes() {
+    let expected = "zero minus-one big int\nagree agree word\ntrue false pair-zero pair\ntrue false true true\n";
+    for name in ["literals.ram", "literals_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, expected, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("literals_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, expected, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
 fn enum_match_edges_match_in_both_modes() {
     let src = r#"varga result {
     ok(purnanka)
@@ -3384,6 +3400,148 @@ fn match_guard_and_or_pattern_errors_are_rejected_in_both_modes() {
             err
         );
         let (cok, _, cerr) = check_src(&format!("guard_or_c_{}", name), src);
+        assert!(!cok, "checker accepted `{}`", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for `{}` was: {}",
+            name,
+            cerr
+        );
+    }
+}
+
+#[test]
+fn literal_payload_patterns_work_in_both_modes() {
+    let src = r#"varga token {
+    num(purnanka)
+    dec(dashamsha)
+    flag(tarka)
+    word(vakya)
+    pair(purnanka, vakya)
+}
+
+kriya describe(t: token) -> vakya {
+    phala milana t {
+        num(0) => "zero"
+        num(-1) => "minus-one"
+        num(n) if n > 100 => "big"
+        num(_) => "int"
+        dec(-1.5) => "minus-half"
+        dec(1.5) => "one-half"
+        dec(_) => "float"
+        flag(satya) => "true"
+        flag(asatya) => "false"
+        flag(_) => "bool"
+        word("ok") | word("yes") => "agree"
+        word(_) => "word"
+        pair(0, "zero") => "pair-zero"
+        pair(_, _) => "pair"
+    }
+}
+
+likh_pankti(describe(token.num(0)), " ", describe(token.num(-1)), " ", describe(token.num(200)), " ", describe(token.num(5)))
+likh_pankti(describe(token.dec(-1.5)), " ", describe(token.dec(1.5)), " ", describe(token.dec(2.0)), " ", describe(token.flag(satya)), " ", describe(token.flag(asatya)))
+likh_pankti(describe(token.word("ok")), " ", describe(token.word("yes")), " ", describe(token.word("no")))
+likh_pankti(describe(token.pair(0, "zero")), " ", describe(token.pair(1, "zero")), " ", describe(token.pair(0, "x")))
+"#;
+    let expected = "zero minus-one big int\nminus-half one-half float true false\nagree agree word\npair-zero pair pair\n";
+    let (ok, out, err) = run_src("literal_patterns", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("literal_patterns", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn enum_equality_works_in_both_modes() {
+    let src = r#"varga shape {
+    bindu
+    vritta(dashamsha)
+    ayata(purnanka, purnanka)
+    label(vakya)
+    flag(tarka)
+}
+
+dhruva a = shape.vritta(2.5)
+dhruva b = shape.vritta(2.5)
+dhruva c = shape.vritta(3.0)
+likh_pankti(a == b, " ", a != b, " ", a == c, " ", a != c, " ", shape.bindu == shape.bindu, " ", shape.bindu != shape.bindu)
+likh_pankti(shape.ayata(2, 3) == shape.ayata(2, 3), " ", shape.ayata(2, 3) == shape.ayata(2, 4))
+likh_pankti(shape.label("x") == shape.label("x"), " ", shape.label("x") == shape.label("y"), " ", shape.flag(satya) == shape.flag(satya), " ", shape.flag(satya) == shape.flag(asatya))
+likh_pankti(shape.vritta(-0.0) == shape.vritta(0.0), " ", shape.vritta(1.0) != shape.vritta(1.0))
+"#;
+    let expected =
+        "true false false true true false\ntrue false\ntrue false true false\ntrue false\n";
+    let (ok, out, err) = run_src("enum_equality", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("enum_equality", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn literal_pattern_and_enum_equality_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 9] = [
+        (
+            "literal_type_mismatch",
+            "varga A { x(purnanka) }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(\"s\") => 1, _ => 2 })\n",
+            "pattern `A.x` field 1 has type Int, found Str literal",
+        ),
+        (
+            "literal_not_exhaustive",
+            "varga A { x(purnanka), y }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(0) => 1, y => 2 })\n",
+            "non-exhaustive `match`: missing `A.x` (literal patterns do not count toward coverage; add a binding or `_` arm)",
+        ),
+        (
+            "bool_literals_not_exhaustive",
+            "varga A { flag(tarka) }\ndhruva a = A.flag(satya)\nlikh_pankti(milana a { flag(satya) => 1, flag(asatya) => 2 })\n",
+            "non-exhaustive `match`: missing `A.flag` (literal patterns do not count toward coverage; add a binding or `_` arm)",
+        ),
+        (
+            "unreachable_literal_after_binding",
+            "varga A { x(purnanka), y }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(n) => n, x(0) => 2, y => 3 })\n",
+            "unreachable match arm: variant `A.x` is already covered",
+        ),
+        (
+            "or_duplicate_literal",
+            "varga A { x(purnanka), y }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(0) | x(0) => 1, x(_) => 2, y => 3 })\n",
+            "unreachable pattern alternative: variant `A.x` appears twice",
+        ),
+        (
+            "or_literal_after_irrefutable",
+            "varga A { x(purnanka), y }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(_) | x(0) => 1, y => 3 })\n",
+            "unreachable pattern alternative: variant `A.x` is already covered by an earlier alternative",
+        ),
+        (
+            "enum_eq_different_types",
+            "varga A { x }\nvarga B { x }\nlikh_pankti(A.x == B.x)\n",
+            "cannot apply `==` to A and B",
+        ),
+        (
+            "enum_eq_scalar",
+            "varga A { x }\nlikh_pankti(A.x == 1)\n",
+            "cannot apply `==` to A and Int",
+        ),
+        (
+            "enum_ordering",
+            "varga A { x }\nlikh_pankti(A.x < A.x)\n",
+            "cannot apply `<` to A and A",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("lit_eq_i_{}", name), src);
+        assert!(!ok, "interpreter accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for `{}` was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("lit_eq_c_{}", name), src);
         assert!(!cok, "checker accepted `{}`", name);
         assert!(
             cerr.contains(needle),

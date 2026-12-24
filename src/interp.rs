@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::builtins;
-use crate::match_check::{check_match, VariantShape};
+use crate::match_check::{check_match, FieldKind, VariantShape};
 
 /// Heap array value. Arrays are reference values: assigning or passing an array
 /// shares the same underlying storage (like a handle), while the binding itself
@@ -529,7 +529,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                         .iter()
                         .map(|v| VariantShape {
                             name: &v.name,
-                            arity: v.fields.len(),
+                            fields: v.fields.iter().map(enum_field_kind).collect(),
                         })
                         .collect();
                     check_match(en, &shapes, arms, *line)?;
@@ -539,15 +539,17 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     if let (
                         Some(en),
                         Pattern::Variant {
-                            variant, bindings, ..
+                            variant, fields, ..
                         },
                     ) = (&enum_name, &arm.pattern)
                     {
                         if let Some(vd) =
                             self.enums[en].variants.iter().find(|v| &v.name == variant)
                         {
-                            for (i, b) in bindings.iter().enumerate() {
-                                if let (Some(name), Some(fty)) = (b, vd.fields.get(i)) {
+                            for (i, fp) in fields.iter().enumerate() {
+                                if let (PayloadPattern::Binding(name), Some(fty)) =
+                                    (fp, vd.fields.get(i))
+                                {
                                     env.last_mut().unwrap().insert(name.clone(), fty.clone());
                                 }
                             }
@@ -1315,7 +1317,7 @@ impl<'a> Interp<'a> {
                     .iter()
                     .map(|v| VariantShape {
                         name: &v.name,
-                        arity: v.fields.len(),
+                        fields: v.fields.iter().map(enum_field_kind).collect(),
                     })
                     .collect();
                 if let Err(e) = check_match(&ev.name, &shapes, arms, *line) {
@@ -1323,38 +1325,7 @@ impl<'a> Interp<'a> {
                 }
                 for arm in arms {
                     let mut bound: Vec<(String, Value, Type)> = Vec::new();
-                    let matched = match &arm.pattern {
-                        Pattern::Wildcard { .. } => true,
-                        Pattern::Variant {
-                            variant, bindings, ..
-                        } => {
-                            if &ev.variant == variant {
-                                let vd = ed
-                                    .variants
-                                    .iter()
-                                    .find(|v| &v.name == variant)
-                                    .expect("validated variant");
-                                for (i, b) in bindings.iter().enumerate() {
-                                    if let Some(name) = b {
-                                        bound.push((
-                                            name.clone(),
-                                            ev.fields[i].clone(),
-                                            vd.fields[i].clone(),
-                                        ));
-                                    }
-                                }
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        Pattern::Or { alternatives, .. } => {
-                            alternatives.iter().any(|alt| match alt {
-                                Pattern::Variant { variant, .. } => &ev.variant == variant,
-                                _ => false,
-                            })
-                        }
-                    };
+                    let matched = match_enum_pattern(&arm.pattern, &ev, ed, &mut bound);
                     if matched {
                         let mut scope = Scope::new();
                         for (name, val, ty) in bound {
@@ -3127,6 +3098,93 @@ fn type_error<T>(op: BinOp, l: &Value, r: &Value, line: usize) -> Result<T, Eval
     ))
 }
 
+fn enum_field_kind(t: &Type) -> FieldKind {
+    match t {
+        Type::Int => FieldKind::Int,
+        Type::Float => FieldKind::Float,
+        Type::Bool => FieldKind::Bool,
+        Type::Str => FieldKind::Str,
+        _ => unreachable!("enum payloads are validated as scalar types"),
+    }
+}
+
+fn match_enum_pattern(
+    pattern: &Pattern,
+    ev: &EnumVal,
+    ed: &EnumDef,
+    bound: &mut Vec<(String, Value, Type)>,
+) -> bool {
+    match pattern {
+        Pattern::Wildcard { .. } => true,
+        Pattern::Variant {
+            variant, fields, ..
+        } => {
+            if &ev.variant != variant {
+                return false;
+            }
+            let vd = ed
+                .variants
+                .iter()
+                .find(|v| &v.name == variant)
+                .expect("validated variant");
+            let before = bound.len();
+            for (i, fp) in fields.iter().enumerate() {
+                let val = &ev.fields[i];
+                match fp {
+                    PayloadPattern::Wildcard => {}
+                    PayloadPattern::Binding(name) => {
+                        bound.push((name.clone(), val.clone(), vd.fields[i].clone()));
+                    }
+                    PayloadPattern::Int(n) => {
+                        if !matches!(val, Value::Int(x) if x == n) {
+                            bound.truncate(before);
+                            return false;
+                        }
+                    }
+                    PayloadPattern::Float(f) => {
+                        if !matches!(val, Value::Float(x) if x == f) {
+                            bound.truncate(before);
+                            return false;
+                        }
+                    }
+                    PayloadPattern::Bool(b) => {
+                        if !matches!(val, Value::Bool(x) if x == b) {
+                            bound.truncate(before);
+                            return false;
+                        }
+                    }
+                    PayloadPattern::Str(s) => {
+                        if !matches!(val, Value::Str(x) if x == s) {
+                            bound.truncate(before);
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        }
+        Pattern::Or { alternatives, .. } => alternatives
+            .iter()
+            .any(|alt| match_enum_pattern(alt, ev, ed, bound)),
+    }
+}
+
+fn enum_values_equal(a: &EnumVal, b: &EnumVal) -> bool {
+    if a.name != b.name || a.variant != b.variant || a.fields.len() != b.fields.len() {
+        return false;
+    }
+    a.fields
+        .iter()
+        .zip(b.fields.iter())
+        .all(|(x, y)| match (x, y) {
+            (Value::Int(x), Value::Int(y)) => x == y,
+            (Value::Float(x), Value::Float(y)) => x == y,
+            (Value::Bool(x), Value::Bool(y)) => x == y,
+            (Value::Str(x), Value::Str(y)) => x == y,
+            _ => false,
+        })
+}
+
 fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
     use BinOp::*;
     use Value::*;
@@ -3196,6 +3254,17 @@ fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
                 And | Or => return type_error(op, &l, &r, line),
             };
             return Ok(res);
+        }
+        (Enum(a), Enum(b)) => {
+            if a.name != b.name {
+                return type_error(op, &l, &r, line);
+            }
+            let equal = enum_values_equal(a, b);
+            return match op {
+                Eq => Ok(Bool(equal)),
+                Ne => Ok(Bool(!equal)),
+                _ => type_error(op, &l, &r, line),
+            };
         }
         _ => {}
     }

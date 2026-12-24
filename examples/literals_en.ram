@@ -1,0 +1,30 @@
+// Literal payload patterns and enum equality.
+enum Thing {
+    Nothing
+    Number(Int)
+    Text(Str)
+    Flag(Bool)
+    Pair(Int, Str)
+}
+
+fn describe(t: Thing) -> Str {
+    return match t {
+        Number(0) => "zero"
+        Number(-1) => "minus-one"
+        Number(n) if n > 100 => "big"
+        Number(_) => "int"
+        Text("ok") | Text("yes") => "agree"
+        Text(_) => "word"
+        Flag(true) => "true"
+        Flag(false) => "false"
+        Flag(_) => "bool"
+        Pair(0, "zero") => "pair-zero"
+        Pair(_, _) => "pair"
+        Nothing => "zero-unit"
+    }
+}
+
+println(describe(Thing.Number(0)), " ", describe(Thing.Number(-1)), " ", describe(Thing.Number(200)), " ", describe(Thing.Number(5)))
+println(describe(Thing.Text("ok")), " ", describe(Thing.Text("yes")), " ", describe(Thing.Text("no")))
+println(describe(Thing.Flag(true)), " ", describe(Thing.Flag(false)), " ", describe(Thing.Pair(0, "zero")), " ", describe(Thing.Pair(1, "zero")))
+println(Thing.Number(2) == Thing.Number(2), " ", Thing.Number(2) == Thing.Number(3), " ", Thing.Text("ok") != Thing.Text("no"), " ", Thing.Nothing == Thing.Nothing)

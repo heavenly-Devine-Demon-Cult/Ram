@@ -918,12 +918,11 @@ impl Parser {
         } else {
             (None, name)
         };
-        let mut bindings = Vec::new();
+        let mut fields = Vec::new();
         if self.eat(&Tok::LParen) {
             if !self.is(&Tok::RParen) {
                 loop {
-                    let b = self.expect_ident("pattern binding name or `_`")?;
-                    bindings.push(if b == "_" { None } else { Some(b) });
+                    fields.push(self.parse_payload_pattern()?);
                     if self.eat(&Tok::Comma) {
                         if self.is(&Tok::RParen) {
                             break; // trailing comma allowed
@@ -938,9 +937,63 @@ impl Parser {
         Ok(Pattern::Variant {
             enum_name,
             variant,
-            bindings,
+            fields,
             line: t.line,
         })
+    }
+
+    fn parse_payload_pattern(&mut self) -> Result<PayloadPattern, String> {
+        let t = self.peek().clone();
+        match &t.kind {
+            Tok::Ident(s) => {
+                let s = s.clone();
+                self.advance();
+                if s == "_" {
+                    Ok(PayloadPattern::Wildcard)
+                } else {
+                    Ok(PayloadPattern::Binding(s))
+                }
+            }
+            Tok::Int(n) => {
+                let n = *n;
+                self.advance();
+                Ok(PayloadPattern::Int(n))
+            }
+            Tok::Float(f) => {
+                let f = *f;
+                self.advance();
+                Ok(PayloadPattern::Float(f))
+            }
+            Tok::Str(s) => {
+                let s = s.clone();
+                self.advance();
+                Ok(PayloadPattern::Str(s))
+            }
+            Tok::True => {
+                self.advance();
+                Ok(PayloadPattern::Bool(true))
+            }
+            Tok::False => {
+                self.advance();
+                Ok(PayloadPattern::Bool(false))
+            }
+            Tok::Minus => {
+                self.advance();
+                let nt = self.peek().clone();
+                match nt.kind {
+                    Tok::Int(n) => {
+                        self.advance();
+                        Ok(PayloadPattern::Int(n.wrapping_neg()))
+                    }
+                    Tok::Float(f) => {
+                        self.advance();
+                        Ok(PayloadPattern::Float(-f))
+                    }
+                    _ => self.err("expected a number after `-` in a pattern literal"),
+                }
+            }
+            _ => self.err("expected a pattern payload: `_`, a binding name, or a literal"),
+        }
     }
 
     fn parse_match_expr(&mut self, line: usize) -> Result<Expr, String> {

@@ -1,0 +1,30 @@
+// Literal payload patterns and enum equality.
+varga vastu {
+    shun
+    sankhya(purnanka)
+    shabda(vakya)
+    tarka_phala(tarka)
+    yugma(purnanka, vakya)
+}
+
+kriya varnana(v: vastu) -> vakya {
+    phala milana v {
+        sankhya(0) => "zero"
+        sankhya(-1) => "minus-one"
+        sankhya(n) yadi n > 100 => "big"
+        sankhya(_) => "int"
+        shabda("ok") | shabda("yes") => "agree"
+        shabda(_) => "word"
+        tarka_phala(satya) => "true"
+        tarka_phala(asatya) => "false"
+        tarka_phala(_) => "bool"
+        yugma(0, "zero") => "pair-zero"
+        yugma(_, _) => "pair"
+        shun => "zero-unit"
+    }
+}
+
+likh_pankti(varnana(vastu.sankhya(0)), " ", varnana(vastu.sankhya(-1)), " ", varnana(vastu.sankhya(200)), " ", varnana(vastu.sankhya(5)))
+likh_pankti(varnana(vastu.shabda("ok")), " ", varnana(vastu.shabda("yes")), " ", varnana(vastu.shabda("no")))
+likh_pankti(varnana(vastu.tarka_phala(satya)), " ", varnana(vastu.tarka_phala(asatya)), " ", varnana(vastu.yugma(0, "zero")), " ", varnana(vastu.yugma(1, "zero")))
+likh_pankti(vastu.sankhya(2) == vastu.sankhya(2), " ", vastu.sankhya(2) == vastu.sankhya(3), " ", vastu.shabda("ok") != vastu.shabda("no"), " ", vastu.shun == vastu.shun)

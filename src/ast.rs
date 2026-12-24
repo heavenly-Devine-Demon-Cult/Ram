@@ -32,17 +32,30 @@ pub struct EnumDef {
     pub line: usize,
 }
 
+/// One payload field in a variant pattern.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PayloadPattern {
+    /// `_` ignores the payload value.
+    Wildcard,
+    /// A binding name such as `n`.
+    Binding(String),
+    /// Literal payload patterns such as `0`, `"ok"`, `true` or `-1.5`.
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+}
+
 /// A pattern in a `match` / `milana` arm.
 #[derive(Debug, Clone)]
 pub enum Pattern {
     /// `_` matches any enum value and binds nothing.
     Wildcard { line: usize },
-    /// `Variant`, `Variant(a, b)`, `Enum.Variant` or `Enum.Variant(a, b)`.
-    /// `None` in `bindings` is a `_` placeholder for an ignored payload value.
+    /// `Variant`, `Variant(a, 0)`, `Enum.Variant` or `Enum.Variant(a, "ok")`.
     Variant {
         enum_name: Option<String>,
         variant: String,
-        bindings: Vec<Option<String>>,
+        fields: Vec<PayloadPattern>,
         line: usize,
     },
     /// Alternatives separated by `|`: `A.x | A.y`.
