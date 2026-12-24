@@ -1,0 +1,10 @@
+// Importing another RAM source file; paths resolve relative to this file.
+import "lib/shapes.ram"
+
+let kendra = bindu(0, 0)
+let sthana = bindu(3, 4)
+
+println("kendra = ", kendra)
+println("sthana = ", sthana)
+println("duri = ", duri(kendra, sthana))
+println("names = ", join(namavali(), " | "))

@@ -7,7 +7,7 @@ capabilities. Sanskrit is its native linguistic foundation, English keywords are
 first-class, and both produce exactly the same semantics. The implementation is written
 in Rust and ships with a tree-walking interpreter and a native C backend.
 
-> **Status: Milestone 3 in progress — string builtins (`split`, `join`, `trim`, `contains`, `replace`, `index_of`), command-line arguments, standard input, file read/write, scalar↔string conversions and `exit` are now live, on top of arrays, structs, slicing and IAST input.**
+> **Status: Milestone 3 in progress — modules (`import`/`agama`), string builtins (`split`, `join`, `trim`, `contains`, `replace`, `index_of`), command-line arguments, standard input, file read/write, scalar↔string conversions and `exit` are now live, on top of arrays, structs, slicing and IAST input.**
 > Everything described under "Language at a glance" is implemented and covered by tests.
 > See "Roadmap" for what is not there yet.
 >
@@ -31,6 +31,7 @@ cargo build --release
 ./target/release/ram run examples/slices.ram
 ./target/release/ram run examples/io.ram
 ./target/release/ram run examples/strings.ram
+./target/release/ram run examples/modules.ram
 
 # Arguments after the file reach the program through args()/yukti()
 ./target/release/ram run examples/io.ram /tmp/ram_out.txt
@@ -134,6 +135,14 @@ Supplementary spellings also work: IAST with diacritics (`kriyā`, `yāvat`, `ph
   required on function parameters (native mode requires annotations on every parameter).
 - **Functions:** `kriya` / `fn`, recursion, top-level definitions (callable before their
   definition), expression tail returns, array parameters and return types.
+- **Modules (Milestone 3):** `import "path.ram"` / `agama "path.ram"` at the top level.
+  Paths are resolved relative to the directory of the importing file. The imported file is
+  spliced in at the import statement: its top-level statements run there and its
+  functions/structs are available program-wide (duplicate top-level definitions are
+  rejected). Each canonical file is included at most once per program, so diamond and
+  repeated imports are safe; import cycles are reported with the chain of files.
+  `import` is rejected inside functions/blocks (`examples/modules.ram`,
+  `examples/modules_en.ram`, `examples/lib/shapes.ram`).
 - **Control flow:** `yadi`/`if` … `anyatha`/`else` (usable as statements *or* expressions,
   including `else if`), `yavat`/`while`, `prati … madhye`/`for … in` over `a..b` integer
   ranges **or arrays**, `viram`/`break`, `punah`/`continue`, `phala`/`return`.
@@ -179,6 +188,7 @@ separate classical words from modern technical usage.
 |---|---|---|---|---|---|
 | `fn` | `kriya` | kriyā | क्रिया | action, doing, verb (√kṛ) | ModernExtension |
 | `struct` | `rachana` | racanā | रचना | arrangement, construction, composition (√rac) | ModernExtension |
+| `import` | `agama` | āgama | आगम | arrival, coming in, source (ā-√gam) | ModernExtension |
 | `let` | `dhruva` | dhruva | ध्रुव | fixed, firm, constant (Pole Star) | ModernExtension |
 | `let mut` | `cara` | cara | चर | moving, movable, variable | ModernExtension |
 | `if` | `yadi` | yadi | यदि | if (conditional particle) | Classical |
@@ -242,7 +252,7 @@ exact code points (no NFC normalization yet).
 ## Architecture
 
 ```
-source (.ram)
+source (.ram) + imported files (resolved by the loader)
    │
    ▼
 lexer  ──►  lexicon table (English • Sanskrit ASCII • IAST • Devanagari)
@@ -266,6 +276,7 @@ Source layout:
 | `src/lexicon.rs` | bilingual keyword lexicon (with glosses and tiers) |
 | `src/builtins.rs` | bilingual builtin table |
 | `src/lexer.rs` | Unicode-aware lexer, Devanagari digits/identifiers |
+| `src/loader.rs` | reads the entry file and expands `import`/`agama` (relative paths, import-once, cycle detection) |
 | `src/ast.rs` | language-neutral AST |
 | `src/parser.rs` | recursive-descent parser |
 | `src/interp.rs` | tree-walking interpreter with static-rule parity checks |
@@ -320,8 +331,18 @@ Source layout:
   interpolation, character/case conversion, padding, or Unicode whitespace trimming
   (`trim`/`shodhay` strips ASCII whitespace only); `join` accepts only `[Str]`; `split`
   always returns `[Str]`; `replace`/`index_of` search by exact byte substring (valid UTF-8
-  matches at code-point boundaries). `fmt`/interpolation, closures, modules/imports,
-  generics/enums, pattern matching and the wider standard library are not implemented yet.
+  matches at code-point boundaries).
+- Module limitations: imports are compile-time file inclusions into one global namespace
+  (no package names, selective imports, aliases, or per-module privacy); only top-level
+  `import` is allowed; paths are relative to the importing file (no search paths or
+  environment); every imported file is parsed as RAM; each file loads once even if
+  imported from several places; semantic errors raised by the interpreter or C backend
+  for code from an imported file report the line number without the imported file's name
+  (load-time syntax errors do include the full path).
+- Not implemented yet: `fmt`/interpolation, closures, enums + pattern matching,
+  option/result error handling, generics/interfaces, labelled loops, nested arrays in
+  native mode, and the wider standard library (`ganita` math, `vakya` text, `patha` I/O
+  modules).
 - I/O limitations: `read_line` returns `""` both for an empty line and at end of input
   (there is no EOF test or `Option`/`Result` yet); `read_file`/`write_file` work on whole
   UTF-8 text files only (no append, binary, line iteration, or streams); reading a file
@@ -429,6 +450,14 @@ Source layout:
   substring tests, replacement (including empty `old`), code-point `index_of` (including
   missing and empty cases) and joining an empty array.
 - String builtin edge cases and type/arity errors in interpreter and static checker.
+- Modules: Romanized Sanskrit and pure English examples (`modules.ram`, `modules_en.ram`)
+  importing `lib/shapes.ram` match in both modes — imported structs, functions, arrays of
+  strings, and `join`/`vibhaj` over imported data.
+- Imports: nested relative imports (`lib/b.ram` importing `c.ram`), import-once when two
+  files import the same module (top-level side effect runs once), all four keyword
+  spellings (`import`, `agama`, `āgama`, `आगम`), and interpreter/native parity.
+- Import errors in interpreter and checker: missing file, non-string import path, import
+  cycle (with chain), import inside a function body, duplicate definition across files.
 
 ---
 
@@ -441,9 +470,10 @@ Source layout:
   labelled loops, nested arrays in native mode, standard library modules (`ganita` math,
   `vakya` text, `patha` I/O).
 - **Milestone 3 — I/O and language depth:** ~~command-line args, stdin line input, file
-  read/write, scalar↔string conversions, `exit`~~ (done); next: modules/imports, enums +
-  pattern matching, option/result error handling, closures, generics or interfaces, line
-  iteration and append mode, `fmt` and string methods.
+  read/write, scalar↔string conversions, `exit`, modules/imports (`import`/`agama` with
+  relative paths, import-once, cycle detection)~~ (done); next: enums + pattern matching,
+  option/result error handling, closures, generics or interfaces, line iteration and
+  append mode, `fmt` and string methods.
 - **Milestone 4 — systems:** ownership/move semantics, references/borrowing, memory
   management (arena/RC/GC decision), FFI, `unsafe` boundary.
 - **Milestone 5 — performance & portability:** LLVM backend option, cross-compilation

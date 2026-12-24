@@ -64,6 +64,15 @@ pub const KEYWORDS: &[KeywordEntry] = &[
         tier: Tier::ModernExtension,
     },
     KeywordEntry {
+        tok: Tok::Import,
+        english: "import",
+        sanskrit_ascii: "agama",
+        sanskrit_iast: "āgama",
+        sanskrit_devanagari: "आगम",
+        gloss: "arrival, coming in, source (ā-√gam); importing another source file is a modern technical extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
         tok: Tok::Let,
         english: "let",
         sanskrit_ascii: "",
@@ -281,6 +290,10 @@ mod tests {
         assert_eq!(lookup("let"), Some(Tok::Let));
         assert_eq!(lookup("dhruva"), Some(Tok::Dhruva));
         assert_eq!(lookup("cara"), Some(Tok::Cara));
+        assert_eq!(lookup("import"), Some(Tok::Import));
+        assert_eq!(lookup("agama"), lookup("import"));
+        assert_eq!(lookup("āgama"), lookup("import"));
+        assert_eq!(lookup("आगम"), lookup("import"));
         assert_eq!(lookup("not_a_keyword"), None);
     }
 }

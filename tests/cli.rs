@@ -1457,3 +1457,131 @@ fn string_builtin_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
+
+// ---- Modules: import / agama ----
+
+const MODULES_OUT: &str = "kendra = Bindu { x: 0, y: 0 }\nsthana = Bindu { x: 3, y: 4 }\nduri = 7\nnames = shunya | eka | dvi\n";
+
+#[test]
+fn module_examples_sanskrit_and_english_match_in_both_modes() {
+    for name in ["modules.ram", "modules_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, MODULES_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("modules_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, MODULES_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn nested_imports_relative_paths_and_import_once() {
+    let dir = workdir("modules_nested");
+    fs::create_dir_all(dir.join("lib")).unwrap();
+    fs::write(
+        dir.join("lib/c.ram"),
+        "likh_pankti(\"loading c\")\nkriya cval() -> purnanka { 10 }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lib/b.ram"),
+        "agama \"c.ram\"\nkriya bval() -> purnanka { cval() + 5 }\n",
+    )
+    .unwrap();
+    let main = dir.join("main.ram");
+    fs::write(
+        &main,
+        "agama \"lib/b.ram\"\nimport \"lib/c.ram\"\nlikh_pankti(cval(), \" \", bval())\n",
+    )
+    .unwrap();
+    let expected = "loading c\n10 15\n";
+    let (ok, out, err) = run_file(&main);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some(exe) = build_exe("modules_nested", &main) {
+        let (code, nout, nerr) = run_io(Command::new(&exe), None);
+        assert_eq!(code, Some(0), "native stderr: {}", nerr);
+        assert_eq!(nout, expected);
+    }
+}
+
+#[test]
+fn import_keyword_spellings_work_in_both_modes() {
+    let dir = workdir("modules_spellings");
+    fs::write(
+        dir.join("lib.ram"),
+        "kriya vriddhi(n: purnanka) -> purnanka { n + 1 }\n",
+    )
+    .unwrap();
+    let main = dir.join("main.ram");
+    for (i, kw) in ["import", "agama", "āgama", "आगम"].iter().enumerate() {
+        fs::write(
+            &main,
+            format!("{kw} \"lib.ram\"\nlikh_pankti(vriddhi(4))\n"),
+        )
+        .unwrap();
+        let (ok, out, err) = run_file(&main);
+        assert!(ok, "{} failed: {}", kw, err);
+        assert_eq!(out, "5\n");
+        if let Some(exe) = build_exe(&format!("modules_spelling_{}", i), &main) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "{} native stderr: {}", kw, nerr);
+            assert_eq!(nout, "5\n");
+        }
+    }
+}
+
+#[test]
+fn import_errors_are_reported_in_both_modes() {
+    let dir = workdir("modules_err");
+    fs::write(dir.join("lib.ram"), "kriya libfn() -> purnanka { 1 }\n").unwrap();
+    fs::write(dir.join("x.ram"), "agama \"y.ram\"\n").unwrap();
+    fs::write(dir.join("y.ram"), "agama \"x.ram\"\n").unwrap();
+    fs::write(dir.join("dup_lib.ram"), "kriya dup() -> purnanka { 1 }\n").unwrap();
+    let cases: [(&str, &str, &str); 5] = [
+        (
+            "missing.ram",
+            "import \"nope.ram\"\nlikh_pankti(\"unreachable\")\n",
+            "cannot import `nope.ram`",
+        ),
+        (
+            "syntax.ram",
+            "import 5\n",
+            "expected a string literal path after `import`/`agama`",
+        ),
+        ("cycle.ram", "agama \"x.ram\"\n", "import cycle"),
+        (
+            "nested.ram",
+            "kriya f() -> purnanka {\n    import \"lib.ram\"\n    1\n}\nlikh_pankti(f())\n",
+            "import is only allowed at the top level",
+        ),
+        (
+            "duplicate.ram",
+            "import \"dup_lib.ram\"\nkriya dup() -> purnanka { 1 }\nlikh_pankti(\"unreachable\")\n",
+            "duplicate function `dup`",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let file = dir.join(name);
+        fs::write(&file, src).unwrap();
+        let (ok, _, err) = run_file(&file);
+        assert!(!ok, "interpreter accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_file(&file);
+        assert!(!cok, "checker accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}

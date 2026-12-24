@@ -346,6 +346,10 @@ impl<'a> Interp<'a> {
                 self.declare(name.clone(), v, *mutable, bind_ty, *line)
             }
             Stmt::Fn(_) => Ok(()), // hoisted already
+            Stmt::Import { line, .. } => err(format!(
+                "{}: import is only allowed at the top level",
+                line
+            )),
             Stmt::StructDef(sd) => err(format!(
                 "{}: nested struct definition `{}` is not supported (define structs at the top level)",
                 sd.line, sd.name

@@ -817,7 +817,7 @@ fn stmts_have_return(stmts: &[Stmt]) -> bool {
 fn stmt_has_return(s: &Stmt) -> bool {
     match s {
         Stmt::Return(_) => true,
-        Stmt::Fn(_) | Stmt::StructDef(_) => false,
+        Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::Import { .. } => false,
         Stmt::Let { value, .. } => expr_has_return(value),
         Stmt::Expr { expr, .. } => expr_has_return(expr),
         Stmt::While { cond, body, .. } => expr_has_return(cond) || stmts_have_return(body),
@@ -1291,6 +1291,10 @@ impl Cg {
             Stmt::Fn(f) => Err(format!(
                 "{}: nested function `{}` is not supported yet (define functions at the top level)",
                 f.line, f.name
+            )),
+            Stmt::Import { line, .. } => Err(format!(
+                "{}: import is only allowed at the top level",
+                line
             )),
             Stmt::StructDef(sd) => Err(format!(
                 "{}: nested struct definition `{}` is not supported (define structs at the top level)",

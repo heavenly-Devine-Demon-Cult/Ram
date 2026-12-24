@@ -157,6 +157,26 @@ impl Parser {
                 self.advance();
                 self.parse_struct_def(t.line).map(Stmt::StructDef)
             }
+            Tok::Import => {
+                self.advance();
+                let next = self.peek().clone();
+                let path = match next.kind {
+                    Tok::Str(s) => {
+                        self.advance();
+                        s
+                    }
+                    _ => {
+                        return Err(format!(
+                        "{}:{}: expected a string literal path after `import`/`agama`, found {}",
+                        next.line,
+                        next.col,
+                        describe(&next.kind)
+                    ))
+                    }
+                };
+                self.stmt_end()?;
+                Ok(Stmt::Import { path, line: t.line })
+            }
             Tok::Let => {
                 self.advance();
                 let mutable = self.eat(&Tok::Mut);

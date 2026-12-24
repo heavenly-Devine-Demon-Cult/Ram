@@ -53,6 +53,12 @@ pub enum Stmt {
     },
     Fn(FnDef),
     StructDef(StructDef),
+    /// `import "path.ram"` / `agama "path.ram"`. Resolved by the file loader;
+    /// only valid at the top level.
+    Import {
+        path: String,
+        line: usize,
+    },
     Expr {
         expr: Expr,
         semi: bool,

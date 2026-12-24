@@ -1,0 +1,10 @@
+// Importing another RAM source file; paths resolve relative to this file.
+agama "lib/shapes.ram"
+
+dhruva kendra = bindu(0, 0)
+dhruva sthana = bindu(3, 4)
+
+likh_pankti("kendra = ", kendra)
+likh_pankti("sthana = ", sthana)
+likh_pankti("duri = ", duri(kendra, sthana))
+likh_pankti("names = ", sanyojay(namavali(), " | "))

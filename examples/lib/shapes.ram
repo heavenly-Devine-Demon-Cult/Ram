@@ -1,0 +1,20 @@
+// A small library imported by examples/modules.ram and examples/modules_en.ram.
+// Imported files are ordinary RAM files; definitions are shared with the importer.
+
+rachana Bindu {
+    x: purnanka,
+    y: purnanka,
+}
+
+kriya bindu(x: purnanka, y: purnanka) -> Bindu {
+    Bindu { x: x, y: y }
+}
+
+// Manhattan distance between two points.
+kriya duri(a: Bindu, b: Bindu) -> purnanka {
+    shuddha(a.x - b.x) + shuddha(a.y - b.y)
+}
+
+kriya namavali() -> [vakya] {
+    vibhaj("shunya,eka,dvi", ",")
+}

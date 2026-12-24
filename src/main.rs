@@ -15,6 +15,7 @@ mod codegen;
 mod interp;
 mod lexer;
 mod lexicon;
+mod loader;
 mod parser;
 mod token;
 
@@ -43,12 +44,6 @@ BUILD OPTIONS:
     );
 }
 
-fn parse_file(path: &str) -> Result<Vec<ast::Stmt>, String> {
-    let src = fs::read_to_string(path).map_err(|e| format!("cannot read `{}`: {}", path, e))?;
-    let toks = lexer::lex(&src).map_err(|e| format!("{}:{}", path, e))?;
-    parser::parse(toks).map_err(|e| format!("{}:{}", path, e))
-}
-
 fn die(msg: &str) -> ! {
     eprintln!("error: {}", msg);
     std::process::exit(1);
@@ -69,7 +64,7 @@ fn main() {
             if args.len() < 3 {
                 die("usage: ram run <file.ram> [args...]");
             }
-            let prog = parse_file(&args[2]).unwrap_or_else(|e| die(&e));
+            let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
             if let Err(e) = interp::run(&prog, &args[3..]) {
                 die(&e);
             }
@@ -78,7 +73,7 @@ fn main() {
             if args.len() != 3 {
                 die("usage: ram check <file.ram>");
             }
-            let prog = parse_file(&args[2]).unwrap_or_else(|e| die(&e));
+            let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
             codegen::generate(&prog).unwrap_or_else(|e| die(&e));
             println!("ok: {}", args[2]);
         }
@@ -86,7 +81,7 @@ fn main() {
             if args.len() != 3 {
                 die("usage: ram emit-c <file.ram>");
             }
-            let prog = parse_file(&args[2]).unwrap_or_else(|e| die(&e));
+            let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
             let c = codegen::generate(&prog).unwrap_or_else(|e| die(&e));
             print!("{}", c);
         }
@@ -114,7 +109,7 @@ fn main() {
                     other => die(&format!("unknown build option `{}`", other)),
                 }
             }
-            let prog = parse_file(&input).unwrap_or_else(|e| die(&e));
+            let prog = loader::load_program(&input).unwrap_or_else(|e| die(&e));
             let c_code = codegen::generate(&prog).unwrap_or_else(|e| die(&e));
 
             let in_path = Path::new(&input);
