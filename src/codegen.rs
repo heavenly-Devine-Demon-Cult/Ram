@@ -1106,7 +1106,7 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
         structs,
         struct_order,
         scopes: Vec::new(),
-        loop_depth: 0,
+        loop_stack: Vec::new(),
         fn_ret: None,
         tmp: 0,
     };
@@ -1118,9 +1118,16 @@ struct Cg {
     structs: HashMap<String, StructInfo>,
     struct_order: Vec<String>,
     scopes: Vec<HashMap<String, Var>>,
-    loop_depth: usize,
+    loop_stack: Vec<LoopCtx>,
     fn_ret: Option<CType>,
     tmp: usize,
+}
+
+/// C goto labels and optional RAM label for an enclosing loop.
+struct LoopCtx {
+    label: Option<String>,
+    brk: String,
+    cont: String,
 }
 
 fn line(buf: &mut String, indent: usize, s: &str) {
@@ -1155,7 +1162,7 @@ fn stmt_has_return(s: &Stmt) -> bool {
             iter_ret || stmts_have_return(body)
         }
         Stmt::Block(stmts) => stmts_have_return(stmts),
-        Stmt::Break | Stmt::Continue => false,
+        Stmt::Break(_) | Stmt::Continue(_) => false,
     }
 }
 
@@ -1409,7 +1416,7 @@ impl Cg {
         line(&mut out, 1, "ram_argc = argc;");
         line(&mut out, 1, "ram_argv = argv;");
         self.scopes.push(HashMap::new());
-        self.loop_depth = 0;
+        self.loop_stack.clear();
         self.fn_ret = None;
         for s in prog {
             if !matches!(s, Stmt::Fn(_) | Stmt::StructDef(_)) {
@@ -1446,12 +1453,11 @@ impl Cg {
             )?;
         }
         let saved_ret = self.fn_ret;
-        let saved_loop = self.loop_depth;
+        let saved_loop = std::mem::take(&mut self.loop_stack);
         self.fn_ret = Some(info.ret);
-        self.loop_depth = 0;
         let r = self.emit_fn_body(&f.body, info.ret, buf);
         self.fn_ret = saved_ret;
-        self.loop_depth = saved_loop;
+        self.loop_stack = saved_loop;
         self.scopes.pop();
         r?;
         line(buf, 0, "}");
@@ -1523,6 +1529,33 @@ impl Cg {
         let n = self.tmp;
         self.tmp += 1;
         format!("__ram_{}_{}", hint, n)
+    }
+
+    /// Finds the C label for `break`/`continue`, honouring an optional RAM loop label.
+    fn resolve_jump(
+        &self,
+        label: &Option<String>,
+        kind: &str,
+        pick: impl Fn(&LoopCtx) -> &str,
+    ) -> Result<String, String> {
+        match label {
+            None => match self.loop_stack.last() {
+                Some(ctx) => Ok(pick(ctx).to_string()),
+                None => Err(format!("`{}` outside of a loop", kind)),
+            },
+            Some(name) => match self
+                .loop_stack
+                .iter()
+                .rev()
+                .find(|ctx| ctx.label.as_deref() == Some(name.as_str()))
+            {
+                Some(ctx) => Ok(pick(ctx).to_string()),
+                None => Err(format!(
+                    "`{}` target `{}` is not an enclosing loop",
+                    kind, name
+                )),
+            },
+        }
     }
 
     // ---------------- statements ----------------
@@ -1649,6 +1682,7 @@ impl Cg {
                 }
             },
             Stmt::While {
+                label,
                 cond,
                 body,
                 line: line_no,
@@ -1661,18 +1695,27 @@ impl Cg {
                         ct.name()
                     ));
                 }
+                let brk = self.fresh("brk");
+                let cont = self.fresh("cont");
+                self.loop_stack.push(LoopCtx {
+                    label: label.clone(),
+                    brk: brk.clone(),
+                    cont: cont.clone(),
+                });
                 line(buf, ind, &format!("while ({}) {{", c));
                 self.scopes.push(HashMap::new());
-                self.loop_depth += 1;
                 for s in body {
                     self.emit_stmt(s, buf, ind + 1)?;
                 }
-                self.loop_depth -= 1;
+                line(buf, ind + 1, &format!("{}: ;", cont));
                 self.scopes.pop();
+                self.loop_stack.pop();
                 line(buf, ind, "}");
+                line(buf, ind, &format!("{}: ;", brk));
                 Ok(())
             }
             Stmt::For {
+                label,
                 var,
                 iter,
                 body,
@@ -1701,6 +1744,13 @@ impl Cg {
                             c_var(var)
                         ),
                     );
+                    let brk = self.fresh("brk");
+                    let cont = self.fresh("cont");
+                    self.loop_stack.push(LoopCtx {
+                        label: label.clone(),
+                        brk: brk.clone(),
+                        cont: cont.clone(),
+                    });
                     self.scopes.push(HashMap::new());
                     self.declare_var(
                         var,
@@ -1710,13 +1760,14 @@ impl Cg {
                         },
                         *line_no,
                     )?;
-                    self.loop_depth += 1;
                     for body_stmt in body {
                         self.emit_stmt(body_stmt, buf, ind + 1)?;
                     }
-                    self.loop_depth -= 1;
+                    line(buf, ind + 1, &format!("{}: ;", cont));
                     self.scopes.pop();
+                    self.loop_stack.pop();
                     line(buf, ind, "}");
+                    line(buf, ind, &format!("{}: ;", brk));
                     Ok(())
                 }
                 ForIter::Array(iter_expr) => {
@@ -1733,6 +1784,13 @@ impl Cg {
                                 itmp, itmp, stmp, itmp
                             ),
                         );
+                        let brk = self.fresh("brk");
+                        let cont = self.fresh("cont");
+                        self.loop_stack.push(LoopCtx {
+                            label: label.clone(),
+                            brk: brk.clone(),
+                            cont: cont.clone(),
+                        });
                         self.scopes.push(HashMap::new());
                         self.declare_var(
                             var,
@@ -1752,13 +1810,14 @@ impl Cg {
                                 itmp
                             ),
                         );
-                        self.loop_depth += 1;
                         for body_stmt in body {
                             self.emit_stmt(body_stmt, buf, ind + 1)?;
                         }
-                        self.loop_depth -= 1;
+                        line(buf, ind + 1, &format!("{}: ;", cont));
                         self.scopes.pop();
+                        self.loop_stack.pop();
                         line(buf, ind, "}");
+                        line(buf, ind, &format!("{}: ;", brk));
                         return Ok(());
                     }
                     let elem = at.elem().ok_or_else(|| {
@@ -1779,6 +1838,13 @@ impl Cg {
                             itmp, itmp, atmp, itmp
                         ),
                     );
+                    let brk = self.fresh("brk");
+                    let cont = self.fresh("cont");
+                    self.loop_stack.push(LoopCtx {
+                        label: label.clone(),
+                        brk: brk.clone(),
+                        cont: cont.clone(),
+                    });
                     self.scopes.push(HashMap::new());
                     self.declare_var(
                         var,
@@ -1798,13 +1864,14 @@ impl Cg {
                             load_from(elem, &atmp, &itmp)
                         ),
                     );
-                    self.loop_depth += 1;
                     for body_stmt in body {
                         self.emit_stmt(body_stmt, buf, ind + 1)?;
                     }
-                    self.loop_depth -= 1;
+                    line(buf, ind + 1, &format!("{}: ;", cont));
                     self.scopes.pop();
+                    self.loop_stack.pop();
                     line(buf, ind, "}");
+                    line(buf, ind, &format!("{}: ;", brk));
                     Ok(())
                 }
             },
@@ -1842,18 +1909,14 @@ impl Cg {
                 }
                 Ok(())
             }
-            Stmt::Break => {
-                if self.loop_depth == 0 {
-                    return Err("`break`/`viram` outside of a loop".into());
-                }
-                line(buf, ind, "break;");
+            Stmt::Break(label) => {
+                let target = self.resolve_jump(label, "break", |ctx| &ctx.brk)?;
+                line(buf, ind, &format!("goto {};", target));
                 Ok(())
             }
-            Stmt::Continue => {
-                if self.loop_depth == 0 {
-                    return Err("`continue`/`punah` outside of a loop".into());
-                }
-                line(buf, ind, "continue;");
+            Stmt::Continue(label) => {
+                let target = self.resolve_jump(label, "continue", |ctx| &ctx.cont)?;
+                line(buf, ind, &format!("goto {};", target));
                 Ok(())
             }
             Stmt::Block(stmts) => {

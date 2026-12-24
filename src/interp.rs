@@ -154,8 +154,23 @@ struct Binding {
 enum EvalErr {
     Error(String),
     Return(Value),
-    Break,
-    Continue,
+    Break(Option<String>),
+    Continue(Option<String>),
+}
+
+/// A loop catches an unlabelled jump, or one naming that loop.
+fn loop_jump_matches(jump: &Option<String>, loop_label: &Option<String>) -> bool {
+    match jump {
+        None => true,
+        Some(name) => Some(name) == loop_label.as_ref(),
+    }
+}
+
+fn loop_control_error(kind: &str, label: &Option<String>) -> String {
+    match label {
+        Some(name) => format!("`{}` target `{}` is not an enclosing loop", kind, name),
+        None => format!("`{}` outside of a loop", kind),
+    }
 }
 
 type EvalResult = Result<Value, EvalErr>;
@@ -282,8 +297,8 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
             Ok(()) => {}
             Err(EvalErr::Error(e)) => return Err(e),
             Err(EvalErr::Return(_)) => return Err("return outside of a function".into()),
-            Err(EvalErr::Break) => return Err("`break` outside of a loop".into()),
-            Err(EvalErr::Continue) => return Err("`continue` outside of a loop".into()),
+            Err(EvalErr::Break(lbl)) => return Err(loop_control_error("break", &lbl)),
+            Err(EvalErr::Continue(lbl)) => return Err(loop_control_error("continue", &lbl)),
         }
     }
     Ok(())
@@ -412,7 +427,12 @@ impl<'a> Interp<'a> {
                 self.exec_block(stmts, true)?;
                 Ok(())
             }
-            Stmt::While { cond, body, line } => {
+            Stmt::While {
+                label,
+                cond,
+                body,
+                line,
+            } => {
                 loop {
                     let c = self.eval(cond)?;
                     match c {
@@ -428,14 +448,25 @@ impl<'a> Interp<'a> {
                     }
                     match self.exec_block(body, true) {
                         Ok(_) => {}
-                        Err(EvalErr::Break) => break,
-                        Err(EvalErr::Continue) => continue,
+                        Err(EvalErr::Break(lbl)) => {
+                            if loop_jump_matches(&lbl, label) {
+                                break;
+                            }
+                            return Err(EvalErr::Break(lbl));
+                        }
+                        Err(EvalErr::Continue(lbl)) => {
+                            if loop_jump_matches(&lbl, label) {
+                                continue;
+                            }
+                            return Err(EvalErr::Continue(lbl));
+                        }
                         Err(e) => return Err(e),
                     }
                 }
                 Ok(())
             }
             Stmt::For {
+                label,
                 var,
                 iter,
                 body,
@@ -472,8 +503,17 @@ impl<'a> Interp<'a> {
                             self.scopes.pop();
                             match r {
                                 Ok(_) => {}
-                                Err(EvalErr::Break) => break,
-                                Err(EvalErr::Continue) => {}
+                                Err(EvalErr::Break(lbl)) => {
+                                    if loop_jump_matches(&lbl, label) {
+                                        break;
+                                    }
+                                    return Err(EvalErr::Break(lbl));
+                                }
+                                Err(EvalErr::Continue(lbl)) => {
+                                    if !loop_jump_matches(&lbl, label) {
+                                        return Err(EvalErr::Continue(lbl));
+                                    }
+                                }
                                 Err(e) => return Err(e),
                             }
                             match i.checked_add(1) {
@@ -513,8 +553,17 @@ impl<'a> Interp<'a> {
                                     self.scopes.pop();
                                     match r {
                                         Ok(_) => {}
-                                        Err(EvalErr::Break) => break,
-                                        Err(EvalErr::Continue) => {}
+                                        Err(EvalErr::Break(lbl)) => {
+                                            if loop_jump_matches(&lbl, label) {
+                                                break;
+                                            }
+                                            return Err(EvalErr::Break(lbl));
+                                        }
+                                        Err(EvalErr::Continue(lbl)) => {
+                                            if !loop_jump_matches(&lbl, label) {
+                                                return Err(EvalErr::Continue(lbl));
+                                            }
+                                        }
                                         Err(e) => return Err(e),
                                     }
                                     idx += 1;
@@ -537,8 +586,17 @@ impl<'a> Interp<'a> {
                                     self.scopes.pop();
                                     match r {
                                         Ok(_) => {}
-                                        Err(EvalErr::Break) => break,
-                                        Err(EvalErr::Continue) => {}
+                                        Err(EvalErr::Break(lbl)) => {
+                                            if loop_jump_matches(&lbl, label) {
+                                                break;
+                                            }
+                                            return Err(EvalErr::Break(lbl));
+                                        }
+                                        Err(EvalErr::Continue(lbl)) => {
+                                            if !loop_jump_matches(&lbl, label) {
+                                                return Err(EvalErr::Continue(lbl));
+                                            }
+                                        }
                                         Err(e) => return Err(e),
                                     }
                                 }
@@ -560,8 +618,8 @@ impl<'a> Interp<'a> {
                 };
                 Err(EvalErr::Return(v))
             }
-            Stmt::Break => Err(EvalErr::Break),
-            Stmt::Continue => Err(EvalErr::Continue),
+            Stmt::Break(label) => Err(EvalErr::Break(label.clone())),
+            Stmt::Continue(label) => Err(EvalErr::Continue(label.clone())),
         }
     }
 
@@ -2261,9 +2319,15 @@ impl<'a> Interp<'a> {
         let got = match r {
             Ok(v) => v,
             Err(EvalErr::Return(v)) => v,
-            Err(EvalErr::Break) => return err(format!("{}: `break` outside of a loop", line)),
-            Err(EvalErr::Continue) => {
-                return err(format!("{}: `continue` outside of a loop", line))
+            Err(EvalErr::Break(lbl)) => {
+                return err(format!("{}: {}", line, loop_control_error("break", &lbl)))
+            }
+            Err(EvalErr::Continue(lbl)) => {
+                return err(format!(
+                    "{}: {}",
+                    line,
+                    loop_control_error("continue", &lbl)
+                ))
             }
             Err(EvalErr::Error(e)) => return Err(EvalErr::Error(e)),
         };

@@ -10,7 +10,7 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.16.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion and string iteration, formatting, math helpers, array sorting/reversing/searching, structs, and imports all work in both the interpreter and native builds.
+Version **0.17.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion and string iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -65,13 +65,13 @@ while i < 10 {
 }
 ```
 
-`examples/` has more: arrays, structs, slices, string builtins, formatting, I/O, input validation, line files, environment variables, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
+`examples/` has more: arrays, structs, slices, string builtins, string iteration, formatting, I/O, input validation, line files, environment variables, labelled loops, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
 
 ## What works
 
 **Types and variables.** `Int` (64-bit), `Float`, `Bool`, `Str` (immutable UTF-8), `Unit`, structs, and typed arrays `[T]` where `T` is a scalar or a struct. Bindings are immutable by default (`dhruva` / `let`); use `cara` / `let mut` for mutable ones. Type annotations on bindings are optional and inferred.
 
-**Operators and control flow.** `+ - * / %`, unary `-`, `!`, comparisons, `&&` and `||` with short-circuiting, and `= += -= *= /= %=`. `if`/`yadi` and `else`/`anyatha` can be statements or expressions. Loops are `while`/`yavat`, `for x in a..b`, `for x in xs`, and `for ch in s` over a string, with `break`/`viram` and `continue`/`punah`.
+**Operators and control flow.** `+ - * / %`, unary `-`, `!`, comparisons, `&&` and `||` with short-circuiting, and `= += -= *= /= %=`. `if`/`yadi` and `else`/`anyatha` can be statements or expressions. Loops are `while`/`yavat`, `for x in a..b`, `for x in xs`, and `for ch in s` over a string, with `break`/`viram` and `continue`/`punah`. A `while` or `for` loop can be labelled by putting `name:` in front of it, and then `break name` or `continue name` targets that outer loop. Labels are plain identifiers, and a jump to a label that is not an enclosing loop is an error.
 
 **Functions.** `fn`/`kriya`, recursion, tail-expression returns, and top-level definitions that can be called before they appear in the file. Parameters are typed, which is required by the native backend.
 
@@ -152,7 +152,7 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 - **Array helpers.** `sort` only takes `[Int]`, `[Float]` or `[Str]` and has no custom comparator; `[Bool]` and struct arrays are rejected. `reverse` copies the elements, so on arrays of structs the native backend shares the per-element heap copies between the old and new array (neither backend lets you mutate a struct in place inside an array, so this is not observable yet). `contains`/`index_of` search scalar arrays only (`Int`, `Float`, `Bool`, `Str`) and return the first match; struct arrays, nested arrays, binary search, `filter` and `map` are not supported.
 - **Structs.** No `==`/`!=`, methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back.
 - **Modules.** One global namespace; no selective imports, aliases, or private items. Imported files are parsed as RAM. Semantic errors from imported code show the line number without the file name (load-time syntax errors do show the path).
-- **Missing language features.** Closures, enums and pattern matching, generics/interfaces, labelled loops, and a broader standard library.
+- **Missing language features.** Closures, enums and pattern matching, generics/interfaces, and a broader standard library. Loop labels only attach to `while` and `for` (not to `if` or plain blocks), and nested loops may reuse a label, in which case the innermost matching loop wins.
 - **Number parsing.** `is_int`/`is_float` follow the same rules as `to_int`/`to_float` in the same backend: surrounding whitespace is allowed, `Float` parsing accepts `inf` and `nan`, and out-of-range integers are rejected. The interpreter trims Unicode whitespace; the native runtime trims ASCII whitespace only. The native `strtod` also accepts a few C spellings the interpreter rejects, such as hex floats (`0x1p3`) and NaN payloads (`nan(x)`).
 - **Float printing.** Native uses `%.15g`, the interpreter uses Rust's formatting, so long or irrational values can differ in the last digits.
 - **Small things.** No negative indexing. Slices need both bounds (`a[0..n]`, not `a[n..]`). `%` is integer-only. The native backend supports GNU statement expressions, so a strict ISO C compiler may not accept its output. The interpreter lets function parameters omit types; the native backend does not.

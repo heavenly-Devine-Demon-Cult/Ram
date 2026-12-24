@@ -1,0 +1,34 @@
+// Labels let break / viram and continue / punah target an outer loop.
+cara pair = "-"
+bahya: prati i madhye 0..4 {
+    prati j madhye 0..4 {
+        yadi i == 1 && j == 2 {
+            pair = to_str(i) + "," + to_str(j)
+            viram bahya
+        }
+    }
+}
+likh_pankti("first hit: ", pair)
+
+cara sum = 0
+outer: prati i madhye 0..5 {
+    yadi i == 2 {
+        punah outer
+    }
+    prati j madhye 0..3 {
+        yadi i == 3 && j == 1 {
+            viram outer
+        }
+        sum += i * 10 + j
+    }
+}
+likh_pankti("sum: ", sum)
+
+cara n = 0
+cara seen = ""
+count: yavat n < 4 {
+    n += 1
+    yadi n == 2 { punah count }
+    seen = seen + to_str(n)
+}
+likh_pankti("seen: ", seen)

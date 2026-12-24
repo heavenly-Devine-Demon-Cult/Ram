@@ -2700,3 +2700,112 @@ fn text_files_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
+
+// ---- labelled loops ----
+
+const LABELS_OUT: &str = "first hit: 1,2\nsum: 66\nseen: 134\n";
+
+#[test]
+fn labels_examples_match_in_both_modes() {
+    for name in ["labels.ram", "labels_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, LABELS_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("labels_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, LABELS_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn labelled_jumps_across_array_and_string_loops_match_in_both_modes() {
+    let src = r#"cara log = ""
+outer: prati i madhye 0..3 {
+    prati ch madhye "abc" {
+        yadi i == 1 && ch == "b" { viram outer }
+        log = log + to_str(i) + ch + " "
+    }
+}
+likh_pankti(log)
+
+cara picked = ""
+loop1: prati x madhye [1, 2, 3, 4] {
+    prati x2 madhye [10, 20] {
+        yadi x == 2 { punah loop1 }
+        picked = picked + to_str(x) + ":" + to_str(x2) + " "
+    }
+}
+likh_pankti(picked)
+
+cara deep = ""
+a: prati i madhye 0..3 {
+    b: prati j madhye 0..3 {
+        prati k madhye 0..3 {
+            yadi i == 1 && j == 1 && k == 1 { viram a }
+            deep = deep + to_str(i) + to_str(j) + to_str(k) + " "
+        }
+    }
+}
+likh_pankti(maap(deep))
+"#;
+    let expected = "0a 0b 0c 1a \n1:10 1:20 3:10 3:20 4:10 4:20 \n";
+    let (ok, out, err) = run_src("labels_edges", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert!(out.starts_with(expected), "interpreter output was: {}", out);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("labels_edges", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, out);
+    }
+}
+
+#[test]
+fn bad_loop_jumps_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 5] = [
+        (
+            "break_outside",
+            "likh_pankti(1)\nviram\n",
+            "`break` outside of a loop",
+        ),
+        (
+            "continue_outside",
+            "likh_pankti(1)\npunah\n",
+            "`continue` outside of a loop",
+        ),
+        (
+            "break_unknown_label",
+            "bahya: prati i madhye 0..2 {\n    viram nope\n}\n",
+            "`break` target `nope` is not an enclosing loop",
+        ),
+        (
+            "continue_unknown_label",
+            "bahya: prati i madhye 0..2 {\n    punah nope\n}\n",
+            "`continue` target `nope` is not an enclosing loop",
+        ),
+        (
+            "break_through_function",
+            "kriya f() {\n    viram top\n}\ntop: prati i madhye 0..2 {\n    f()\n}\n",
+            "`break` target `top` is not an enclosing loop",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("labels_err_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("labels_err_{}", name), src);
+        assert!(!cok, "checker unexpectedly accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}

@@ -1,0 +1,34 @@
+// Labels let break and continue target an outer loop.
+let mut pair = "-"
+outer: for i in 0..4 {
+    for j in 0..4 {
+        if i == 1 && j == 2 {
+            pair = to_str(i) + "," + to_str(j)
+            break outer
+        }
+    }
+}
+println("first hit: ", pair)
+
+let mut sum = 0
+top: for i in 0..5 {
+    if i == 2 {
+        continue top
+    }
+    for j in 0..3 {
+        if i == 3 && j == 1 {
+            break top
+        }
+        sum += i * 10 + j
+    }
+}
+println("sum: ", sum)
+
+let mut n = 0
+let mut seen = ""
+count: while n < 4 {
+    n += 1
+    if n == 2 { continue count }
+    seen = seen + to_str(n)
+}
+println("seen: ", seen)

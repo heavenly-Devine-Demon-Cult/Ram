@@ -119,8 +119,8 @@ fn check_stmt(s: &Stmt) -> Result<(), String> {
         | Stmt::Let { .. }
         | Stmt::Expr { .. }
         | Stmt::Return(_)
-        | Stmt::Break
-        | Stmt::Continue => Ok(()),
+        | Stmt::Break(_)
+        | Stmt::Continue(_) => Ok(()),
         Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Block(body) => check_body(body),
     }
 }

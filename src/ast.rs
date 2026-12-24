@@ -64,19 +64,23 @@ pub enum Stmt {
         semi: bool,
     },
     While {
+        label: Option<String>,
         cond: Expr,
         body: Vec<Stmt>,
         line: usize,
     },
     For {
+        label: Option<String>,
         var: String,
         iter: ForIter,
         body: Vec<Stmt>,
         line: usize,
     },
     Return(Option<Expr>),
-    Break,
-    Continue,
+    /// `break` / `viram`, optionally naming an enclosing loop label.
+    Break(Option<String>),
+    /// `continue` / `punah`, optionally naming an enclosing loop label.
+    Continue(Option<String>),
     Block(Vec<Stmt>),
 }
 

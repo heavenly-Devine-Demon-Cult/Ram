@@ -148,6 +148,31 @@ impl Parser {
 
     fn parse_stmt(&mut self) -> Result<Stmt, String> {
         let t = self.peek().clone();
+        // `label: while ...` / `label: for ...` (a loop label).
+        if let Tok::Ident(label) = &t.kind {
+            let is_colon = matches!(
+                self.toks.get(self.pos + 1).map(|x| &x.kind),
+                Some(Tok::Colon)
+            );
+            let loop_kw = self.toks.get(self.pos + 2).map(|x| &x.kind);
+            if is_colon && matches!(loop_kw, Some(Tok::While) | Some(Tok::For)) {
+                let label = label.clone();
+                self.advance(); // label
+                self.advance(); // colon
+                let kw = self.peek().clone();
+                match kw.kind {
+                    Tok::While => {
+                        self.advance();
+                        return self.parse_while(Some(label), kw.line);
+                    }
+                    Tok::For => {
+                        self.advance();
+                        return self.parse_for(Some(label), kw.line);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
         match t.kind {
             Tok::Fn => {
                 self.advance();
@@ -192,11 +217,11 @@ impl Parser {
             }
             Tok::While => {
                 self.advance();
-                self.parse_while(t.line)
+                self.parse_while(None, t.line)
             }
             Tok::For => {
                 self.advance();
-                self.parse_for(t.line)
+                self.parse_for(None, t.line)
             }
             Tok::Return => {
                 self.advance();
@@ -210,13 +235,15 @@ impl Parser {
             }
             Tok::Break => {
                 self.advance();
+                let label = self.parse_jump_label(t.line);
                 self.stmt_end()?;
-                Ok(Stmt::Break)
+                Ok(Stmt::Break(label))
             }
             Tok::Continue => {
                 self.advance();
+                let label = self.parse_jump_label(t.line);
                 self.stmt_end()?;
-                Ok(Stmt::Continue)
+                Ok(Stmt::Continue(label))
             }
             Tok::LBrace => {
                 let body = self.parse_block()?;
@@ -320,13 +347,18 @@ impl Parser {
         })
     }
 
-    fn parse_while(&mut self, line: usize) -> Result<Stmt, String> {
+    fn parse_while(&mut self, label: Option<String>, line: usize) -> Result<Stmt, String> {
         let cond = self.parse_expr()?;
         let body = self.parse_block()?;
-        Ok(Stmt::While { cond, body, line })
+        Ok(Stmt::While {
+            label,
+            cond,
+            body,
+            line,
+        })
     }
 
-    fn parse_for(&mut self, line: usize) -> Result<Stmt, String> {
+    fn parse_for(&mut self, label: Option<String>, line: usize) -> Result<Stmt, String> {
         let var = self.expect_ident("loop variable name")?;
         self.expect(&Tok::In, "`in`")?;
         let first = self.parse_expr()?;
@@ -339,11 +371,25 @@ impl Parser {
         };
         let body = self.parse_block()?;
         Ok(Stmt::For {
+            label,
             var,
             iter,
             body,
             line,
         })
+    }
+
+    /// Optional label after `break`/`continue`, only when it sits on the same
+    /// line (otherwise the next line starts a new statement).
+    fn parse_jump_label(&mut self, kw_line: usize) -> Option<String> {
+        if let Tok::Ident(name) = &self.peek().kind {
+            if self.peek().line == kw_line {
+                let name = name.clone();
+                self.advance();
+                return Some(name);
+            }
+        }
+        None
     }
 
     fn parse_block(&mut self) -> Result<Vec<Stmt>, String> {
