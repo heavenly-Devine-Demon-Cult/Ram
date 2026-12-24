@@ -23,6 +23,7 @@ enum CType {
     ArrFloat,
     ArrBool,
     ArrStr,
+    ArrStruct(&'static str),
     /// User-defined struct type; carries the source name (interned for the
     /// lifetime of the compiler process).
     Struct(&'static str),
@@ -50,9 +51,11 @@ impl CType {
             CType::Bool => "bool".to_string(),
             CType::Str => "const char*".to_string(),
             CType::Unit => "void".to_string(),
-            CType::ArrInt | CType::ArrFloat | CType::ArrBool | CType::ArrStr => {
-                "RamArr*".to_string()
-            }
+            CType::ArrInt
+            | CType::ArrFloat
+            | CType::ArrBool
+            | CType::ArrStr
+            | CType::ArrStruct(_) => "RamArr*".to_string(),
             CType::Struct(n) => format!("RamS_{}", mangle(n)),
         }
     }
@@ -68,6 +71,7 @@ impl CType {
             CType::ArrFloat => "[Float]".to_string(),
             CType::ArrBool => "[Bool]".to_string(),
             CType::ArrStr => "[Str]".to_string(),
+            CType::ArrStruct(n) => format!("[{}]", n),
             CType::Struct(n) => n.to_string(),
         }
     }
@@ -83,6 +87,7 @@ impl CType {
             CType::ArrFloat => Some(CType::Float),
             CType::ArrBool => Some(CType::Bool),
             CType::ArrStr => Some(CType::Str),
+            CType::ArrStruct(n) => Some(CType::Struct(n)),
             _ => None,
         }
     }
@@ -93,16 +98,19 @@ impl CType {
             CType::Float => Some(CType::ArrFloat),
             CType::Bool => Some(CType::ArrBool),
             CType::Str => Some(CType::ArrStr),
+            CType::Struct(n) => Some(CType::ArrStruct(n)),
             _ => None,
         }
     }
 
-    fn print_helper(self) -> Option<&'static str> {
+    /// Name of the C print helper for an array type (if this is an array).
+    fn arr_print_helper(self) -> Option<String> {
         match self {
-            CType::ArrInt => Some("ram_print_arr_i"),
-            CType::ArrFloat => Some("ram_print_arr_f"),
-            CType::ArrBool => Some("ram_print_arr_b"),
-            CType::ArrStr => Some("ram_print_arr_s"),
+            CType::ArrInt => Some("ram_print_arr_i".to_string()),
+            CType::ArrFloat => Some("ram_print_arr_f".to_string()),
+            CType::ArrBool => Some("ram_print_arr_b".to_string()),
+            CType::ArrStr => Some("ram_print_arr_s".to_string()),
+            CType::ArrStruct(n) => Some(format!("ram_print_arr_s_{}", mangle(n))),
             _ => None,
         }
     }
@@ -114,9 +122,11 @@ impl CType {
             CType::Bool => "false".to_string(),
             CType::Str => "\"\"".to_string(),
             CType::Unit => String::new(),
-            CType::ArrInt | CType::ArrFloat | CType::ArrBool | CType::ArrStr => {
-                "((RamArr*)0)".to_string()
-            }
+            CType::ArrInt
+            | CType::ArrFloat
+            | CType::ArrBool
+            | CType::ArrStr
+            | CType::ArrStruct(_) => "((RamArr*)0)".to_string(),
             CType::Struct(_) => format!("({}){{0}}", self.c_name()),
         }
     }
@@ -133,11 +143,11 @@ fn to_ctype<K>(t: &Type, structs: &HashMap<String, K>) -> Result<CType, String> 
         Type::Unit => Ok(CType::Unit),
         Type::Array(inner) => {
             let inner_ct = to_ctype(inner, structs)?;
-            CType::from_elem(inner_ct).ok_or_else(|| match inner_ct {
-                CType::Struct(_) => {
-                    "arrays of structs are not supported in compiled mode yet".to_string()
-                }
-                _ => "nested arrays are not supported in compiled mode yet".to_string(),
+            CType::from_elem(inner_ct).ok_or_else(|| {
+                format!(
+                    "arrays of {} are not supported in compiled mode yet",
+                    inner_ct.name()
+                )
             })
         }
         Type::Struct(name) => {
@@ -287,29 +297,40 @@ static void ram_print_arr_s(RamArr* a) {
 
 "#;
 
-/// Encode a typed value into a 64-bit array slot.
+/// Encode a typed value into a 64-bit array slot. Struct elements are stored as
+/// a heap-allocated copy so arrays keep value semantics (reads and writes copy).
 fn store_u64(ty: CType, code: &str) -> String {
     match ty {
         CType::Int => format!("((uint64_t)(int64_t)({}))", code),
         CType::Float => format!("ram_f2u({})", code),
         CType::Bool => format!("((uint64_t)(({}) ? 1 : 0))", code),
         CType::Str => format!("((uint64_t)(uintptr_t)({}))", code),
+        CType::Struct(n) => {
+            let tag = struct_tag(n).c_name();
+            format!(
+                "(({{ {}* __ram_sp = ({}*)malloc(sizeof({})); if (!__ram_sp) ram_fatal(\"out of memory\"); *__ram_sp = ({}); (uint64_t)(uintptr_t)__ram_sp; }}))",
+                tag, tag, tag, code
+            )
+        }
         _ => unreachable!("store_u64 called with non-element type"),
     }
 }
 
-/// Decode a value from a 64-bit array slot.
-fn load_from(ty: CType, arr_expr: &str, idx_expr: &str) -> String {
+/// Decode a raw 64-bit array slot into a value of type `ty`.
+fn decode_u64(ty: CType, raw: &str) -> String {
     match ty {
-        CType::Int => format!("((int64_t)ram_arr_get({}, {}))", arr_expr, idx_expr),
-        CType::Float => format!("ram_u2f(ram_arr_get({}, {}))", arr_expr, idx_expr),
-        CType::Bool => format!("(ram_arr_get({}, {}) != 0)", arr_expr, idx_expr),
-        CType::Str => format!(
-            "((const char*)(uintptr_t)ram_arr_get({}, {}))",
-            arr_expr, idx_expr
-        ),
-        _ => unreachable!("load_from called with non-element type"),
+        CType::Int => format!("((int64_t)({}))", raw),
+        CType::Float => format!("ram_u2f({})", raw),
+        CType::Bool => format!("(({}) != 0)", raw),
+        CType::Str => format!("((const char*)(uintptr_t)({}))", raw),
+        CType::Struct(n) => format!("(*(({}*)(uintptr_t)({})))", struct_tag(n).c_name(), raw),
+        _ => unreachable!("decode_u64 called with non-element type"),
     }
+}
+
+/// Decode an element from a bounds-checked array slot.
+fn load_from(ty: CType, arr_expr: &str, idx_expr: &str) -> String {
+    decode_u64(ty, &format!("ram_arr_get({}, {})", arr_expr, idx_expr))
 }
 
 pub fn generate(prog: &[Stmt]) -> Result<String, String> {
@@ -580,7 +601,8 @@ impl Cg {
                 );
             }
             out.push('\n');
-            // Print helper prototypes (structs may print nested structs).
+            // Print helper prototypes (structs may print nested structs and
+            // arrays of structs, and vice versa).
             for name in &self.struct_order {
                 line(
                     &mut out,
@@ -590,6 +612,11 @@ impl Cg {
                         struct_print_fn(name),
                         struct_tag(name).c_name()
                     ),
+                );
+                line(
+                    &mut out,
+                    0,
+                    &format!("static void ram_print_arr_s_{}(RamArr* a);", mangle(name)),
                 );
             }
             out.push('\n');
@@ -637,8 +664,12 @@ impl Cg {
                             &format!("printf(\"%s\", ({}) ? \"true\" : \"false\");", fe),
                         ),
                         CType::Str => line(&mut out, 1, &format!("printf(\"%s\", {});", fe)),
-                        CType::ArrInt | CType::ArrFloat | CType::ArrBool | CType::ArrStr => {
-                            let helper = ft.print_helper().unwrap();
+                        CType::ArrInt
+                        | CType::ArrFloat
+                        | CType::ArrBool
+                        | CType::ArrStr
+                        | CType::ArrStruct(_) => {
+                            let helper = ft.arr_print_helper().unwrap();
                             line(&mut out, 1, &format!("{}({});", helper, fe));
                         }
                         CType::Struct(n) => {
@@ -648,6 +679,34 @@ impl Cg {
                     }
                 }
                 line(&mut out, 1, "printf(\" }\");");
+                line(&mut out, 0, "}");
+                out.push('\n');
+            }
+            // Array-of-struct print helpers.
+            for name in self.struct_order.clone() {
+                let tag = struct_tag(&name).c_name();
+                line(
+                    &mut out,
+                    0,
+                    &format!(
+                        "static void ram_print_arr_s_{}(RamArr* a) {{",
+                        mangle(&name)
+                    ),
+                );
+                line(&mut out, 1, "printf(\"[\");");
+                line(&mut out, 1, "for (int64_t i = 0; i < a->len; i++) {");
+                line(&mut out, 2, "if (i) printf(\", \");");
+                line(
+                    &mut out,
+                    2,
+                    &format!(
+                        "{}(*({}*)(uintptr_t)a->data[i]);",
+                        struct_print_fn(&name),
+                        tag
+                    ),
+                );
+                line(&mut out, 1, "}");
+                line(&mut out, 1, "printf(\"]\");");
                 line(&mut out, 0, "}");
                 out.push('\n');
             }
@@ -1318,7 +1377,7 @@ impl Cg {
             }
             Expr::FieldAssign {
                 name,
-                field,
+                path,
                 op,
                 value,
                 line: line_no,
@@ -1332,31 +1391,48 @@ impl Cg {
                         line_no, name
                     ));
                 }
-                let sname = match var.ty {
-                    CType::Struct(n) => n.to_string(),
-                    _ => {
-                        return Err(format!(
-                            "{}: cannot assign a field of a value of type {} (only structs support `var.field = value`)",
-                            line_no,
-                            var.ty.name()
-                        ))
-                    }
-                };
-                let info = self
-                    .structs
-                    .get(&sname)
-                    .cloned()
-                    .ok_or_else(|| format!("{}: unknown struct `{}`", line_no, sname))?;
-                let fty = info
-                    .fields
-                    .iter()
-                    .find(|(n, _)| n == field)
-                    .map(|(_, t)| *t)
-                    .ok_or_else(|| {
-                        format!("{}: struct `{}` has no field `{}`", line_no, sname, field)
-                    })?;
+                // Resolve the path `a.b.c` to a C lvalue `v_a.f_b.f_c`.
+                let mut fe = c_var(name);
+                let mut cur_ty = var.ty;
+                for (i, seg) in path.iter().enumerate() {
+                    let sname = match cur_ty {
+                        CType::Struct(n) => n.to_string(),
+                        _ => {
+                            return Err(if i == 0 {
+                                format!(
+                                    "{}: cannot assign a field of a value of type {} (only structs support `var.field = value`)",
+                                    line_no,
+                                    cur_ty.name()
+                                )
+                            } else {
+                                format!(
+                                    "{}: cannot assign field `{}` on a value of type {} (not a struct)",
+                                    line_no,
+                                    seg,
+                                    cur_ty.name()
+                                )
+                            })
+                        }
+                    };
+                    let info = self
+                        .structs
+                        .get(&sname)
+                        .cloned()
+                        .ok_or_else(|| format!("{}: unknown struct `{}`", line_no, sname))?;
+                    let ft = info
+                        .fields
+                        .iter()
+                        .find(|(n, _)| n == seg)
+                        .map(|(_, t)| *t)
+                        .ok_or_else(|| {
+                            format!("{}: struct `{}` has no field `{}`", line_no, sname, seg)
+                        })?;
+                    fe = c_field(&fe, seg);
+                    cur_ty = ft;
+                }
+                let fty = cur_ty;
+                let field_name = path.last().cloned().unwrap_or_default();
                 let (vc, vt) = self.emit_expr(value)?;
-                let fe = c_field(&c_var(name), field);
                 let vtmp = self.fresh("v");
                 match op {
                     None => {
@@ -1365,7 +1441,7 @@ impl Cg {
                                 "{}: cannot store {} in field `{}` of type {}",
                                 line_no,
                                 vt.name(),
-                                field,
+                                field_name,
                                 fty.name()
                             ));
                         }
@@ -1390,7 +1466,7 @@ impl Cg {
                                 "{}: cannot store {} in field `{}` of type {}",
                                 line_no,
                                 rhs_ty.name(),
-                                field,
+                                field_name,
                                 fty.name()
                             ));
                         }
@@ -1949,8 +2025,12 @@ impl Cg {
                         }
                         CType::Str => s.push_str(&format!("printf(\"%s\", {}); ", c)),
                         CType::Unit => s.push_str("(void)0; "),
-                        CType::ArrInt | CType::ArrFloat | CType::ArrBool | CType::ArrStr => {
-                            let helper = t.print_helper().unwrap();
+                        CType::ArrInt
+                        | CType::ArrFloat
+                        | CType::ArrBool
+                        | CType::ArrStr
+                        | CType::ArrStruct(_) => {
+                            let helper = t.arr_print_helper().unwrap();
                             let tmp = self.fresh("parr");
                             s.push_str(&format!(
                                 "{{ RamArr* {} = {}; {}({}); }} ",
@@ -2091,13 +2171,7 @@ impl Cg {
                 let atmp = self.fresh("arr");
                 let vtmp = self.fresh("val");
                 let popped = format!("ram_arr_pop({})", atmp);
-                let convert = match elem {
-                    CType::Int => format!("((int64_t){})", popped),
-                    CType::Float => format!("ram_u2f({})", popped),
-                    CType::Bool => format!("({} != 0)", popped),
-                    CType::Str => format!("((const char*)(uintptr_t){})", popped),
-                    _ => unreachable!(),
-                };
+                let convert = decode_u64(elem, &popped);
                 Ok((
                     format!(
                         "({{ RamArr* {} = {}; {} {} = {}; {}; }})",

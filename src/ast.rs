@@ -137,10 +137,11 @@ pub enum Expr {
         field: String,
         line: usize,
     },
-    /// Assignment to a struct field: `p.x = v` / `p.x += v`
+    /// Assignment to a struct field path: `p.x = v`, `p.x += v`, `a.b.c = v`.
+    /// `path` runs from the root binding to the final field, e.g. `["a", "x"]`.
     FieldAssign {
         name: String,
-        field: String,
+        path: Vec<String>,
         op: Option<BinOp>,
         value: Box<Expr>,
         line: usize,

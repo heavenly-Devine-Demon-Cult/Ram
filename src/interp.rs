@@ -640,7 +640,7 @@ impl<'a> Interp<'a> {
             }
             Expr::FieldAssign {
                 name,
-                field,
+                path,
                 op,
                 value,
                 line,
@@ -652,7 +652,7 @@ impl<'a> Interp<'a> {
                         line, name
                     ));
                 }
-                let mut sv = match binding.value {
+                let mut root = match binding.value {
                     Value::Struct(s) => s,
                     other => {
                         return err(format!(
@@ -662,16 +662,42 @@ impl<'a> Interp<'a> {
                         ))
                     }
                 };
-                let idx = match sv.fields.iter().position(|(n, _)| n == field) {
+                // Walk intermediate struct fields; they must all be structs.
+                let mut cur = &mut root;
+                for seg in &path[..path.len() - 1] {
+                    let idx = match cur.fields.iter().position(|(n, _)| n == seg) {
+                        Some(i) => i,
+                        None => {
+                            return err(format!(
+                                "{}: struct `{}` has no field `{}`",
+                                line, cur.name, seg
+                            ))
+                        }
+                    };
+                    cur = match &mut cur.fields[idx].1 {
+                        Value::Struct(s) => s,
+                        other => {
+                            return err(format!(
+                                "{}: cannot assign field `{}` on a value of type {} (not a struct)",
+                                line,
+                                seg,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                }
+                let field = path.last().unwrap().clone();
+                let owner = cur.name.clone();
+                let idx = match cur.fields.iter().position(|(n, _)| n == &field) {
                     Some(i) => i,
                     None => {
                         return err(format!(
                             "{}: struct `{}` has no field `{}`",
-                            line, sv.name, field
+                            line, owner, field
                         ))
                     }
                 };
-                let old = sv.fields[idx].1.clone();
+                let old = cur.fields[idx].1.clone();
                 let newv = match op {
                     None => self.eval(value)?,
                     Some(bop) => {
@@ -680,10 +706,10 @@ impl<'a> Interp<'a> {
                     }
                 };
                 let dty = {
-                    let sd = self.structs[sv.name.as_str()];
+                    let sd = self.structs[owner.as_str()];
                     sd.fields
                         .iter()
-                        .find(|(n, _)| n == field)
+                        .find(|(n, _)| n == &field)
                         .map(|(_, t)| t.clone())
                         .unwrap()
                 };
@@ -697,8 +723,8 @@ impl<'a> Interp<'a> {
                         type_name(&dty)
                     ));
                 }
-                sv.fields[idx].1 = newv.clone();
-                self.assign(name, Value::Struct(sv), *line)?;
+                cur.fields[idx].1 = newv.clone();
+                self.assign(name, Value::Struct(root), *line)?;
                 Ok(newv)
             }
             Expr::Ident { name, line } => Ok(self.lookup(name, *line)?.value),

@@ -45,6 +45,7 @@ likh_pankti("s = ", s)
 likh_pankti("s.nama = ", s.nama, ", s.sthana.x = ", s.sthana.x)
 s.ayu += 1
 s.sthana = Bindu { x: s.sthana.x + 0.5, y: s.sthana.y * 2.0 }
+s.sthana.x += 1.0
 likh_pankti("s updated = ", s)
 likh_pankti("active? ", s.sakriya)
 

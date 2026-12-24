@@ -377,19 +377,35 @@ impl Parser {
                     }),
                     _ => Err(format!("{}:{}: invalid assignment target", t.line, t.col)),
                 },
-                Expr::Field { target, field, .. } => match *target {
-                    Expr::Ident { name, .. } => Ok(Expr::FieldAssign {
-                        name,
-                        field,
-                        op,
-                        value: Box::new(value),
-                        line: t.line,
-                    }),
-                    _ => Err(format!(
-                        "{}:{}: invalid assignment target (only `var.field = value` is supported; nested field assignment is not yet implemented)",
-                        t.line, t.col
-                    )),
-                },
+                Expr::Field { .. } => {
+                    // Flatten `a.b.c` into a path rooted at a variable.
+                    let mut path: Vec<String> = Vec::new();
+                    let mut cur = lhs;
+                    loop {
+                        match cur {
+                            Expr::Field { target, field, .. } => {
+                                path.push(field);
+                                cur = *target;
+                            }
+                            Expr::Ident { name, .. } => {
+                                path.reverse();
+                                return Ok(Expr::FieldAssign {
+                                    name,
+                                    path,
+                                    op,
+                                    value: Box::new(value),
+                                    line: t.line,
+                                });
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "{}:{}: invalid assignment target (field assignment must start from a variable, e.g. `p.x = value`)",
+                                    t.line, t.col
+                                ))
+                            }
+                        }
+                    }
+                }
                 _ => Err(format!("{}:{}: invalid assignment target", t.line, t.col)),
             }
         } else {

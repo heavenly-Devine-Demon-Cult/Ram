@@ -499,7 +499,7 @@ fn array_static_errors_are_rejected() {
     );
 }
 
-const STRUCTS_OUT: &str = "a = Bindu { x: 3, y: 4 }\ndurnam(a) = 5\na (unchanged) = Bindu { x: 3, y: 4 }\nb (copy) = Bindu { x: 12, y: 5 }\nc = Bindu { x: 12, y: 5 }\ns = Vidyarthi { nama: Sita, ayu: 20, sthana: Bindu { x: 1.5, y: 2.5 }, sakriya: true }\ns.nama = Sita, s.sthana.x = 1.5\ns updated = Vidyarthi { nama: Sita, ayu: 21, sthana: Bindu { x: 2, y: 5 }, sakriya: true }\nactive? true\ny = Yatra { naam: yatra, padani: [1, 2, 3, 4] }\nfirst step = 1, steps = 4\nstep 1 step 2 step 3 step 4 \n";
+const STRUCTS_OUT: &str = "a = Bindu { x: 3, y: 4 }\ndurnam(a) = 5\na (unchanged) = Bindu { x: 3, y: 4 }\nb (copy) = Bindu { x: 12, y: 5 }\nc = Bindu { x: 12, y: 5 }\ns = Vidyarthi { nama: Sita, ayu: 20, sthana: Bindu { x: 1.5, y: 2.5 }, sakriya: true }\ns.nama = Sita, s.sthana.x = 1.5\ns updated = Vidyarthi { nama: Sita, ayu: 21, sthana: Bindu { x: 3, y: 5 }, sakriya: true }\nactive? true\ny = Yatra { naam: yatra, padani: [1, 2, 3, 4] }\nfirst step = 1, steps = 4\nstep 1 step 2 step 3 step 4 \n";
 
 #[test]
 fn structs_sanskrit_and_english_programs_match() {
@@ -703,26 +703,102 @@ fn struct_static_errors_are_rejected() {
         err
     );
 
-    // Nested field assignment is not supported yet.
+    // Nested field assignment through a non-struct intermediate field.
     let (ok, _, err) = check_src(
-        "st_nested_set",
-        "rachana A { x: purnanka }\nrachana B { a: A }\ncara b = B { a: A { x: 1 } }\nb.a.x = 2\n",
+        "st_nested_bad",
+        "rachana A { x: purnanka }\nrachana B { a: A }\ncara b = B { a: A { x: 1 } }\nb.a.x.y = 2\n",
     );
     assert!(!ok);
     assert!(
-        err.contains("invalid assignment target"),
+        err.contains("cannot assign field"),
         "unexpected error: {}",
         err
     );
+}
 
-    // Arrays of structs are rejected in compiled mode.
-    let (ok, _, err) = check_src(
-        "st_arr",
-        "rachana P { x: purnanka }\ndhruva a = [P { x: 1 }]\n",
-    );
+#[test]
+fn arrays_of_structs_work_in_both_modes() {
+    let src = r#"
+rachana Bindu { x: purnanka, y: purnanka }
+rachana Kosh { naam: vakya, pts: [Bindu] }
+
+kriya sum_x(ps: [Bindu]) -> purnanka {
+    cara t = 0
+    prati p madhye ps {
+        t = t + p.x
+    }
+    phala t
+}
+
+cara pts = [Bindu { x: 1, y: 2 }, Bindu { x: 3, y: 4 }]
+yojay(pts, Bindu { x: 5, y: 6 })
+likh_pankti("pts = ", pts)
+likh_pankti("len = ", maap(pts), " sum_x = ", sum_x(pts))
+pts[1] = Bindu { x: pts[1].x + 10, y: pts[1].y }
+likh_pankti("pts after update = ", pts)
+
+cara copy = pts[0]
+copy.x = 99
+likh_pankti("copy = ", copy, " first = ", pts[0])
+
+dhruva popped = apanay(pts)
+likh_pankti("popped = ", popped, " remaining = ", pts)
+prati p madhye pts {
+    likh_pankti(p.x, "-", p.y)
+}
+
+dhruva k = Kosh { naam: "k", pts: pts }
+likh_pankti("k = ", k)
+
+cara fresh: [Bindu] = []
+yojay(fresh, Bindu { x: 7, y: 8 })
+likh_pankti("fresh = ", fresh)
+"#;
+    let expected = "pts = [Bindu { x: 1, y: 2 }, Bindu { x: 3, y: 4 }, Bindu { x: 5, y: 6 }]\nlen = 3 sum_x = 9\npts after update = [Bindu { x: 1, y: 2 }, Bindu { x: 13, y: 4 }, Bindu { x: 5, y: 6 }]\ncopy = Bindu { x: 99, y: 2 } first = Bindu { x: 1, y: 2 }\npopped = Bindu { x: 5, y: 6 } remaining = [Bindu { x: 1, y: 2 }, Bindu { x: 13, y: 4 }]\n1-2\n13-4\nk = Kosh { naam: k, pts: [Bindu { x: 1, y: 2 }, Bindu { x: 13, y: 4 }] }\nfresh = [Bindu { x: 7, y: 8 }]\n";
+    let (ok, out, err) = run_src("arr_struct", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("arr_struct", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected, "native semantics differ");
+    }
+}
+
+#[test]
+fn nested_field_assignment_works_in_both_modes() {
+    let src = r#"
+rachana Bindu { x: purnanka, y: purnanka }
+rachana Kosh { a: Bindu, b: Bindu }
+cara k = Kosh { a: Bindu { x: 1, y: 2 }, b: Bindu { x: 10, y: 20 } }
+k.a.x += 4
+k.b.y *= 3
+k.a.y = 99
+likh_pankti(k)
+"#;
+    let expected = "Kosh { a: Bindu { x: 5, y: 99 }, b: Bindu { x: 10, y: 60 } }\n";
+    let (ok, out, err) = run_src("nested_field", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("nested_field", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+
+    // Immutable root rejects nested field assignment in both modes.
+    let bad = "rachana Bindu { x: purnanka }\nrachana Kosh { a: Bindu }\ndhruva k = Kosh { a: Bindu { x: 1 } }\nk.a.x = 2\n";
+    let (ok, _, err) = run_src("nested_field_imm", bad);
+    assert!(!ok);
+    assert!(err.contains("immutable"), "unexpected error: {}", err);
+    let (ok, _, err) = check_src("nested_field_imm_chk", bad);
+    assert!(!ok);
+    assert!(err.contains("immutable"), "unexpected error: {}", err);
+
+    // Intermediate non-struct rejected in interpreter too.
+    let bad2 = "rachana Bindu { x: purnanka }\nrachana Kosh { a: Bindu }\ncara k = Kosh { a: Bindu { x: 1 } }\nk.a.x.y = 2\n";
+    let (ok, _, err) = run_src("nested_field_bad", bad2);
     assert!(!ok);
     assert!(
-        err.contains("are not supported in compiled mode"),
+        err.contains("cannot assign field"),
         "unexpected error: {}",
         err
     );
@@ -763,7 +839,7 @@ fn struct_errors_match_in_interpreter() {
         err
     );
 
-    // Arrays of structs DO work in the interpreter (documented difference).
+    // Arrays of structs work in the interpreter too (native parity is tested separately).
     let (ok, out, err) = run_src("st_arr_run", "rachana P { x: purnanka }\ndhruva a = [P { x: 1 }, P { x: 2 }]\nprati p madhye a { likh_pankti(p.x) }\n");
     assert!(ok, "interpreter array of structs failed: {}", err);
     assert_eq!(out, "1\n2\n");
