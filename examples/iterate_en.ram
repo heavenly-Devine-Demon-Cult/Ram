@@ -1,0 +1,24 @@
+// for over a string visits one code point at a time as a one-character Str.
+let word = "नमस्ते RAM"
+let mut count = 0
+for ch in word {
+    if ch == " " {
+        continue
+    }
+    count += 1
+    println(count, ": ", ch)
+}
+println("letters = ", count)
+
+let mut first = ""
+for ch in word {
+    if ch == " " { break }
+    first = first + ch
+}
+println("first word = ", first)
+
+let mut rev = ""
+for ch in "abc" {
+    rev = ch + rev
+}
+println("reversed = ", rev)

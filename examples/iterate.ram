@@ -1,0 +1,24 @@
+// for / prati over a string visits one code point at a time as a one-character Str.
+dhruva word = "नमस्ते RAM"
+cara count = 0
+prati ch madhye word {
+    yadi ch == " " {
+        punah
+    }
+    count += 1
+    likh_pankti(count, ": ", ch)
+}
+likh_pankti("letters = ", count)
+
+cara first = ""
+prati ch madhye word {
+    yadi ch == " " { viram }
+    first = first + ch
+}
+likh_pankti("first word = ", first)
+
+cara rev = ""
+prati ch madhye "abc" {
+    rev = ch + rev
+}
+likh_pankti("reversed = ", rev)

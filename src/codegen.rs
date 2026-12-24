@@ -1643,9 +1643,49 @@ impl Cg {
                 }
                 ForIter::Array(iter_expr) => {
                     let (ac, at) = self.emit_expr(iter_expr)?;
+                    if at == CType::Str {
+                        let stmp = self.fresh("s");
+                        let itmp = self.fresh("i");
+                        line(buf, ind, &format!("const char* {} = {};", stmp, ac));
+                        line(
+                            buf,
+                            ind,
+                            &format!(
+                                "for (int64_t {} = 0; {} < ram_str_len({}); {}++) {{",
+                                itmp, itmp, stmp, itmp
+                            ),
+                        );
+                        self.scopes.push(HashMap::new());
+                        self.declare_var(
+                            var,
+                            Var {
+                                ty: CType::Str,
+                                mutable: false,
+                            },
+                            *line_no,
+                        )?;
+                        line(
+                            buf,
+                            ind + 1,
+                            &format!(
+                                "const char* {} = ram_str_at({}, {});",
+                                c_var(var),
+                                stmp,
+                                itmp
+                            ),
+                        );
+                        self.loop_depth += 1;
+                        for body_stmt in body {
+                            self.emit_stmt(body_stmt, buf, ind + 1)?;
+                        }
+                        self.loop_depth -= 1;
+                        self.scopes.pop();
+                        line(buf, ind, "}");
+                        return Ok(());
+                    }
                     let elem = at.elem().ok_or_else(|| {
                         format!(
-                            "{}: `for`/`prati` expects an array or a range, found {}",
+                            "{}: `for`/`prati` expects an array, a string or a range, found {}",
                             line_no,
                             at.name()
                         )

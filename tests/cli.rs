@@ -2382,3 +2382,63 @@ fn read_lines_and_env_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
+
+// ---- for / prati over strings ----
+
+const ITERATE_OUT: &str = "1: न\n2: म\n3: स\n4: ्\n5: त\n6: े\n7: R\n8: A\n9: M\nletters = 9\nfirst word = नमस्ते\nreversed = cba\n";
+
+#[test]
+fn iterate_examples_match_in_both_modes() {
+    for name in ["iterate.ram", "iterate_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, ITERATE_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("iterate_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, ITERATE_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn string_iteration_edges_match_in_both_modes() {
+    let src = r#"dhruva empty = ""
+cara n = 0
+prati ch madhye empty { n += 1 }
+likh_pankti("n=", n)
+dhruva s = "aé👍🏽"
+prati ch madhye s { likh_pankti("[", ch, "] ", maap(ch)) }
+cara out = ""
+prati ch madhye "xyz" {
+    prati d madhye "12" {
+        out = out + ch + d
+    }
+}
+likh_pankti(out)
+cara dev = ""
+प्रति ch मध्ये "कख" { dev = dev + ch }
+likh_pankti(dev)
+"#;
+    let expected = "n=0\n[a] 1\n[é] 1\n[👍] 1\n[🏽] 1\nx1x2y1y2z1z2\nकख\n";
+    let (ok, out, err) = run_src("iterate_edges", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("iterate_edges", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn for_over_non_iterable_is_rejected_in_both_modes() {
+    let src = "prati x madhye 5 {\n    likh_pankti(x)\n}\n";
+    let needle = "`for`/`prati` expects an array, a string or a range, found Int";
+    let (ok, _, err) = run_src("iterate_type", src);
+    assert!(!ok, "interpreter unexpectedly accepted");
+    assert!(err.contains(needle), "interpreter error was: {}", err);
+    let (cok, _, cerr) = check_src("iterate_type", src);
+    assert!(!cok, "checker unexpectedly accepted");
+    assert!(cerr.contains(needle), "checker error was: {}", cerr);
+}

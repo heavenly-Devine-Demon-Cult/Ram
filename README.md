@@ -10,7 +10,7 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.13.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading, environment variables, string functions, formatting, math helpers, array sorting/reversing, structs, and imports all work in both the interpreter and native builds.
+Version **0.14.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading, environment variables, string functions and string iteration, formatting, math helpers, array sorting/reversing, structs, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -71,13 +71,13 @@ while i < 10 {
 
 **Types and variables.** `Int` (64-bit), `Float`, `Bool`, `Str` (immutable UTF-8), `Unit`, structs, and typed arrays `[T]` where `T` is a scalar or a struct. Bindings are immutable by default (`dhruva` / `let`); use `cara` / `let mut` for mutable ones. Type annotations on bindings are optional and inferred.
 
-**Operators and control flow.** `+ - * / %`, unary `-`, `!`, comparisons, `&&` and `||` with short-circuiting, and `= += -= *= /= %=`. `if`/`yadi` and `else`/`anyatha` can be statements or expressions. Loops are `while`/`yavat` and `for x in a..b` / `for x in xs`, with `break`/`viram` and `continue`/`punah`.
+**Operators and control flow.** `+ - * / %`, unary `-`, `!`, comparisons, `&&` and `||` with short-circuiting, and `= += -= *= /= %=`. `if`/`yadi` and `else`/`anyatha` can be statements or expressions. Loops are `while`/`yavat`, `for x in a..b`, `for x in xs`, and `for ch in s` over a string, with `break`/`viram` and `continue`/`punah`.
 
 **Functions.** `fn`/`kriya`, recursion, tail-expression returns, and top-level definitions that can be called before they appear in the file. Parameters are typed, which is required by the native backend.
 
 **Arrays.** Literals, bounds-checked indexing, element and compound assignment, `len`, `push` (`yojay`), `pop` (`apanay`), and `for` over arrays. Arrays are reference values: passing one around shares the same storage. Slicing (`a[start..end]`), `sort` (`kramay`) and `reverse` (`viparyay`) return new independent arrays and leave the original alone. `sort` works on `[Int]`, `[Float]` and `[Str]` (ascending; floats put NaN at the end; strings sort by UTF-8 bytes, which matches code-point order); `reverse` works on any array type. An empty literal needs a type, e.g. `cara xs: [purnanka] = []`.
 
-**Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `contains`, `replace`, `index_of`, `starts_with`, `ends_with`, and `fmt` for templates. `starts_with`/`ends_with` handle Unicode text by exact code points; empty prefixes/suffixes are always true.
+**Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `contains`, `replace`, `index_of`, `starts_with`, `ends_with`, and `fmt` for templates. `starts_with`/`ends_with` handle Unicode text by exact code points; empty prefixes/suffixes are always true. `for ch in s` walks a string one code point at a time, binding `ch` to a one-character `Str`; `break` and `continue` work as usual.
 
 **Structs.** `struct`/`rachana` with typed fields, struct literals, nested reads and writes (`a.b.c = v`), struct parameters and returns, and `[Struct]` arrays. Structs are value types. A struct field can be an array. Empty structs, `Unit` fields, and recursive by-value structs are rejected.
 
@@ -143,7 +143,7 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 
 - **Memory.** Strings, arrays, and struct copies in arrays are heap allocated and never freed. Fine for short programs, not for long-running ones.
 - **Error handling.** There is no `Option` or `Result`. `is_int` and `is_float` let you pre-check number text, but bad files, bad conversions and other failures still stop the program with a runtime error.
-- **Strings.** No methods, case conversion, padding, or Unicode whitespace trimming. `trim` only strips ASCII whitespace. `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text.
+- **Strings.** No methods, case conversion, padding, or Unicode whitespace trimming. `trim` only strips ASCII whitespace. `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text. `for ch in s` also yields code points, so combining marks and emoji modifiers come out as separate iterations.
 - **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories. `read_lines` splits on `\n` only (a lone `\r` is not a separator) and strips one trailing `\r` from each line; there is no `write_lines` helper yet, so join with `sanyojay`/`join` and call `write_file`.
 - **Environment.** `env` cannot tell an unset variable from an empty one by itself; use `env_exists`. There is no way to set or unset variables from RAM. The interpreter errors on non-UTF-8 values, while native code returns the raw bytes.
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.

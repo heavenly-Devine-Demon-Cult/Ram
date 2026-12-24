@@ -434,49 +434,72 @@ impl<'a> Interp<'a> {
                         Ok(())
                     }
                     ForIter::Array(iter_expr) => {
-                        let arr = match self.eval(iter_expr)? {
-                            Value::Array(a) => a,
-                            other => {
-                                return err(format!(
-                                    "{}: `for`/`prati` expects an array or a range, found {}",
-                                    line,
-                                    other.ty_name()
-                                ))
-                            }
-                        };
-                        let elem_ty = { arr.borrow().elem.clone() };
-                        let mut idx: usize = 0;
-                        loop {
-                            // Re-read the length every iteration (live semantics,
-                            // identical to the native backend's loop condition).
-                            let item = {
-                                let b = arr.borrow();
-                                if idx >= b.items.len() {
-                                    break;
+                        let iterable = self.eval(iter_expr)?;
+                        match iterable {
+                            Value::Array(arr) => {
+                                let elem_ty = { arr.borrow().elem.clone() };
+                                let mut idx: usize = 0;
+                                loop {
+                                    // Re-read the length every iteration (live semantics,
+                                    // identical to the native backend's loop condition).
+                                    let item = {
+                                        let b = arr.borrow();
+                                        if idx >= b.items.len() {
+                                            break;
+                                        }
+                                        b.items[idx].clone()
+                                    };
+                                    let mut scope = HashMap::new();
+                                    scope.insert(
+                                        var.clone(),
+                                        Binding {
+                                            value: item,
+                                            mutable: false,
+                                            ty: elem_ty.clone(),
+                                        },
+                                    );
+                                    self.scopes.push(scope);
+                                    let r = self.exec_block(body, false);
+                                    self.scopes.pop();
+                                    match r {
+                                        Ok(_) => {}
+                                        Err(EvalErr::Break) => break,
+                                        Err(EvalErr::Continue) => {}
+                                        Err(e) => return Err(e),
+                                    }
+                                    idx += 1;
                                 }
-                                b.items[idx].clone()
-                            };
-                            let mut scope = HashMap::new();
-                            scope.insert(
-                                var.clone(),
-                                Binding {
-                                    value: item,
-                                    mutable: false,
-                                    ty: elem_ty.clone(),
-                                },
-                            );
-                            self.scopes.push(scope);
-                            let r = self.exec_block(body, false);
-                            self.scopes.pop();
-                            match r {
-                                Ok(_) => {}
-                                Err(EvalErr::Break) => break,
-                                Err(EvalErr::Continue) => {}
-                                Err(e) => return Err(e),
+                                Ok(())
                             }
-                            idx += 1;
+                            Value::Str(s) => {
+                                for ch in s.chars() {
+                                    let mut scope = HashMap::new();
+                                    scope.insert(
+                                        var.clone(),
+                                        Binding {
+                                            value: Value::Str(ch.to_string()),
+                                            mutable: false,
+                                            ty: Type::Str,
+                                        },
+                                    );
+                                    self.scopes.push(scope);
+                                    let r = self.exec_block(body, false);
+                                    self.scopes.pop();
+                                    match r {
+                                        Ok(_) => {}
+                                        Err(EvalErr::Break) => break,
+                                        Err(EvalErr::Continue) => {}
+                                        Err(e) => return Err(e),
+                                    }
+                                }
+                                Ok(())
+                            }
+                            other => err(format!(
+                                "{}: `for`/`prati` expects an array, a string or a range, found {}",
+                                line,
+                                other.ty_name()
+                            )),
                         }
-                        Ok(())
                     }
                 }
             }
