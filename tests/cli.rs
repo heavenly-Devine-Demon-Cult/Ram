@@ -2189,3 +2189,196 @@ fn validation_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
+
+// ---- read_lines and environment helpers ----
+
+const FILES_ENV_OUT: &str = "0: [prathama pankti]\n1: [dvitīya pankti]\n2: []\n3: [tritiya pankti]\nmissing env is empty: true, exists: false\n";
+
+#[test]
+fn files_env_examples_match_in_both_modes() {
+    for name in ["files_env.ram", "files_env_en.ram"] {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, FILES_ENV_OUT, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("files_env_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, FILES_ENV_OUT, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn read_lines_edges_match_in_both_modes() {
+    let src = r#"kriya show(path: vakya) {
+    dhruva xs = patha_panktayah(path)
+    likh_pankti("-- ", maap(xs))
+    cara i = 0
+    yavat i < maap(xs) {
+        likh_pankti("[", xs[i], "]")
+        i += 1
+    }
+}
+dhruva files = yukti()
+cara i = 0
+yavat i < maap(files) {
+    show(files[i])
+    i += 1
+}
+"#;
+    let dir = workdir("readlines_edges");
+    let cases: [(&str, &str); 6] = [
+        ("empty", ""),
+        ("simple", "a\nb\n"),
+        ("blank", "a\n\nb"),
+        ("crlf", "a\r\nb\r\n"),
+        ("lone_cr", "abc\r"),
+        ("blank_lines", "\n\n"),
+    ];
+    let mut paths = Vec::new();
+    for (name, content) in cases {
+        let p = dir.join(format!("{}.txt", name));
+        fs::write(&p, content).unwrap();
+        paths.push(p);
+    }
+    let expected =
+        "-- 0\n-- 2\n[a]\n[b]\n-- 3\n[a]\n[]\n[b]\n-- 2\n[a]\n[b]\n-- 1\n[abc]\n-- 2\n[]\n[]\n";
+
+    let file = dir.join("main.ram");
+    fs::write(&file, src).unwrap();
+    let mut cmd = Command::new(ram());
+    cmd.arg("run").arg(&file);
+    for p in &paths {
+        cmd.arg(p);
+    }
+    let (code, out, err) = run_io(cmd, None);
+    assert_eq!(code, Some(0), "interpreter stderr: {}", err);
+    assert_eq!(out, expected);
+
+    if let Some(exe) = build_exe("readlines_edges", &file) {
+        let mut cmd = Command::new(&exe);
+        for p in &paths {
+            cmd.arg(p);
+        }
+        let (code, nout, nerr) = run_io(cmd, None);
+        assert_eq!(code, Some(0), "native stderr: {}", nerr);
+        assert_eq!(nout, expected);
+    }
+}
+
+#[test]
+fn read_lines_missing_file_errors_in_both_modes() {
+    let src = "likh_pankti(patha_panktayah(\"/nonexistent_ram_xyz/file\"))\n";
+    let needle = "cannot read file `/nonexistent_ram_xyz/file`";
+    let (ok, _, err) = run_src("readlines_missing", src);
+    assert!(!ok, "interpreter unexpectedly succeeded");
+    assert!(err.contains(needle), "interpreter error was: {}", err);
+    if let Some((n_ok, _, n_err)) = build_and_run_src("readlines_missing", src) {
+        assert!(!n_ok, "native unexpectedly succeeded");
+        assert!(n_err.contains(needle), "native error was: {}", n_err);
+    }
+}
+
+#[test]
+fn read_lines_iast_and_devanagari_aliases_match_in_both_modes() {
+    let src = r#"dhruva xs = paṭha_paṅktayaḥ("examples/lines.txt")
+likh_pankti(maap(xs), " ", xs[0], " ", xs[3])
+dhruva ys = पठ_पङ्क्तयः("examples/lines.txt")
+likh_pankti(माप(ys), " ", ys[1])
+"#;
+    let expected = "4 prathama pankti tritiya pankti\n4 dvitīya pankti\n";
+    let (ok, out, err) = run_src("readlines_iast", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("readlines_iast", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn env_helpers_match_in_both_modes() {
+    let src = r#"likh_pankti("[", paryavarana("RAM_TEST_VAR"), "] [", paryavarana("RAM_TEST_EMPTY"), "] [", paryavarana("RAM_TEST_MISSING_XYZ"), "]")
+likh_pankti(paryavarana_asti("RAM_TEST_VAR"), " ", paryavarana_asti("RAM_TEST_EMPTY"), " ", paryavarana_asti("RAM_TEST_MISSING_XYZ"))
+likh_pankti(paryāvaraṇa("RAM_TEST_VAR"), " ", paryāvaraṇa_asti("RAM_TEST_VAR"), " ", पर्यावरण("RAM_TEST_VAR"), " ", पर्यावरण_अस्ति("RAM_TEST_VAR"))
+"#;
+    let expected = "[namaste] [] []\ntrue true false\nnamaste true namaste true\n";
+    let dir = workdir("env_helpers");
+    let file = dir.join("main.ram");
+    fs::write(&file, src).unwrap();
+    let setup = |cmd: &mut Command| {
+        cmd.env("RAM_TEST_VAR", "namaste")
+            .env("RAM_TEST_EMPTY", "")
+            .env_remove("RAM_TEST_MISSING_XYZ");
+    };
+
+    let mut cmd = Command::new(ram());
+    cmd.arg("run").arg(&file);
+    setup(&mut cmd);
+    let (code, out, err) = run_io(cmd, None);
+    assert_eq!(code, Some(0), "interpreter stderr: {}", err);
+    assert_eq!(out, expected);
+
+    if let Some(exe) = build_exe("env_helpers", &file) {
+        let mut cmd = Command::new(&exe);
+        setup(&mut cmd);
+        let (code, nout, nerr) = run_io(cmd, None);
+        assert_eq!(code, Some(0), "native stderr: {}", nerr);
+        assert_eq!(nout, expected);
+    }
+}
+
+#[test]
+fn read_lines_and_env_type_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 6] = [
+        (
+            "read_lines_int",
+            "likh_pankti(patha_panktayah(1))\n",
+            "`read_lines`/`patha_panktayah` expects a Str path, found Int",
+        ),
+        (
+            "read_lines_arity",
+            "likh_pankti(patha_panktayah())\n",
+            "`read_lines`/`patha_panktayah` expects 1 argument (path), got 0",
+        ),
+        (
+            "env_int",
+            "likh_pankti(paryavarana(1))\n",
+            "`env`/`paryavarana` expects a Str name, found Int",
+        ),
+        (
+            "env_exists_bool",
+            "likh_pankti(paryavarana_asti(satya))\n",
+            "`env_exists`/`paryavarana_asti` expects a Str name, found Bool",
+        ),
+        (
+            "env_arity",
+            "likh_pankti(paryavarana(\"A\", \"B\"))\n",
+            "`env`/`paryavarana` expects 1 argument (name), got 2",
+        ),
+        (
+            "env_exists_arity",
+            "likh_pankti(paryavarana_asti())\n",
+            "`env_exists`/`paryavarana_asti` expects 1 argument (name), got 0",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("files_env_type_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted {}", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("files_env_type_{}", name), src);
+        assert!(!cok, "checker unexpectedly accepted {}", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for {} was: {}",
+            name,
+            cerr
+        );
+    }
+}

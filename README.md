@@ -10,7 +10,7 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.12.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove, string functions, formatting, math helpers, array sorting/reversing, structs, and imports all work in both the interpreter and native builds.
+Version **0.13.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading, environment variables, string functions, formatting, math helpers, array sorting/reversing, structs, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -65,7 +65,7 @@ while i < 10 {
 }
 ```
 
-`examples/` has more: arrays, structs, slices, string builtins, formatting, I/O, input validation, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
+`examples/` has more: arrays, structs, slices, string builtins, formatting, I/O, input validation, line files, environment variables, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
 
 ## What works
 
@@ -81,7 +81,7 @@ while i < 10 {
 
 **Structs.** `struct`/`rachana` with typed fields, struct literals, nested reads and writes (`a.b.c = v`), struct parameters and returns, and `[Struct]` arrays. Structs are value types. A struct field can be an array. Empty structs, `Unit` fields, and recursive by-value structs are rejected.
 
-**I/O and conversions.** `args()` returns the command-line arguments as `[Str]`. `read_line()` reads a line from stdin without the newline (empty string at EOF). `read_all()` reads everything left on stdin until end of input (empty string if nothing is left). `read_file`, `write_file`, `append_file`, `remove_file` and `file_exists` cover whole-file text work (append creates the file if needed). `to_str`, `to_int` and `to_float` convert between scalars and strings. `is_int` and `is_float` check whether a string would convert without stopping the program, so input can be checked before calling `to_int`/`to_float`. `exit(code)` ends the program with a status code. File and parse failures are runtime errors.
+**I/O and conversions.** `args()` returns the command-line arguments as `[Str]`. `read_line()` reads a line from stdin without the newline (empty string at EOF). `read_all()` reads everything left on stdin until end of input (empty string if nothing is left). `read_file`, `write_file`, `append_file`, `remove_file` and `file_exists` cover whole-file text work (append creates the file if needed). `read_lines` reads a UTF-8 file into a `[Str]` of lines; a trailing newline does not add an extra empty line, and CRLF line endings are stripped. `env(name)` returns an environment variable's value or `""` if it is unset, and `env_exists(name)` says whether it is set at all (so you can tell unset from empty). `to_str`, `to_int` and `to_float` convert between scalars and strings. `is_int` and `is_float` check whether a string would convert without stopping the program, so input can be checked before calling `to_int`/`to_float`. `exit(code)` ends the program with a status code. File and parse failures are runtime errors.
 
 **Math helpers.** Alongside `abs` and `sqrt`: `floor`, `ceil` and `round` take a `Float` and return an `Int` (`round` sends halves away from zero); `min` and `max` take two `Int`/`Float` values, keep `Int` when both are `Int`, and otherwise return `Float`.
 
@@ -102,6 +102,8 @@ while i < 10 {
 | `read_all` | `patha_sarvam` | पठ_सर्वम् | all remaining stdin until end of input |
 | `is_int` / `is_float` | `purnanka_asti` / `dashamsha_asti` | पूर्णाङ्क_अस्ति / दशांश_अस्ति | would `to_int` / `to_float` succeed on this string? |
 | `read_file` / `write_file` | `patha_patra` / `likh_patra` | पठ_पत्र / लिख्_पत्र | whole-file UTF-8 read / replace |
+| `read_lines` | `patha_panktayah` | पठ_पङ्क्तयः | read a UTF-8 file as `[Str]` lines (CRLF stripped, trailing newline ignored) |
+| `env` / `env_exists` | `paryavarana` / `paryavarana_asti` | पर्यावरण / पर्यावरण_अस्ति | environment variable value (or `""`) / whether it is set |
 | `to_str` / `to_int` / `to_float` | `vakya_kuru` / `purnanka_kuru` / `dashamsha_kuru` | वाक्य_कुरु / पूर्णाङ्क_कुरु / दशांश_कुरु | scalar conversions |
 | `exit` | `nirgama` | निर्गम | exit with an integer status |
 | `split` | `vibhaj` | विभज् | separator, or `""` for one item per code point |
@@ -142,7 +144,8 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 - **Memory.** Strings, arrays, and struct copies in arrays are heap allocated and never freed. Fine for short programs, not for long-running ones.
 - **Error handling.** There is no `Option` or `Result`. `is_int` and `is_float` let you pre-check number text, but bad files, bad conversions and other failures still stop the program with a runtime error.
 - **Strings.** No methods, case conversion, padding, or Unicode whitespace trimming. `trim` only strips ASCII whitespace. `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text.
-- **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories.
+- **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories. `read_lines` splits on `\n` only (a lone `\r` is not a separator) and strips one trailing `\r` from each line; there is no `write_lines` helper yet, so join with `sanyojay`/`join` and call `write_file`.
+- **Environment.** `env` cannot tell an unset variable from an empty one by itself; use `env_exists`. There is no way to set or unset variables from RAM. The interpreter errors on non-UTF-8 values, while native code returns the raw bytes.
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.
 - **Array helpers.** `sort` only takes `[Int]`, `[Float]` or `[Str]` and has no custom comparator; `[Bool]` and struct arrays are rejected. `reverse` copies the elements, so on arrays of structs the native backend shares the per-element heap copies between the old and new array (neither backend lets you mutate a struct in place inside an array, so this is not observable yet). No array `index_of`/binary search/filter/map helpers.
 - **Structs.** No `==`/`!=`, methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back.

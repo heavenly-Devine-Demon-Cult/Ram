@@ -1,0 +1,9 @@
+// Read a file as a list of lines, and look up environment variables.
+dhruva lines = patha_panktayah("examples/lines.txt")
+cara i = 0
+yavat i < maap(lines) {
+    likh_pankti(i, ": [", lines[i], "]")
+    i += 1
+}
+
+likh_pankti("missing env is empty: ", paryavarana("RAM_SURELY_NOT_SET_12345") == "", ", exists: ", paryavarana_asti("RAM_SURELY_NOT_SET_12345"))

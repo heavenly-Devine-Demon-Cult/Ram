@@ -1942,6 +1942,99 @@ impl<'a> Interp<'a> {
                         Err(e) => err(format!("{}: cannot read standard input: {}", line, e)),
                     };
                 }
+                "read_lines" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `read_lines`/`patha_panktayah` expects 1 argument (path), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let path = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `read_lines`/`patha_panktayah` expects a Str path, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let text = match std::fs::read_to_string(&path) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            return err(format!("{}: cannot read file `{}`: {}", line, path, e))
+                        }
+                    };
+                    let bytes = text.as_bytes();
+                    let mut items = Vec::new();
+                    let mut start = 0usize;
+                    for i in 0..bytes.len() {
+                        if bytes[i] == b'\n' {
+                            let mut end = i;
+                            if end > start && bytes[end - 1] == b'\r' {
+                                end -= 1;
+                            }
+                            items.push(Value::Str(text[start..end].to_string()));
+                            start = i + 1;
+                        }
+                    }
+                    if start < bytes.len() {
+                        let mut end = bytes.len();
+                        if end > start && bytes[end - 1] == b'\r' {
+                            end -= 1;
+                        }
+                        items.push(Value::Str(text[start..end].to_string()));
+                    }
+                    return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                        elem: Type::Str,
+                        items,
+                    }))));
+                }
+                "env" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `env`/`paryavarana` expects 1 argument (name), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let name = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `env`/`paryavarana` expects a Str name, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    return match std::env::var(&name) {
+                        Ok(v) => Ok(Value::Str(v)),
+                        Err(std::env::VarError::NotPresent) => Ok(Value::Str(String::new())),
+                        Err(std::env::VarError::NotUnicode(_)) => err(format!(
+                            "{}: environment variable `{}` is not valid UTF-8",
+                            line, name
+                        )),
+                    };
+                }
+                "env_exists" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `env_exists`/`paryavarana_asti` expects 1 argument (name), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(name) => Ok(Value::Bool(std::env::var_os(name).is_some())),
+                        other => err(format!(
+                            "{}: `env_exists`/`paryavarana_asti` expects a Str name, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
                 _ => {}
             }
         }

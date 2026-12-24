@@ -430,6 +430,15 @@ static void ram_remove_file(const char* path) {
     }
 }
 
+static const char* ram_env(const char* name) {
+    const char* v = getenv(name);
+    return v ? v : "";
+}
+
+static bool ram_env_exists(const char* name) {
+    return getenv(name) != NULL;
+}
+
 /* Byte offset of the idx-th code point; idx == count yields the end offset. */
 static int64_t ram_utf8_off(const char* s, int64_t idx) {
     int64_t n = 0;
@@ -756,6 +765,24 @@ static const char* ram_str_join(RamArr* a, const char* sep) {
     }
     r[pos] = '\0';
     return r;
+}
+
+static RamArr* ram_read_lines(const char* path) {
+    const char* text = ram_read_file(path);
+    RamArr* out = ram_arr_new(4);
+    size_t len = strlen(text);
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i == len || text[i] == '\n') {
+            if (i == len && start == len) break;
+            size_t end = i;
+            if (end > start && text[end - 1] == '\r') end--;
+            const char* piece = ram_str_dup_range(text + start, end - start);
+            ram_arr_push(out, (uint64_t)(uintptr_t)piece);
+            start = i + 1;
+        }
+    }
+    return out;
 }
 
 static uint64_t ram_arr_get(RamArr* a, int64_t i) {
@@ -3570,6 +3597,65 @@ impl Cg {
                     ));
                 }
                 Ok(("ram_read_all()".to_string(), CType::Str))
+            }
+            "read_lines" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `read_lines`/`patha_panktayah` expects 1 argument (path), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `read_lines`/`patha_panktayah` expects a Str path, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("p");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; ram_read_lines({}); }})",
+                        tmp, c, tmp
+                    ),
+                    CType::ArrStr,
+                ))
+            }
+            "env" | "env_exists" => {
+                let (label, helper) = if canon == "env" {
+                    ("`env`/`paryavarana`", "ram_env")
+                } else {
+                    ("`env_exists`/`paryavarana_asti`", "ram_env_exists")
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (name), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str name, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("n");
+                let ret = if canon == "env" {
+                    CType::Str
+                } else {
+                    CType::Bool
+                };
+                Ok((
+                    format!("({{ const char* {} = {}; {}({}); }})", tmp, c, helper, tmp),
+                    ret,
+                ))
             }
             _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),
         }

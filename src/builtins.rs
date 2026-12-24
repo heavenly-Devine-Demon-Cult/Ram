@@ -313,6 +313,30 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "पठ_सर्वम्",
         meaning: "read all remaining text from standard input until end of input; empty string if nothing remains (patha 'read' + sarvam 'all')",
     },
+    Builtin {
+        canonical: "read_lines",
+        english: "read_lines",
+        sanskrit_ascii: "patha_panktayah",
+        sanskrit_iast: "paṭha_paṅktayaḥ",
+        sanskrit_devanagari: "पठ_पङ्क्तयः",
+        meaning: "read a UTF-8 file and split it into lines (patha 'read' + panktayah 'lines'); a trailing newline does not add an empty line, and CRLF endings are stripped",
+    },
+    Builtin {
+        canonical: "env",
+        english: "env",
+        sanskrit_ascii: "paryavarana",
+        sanskrit_iast: "paryāvaraṇa",
+        sanskrit_devanagari: "पर्यावरण",
+        meaning: "environment, surroundings; value of an environment variable, or empty string if unset (modern coinage)",
+    },
+    Builtin {
+        canonical: "env_exists",
+        english: "env_exists",
+        sanskrit_ascii: "paryavarana_asti",
+        sanskrit_iast: "paryāvaraṇa_asti",
+        sanskrit_devanagari: "पर्यावरण_अस्ति",
+        meaning: "whether an environment variable is set, even if its value is empty (paryavarana 'environment' + asti 'is')",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -377,6 +401,9 @@ mod tests {
         assert_eq!(canonical("pūrṇāṅka_asti"), Some("is_int"));
         assert_eq!(canonical("daśāṃśa_asti"), Some("is_float"));
         assert_eq!(canonical("paṭha_sarvam"), Some("read_all"));
+        assert_eq!(canonical("paṭha_paṅktayaḥ"), Some("read_lines"));
+        assert_eq!(canonical("paryāvaraṇa"), Some("env"));
+        assert_eq!(canonical("paryāvaraṇa_asti"), Some("env_exists"));
         assert_eq!(canonical("nope"), None);
     }
 }

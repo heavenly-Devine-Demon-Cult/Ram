@@ -1,0 +1,9 @@
+// Read a file as a list of lines, and look up environment variables.
+let lines = read_lines("examples/lines.txt")
+let mut i = 0
+while i < len(lines) {
+    println(i, ": [", lines[i], "]")
+    i += 1
+}
+
+println("missing env is empty: ", env("RAM_SURELY_NOT_SET_12345") == "", ", exists: ", env_exists("RAM_SURELY_NOT_SET_12345"))
