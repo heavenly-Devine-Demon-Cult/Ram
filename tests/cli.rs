@@ -2509,7 +2509,7 @@ fn array_search_type_errors_are_rejected_in_both_modes() {
         (
             "contains_structs",
             struct_case,
-            "`contains`/`antargata` expects an array of Int, Float, Bool or Str, found [Bindu]",
+            "`contains`/`antargata` expects an array of Int, Float, Bool, Str or an enum, found [Bindu]",
         ),
         (
             "contains_arity",
@@ -2954,6 +2954,31 @@ fn literal_pattern_examples_match_in_both_modes() {
         assert!(ok, "{} failed: {}", name, err);
         assert_eq!(out, expected, "interpreter output for {}", name);
         if let Some(exe) = build_exe(&format!("literals_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, expected, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn enum_array_examples_match_in_both_modes() {
+    let cases = [
+        (
+            "enum_arrays.ram",
+            "[chinha.rikta, chinha.sankhya(1), chinha.shabda(hi)]\n[chinha.shabda(hi), chinha.sankhya(1), chinha.rikta]\ntrue 2\n[chinha.rikta, chinha.sankhya(1), chinha.shabda(hi), chinha.sankhya(2)]\nchinha.sankhya(2)\nchinha.rikta\nchinha.sankhya(1)\nchinha.shabda(hi)\npeti { vastu: [chinha.rikta, chinha.shabda(s)] }\n",
+        ),
+        (
+            "enum_arrays_en.ram",
+            "[Mark.Empty, Mark.Number(1), Mark.Text(hi)]\n[Mark.Text(hi), Mark.Number(1), Mark.Empty]\ntrue 2\n[Mark.Empty, Mark.Number(1), Mark.Text(hi), Mark.Number(2)]\nMark.Number(2)\nMark.Empty\nMark.Number(1)\nMark.Text(hi)\nBox { items: [Mark.Empty, Mark.Text(s)] }\n",
+        ),
+    ];
+    for (name, expected) in cases {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, expected, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("enum_arrays_{}", name), &path) {
             let (code, nout, nerr) = run_io(Command::new(&exe), None);
             assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
             assert_eq!(nout, expected, "native output for {}", name);
@@ -3542,6 +3567,87 @@ fn literal_pattern_and_enum_equality_errors_are_rejected_in_both_modes() {
             err
         );
         let (cok, _, cerr) = check_src(&format!("lit_eq_c_{}", name), src);
+        assert!(!cok, "checker accepted `{}`", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for `{}` was: {}",
+            name,
+            cerr
+        );
+    }
+}
+
+#[test]
+fn enum_arrays_work_in_both_modes() {
+    let src = r#"varga A { x, y(purnanka), z(vakya) }
+rachana box { items: [A] }
+
+cara xs: [A] = [A.x, A.y(1), A.z("hi")]
+likh_pankti(len(xs), " ", xs[0], " ", xs[2])
+likh_pankti(xs)
+likh_pankti(reverse(xs))
+likh_pankti(contains(xs, A.y(1)), " ", contains(xs, A.y(2)), " ", index_of(xs, A.z("hi")), " ", index_of(xs, A.z("no")))
+push(xs, A.y(2))
+cara last: A = pop(xs)
+likh_pankti(len(xs), " ", last)
+xs[0] = A.z("new")
+likh_pankti(xs[0])
+prati a madhye xs { likh_pankti(a) }
+cara empty: [A] = []
+push(empty, A.x)
+likh_pankti(empty)
+dhruva b = box { items: [A.x, A.z("s")] }
+likh_pankti(b.items[1], " ", b)
+kriya first_or(a: [A], fallback: A) -> A {
+    yadi len(a) > 0 { phala a[0]; }
+    phala fallback;
+}
+likh_pankti(first_or([A.x, A.y(3)], A.y(9)))
+"#;
+    let expected = "3 A.x A.z(hi)\n[A.x, A.y(1), A.z(hi)]\n[A.z(hi), A.y(1), A.x]\ntrue false 2 -1\n3 A.y(2)\nA.z(new)\nA.z(new)\nA.y(1)\nA.z(hi)\n[A.x]\nA.z(s) box { items: [A.x, A.z(s)] }\nA.x\n";
+    let (ok, out, err) = run_src("enum_arrays", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("enum_arrays", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn enum_array_type_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 4] = [
+        (
+            "contains_wrong_enum",
+            "varga A { x }\nvarga B { x }\ndhruva xs: [A] = [A.x]\nlikh_pankti(contains(xs, B.x))\n",
+            "`contains`/`antargata` expects an element of type A for this array, found B",
+        ),
+        (
+            "contains_scalar",
+            "varga A { x }\ndhruva xs: [A] = [A.x]\nlikh_pankti(contains(xs, 1))\n",
+            "`contains`/`antargata` expects an element of type A for this array, found Int",
+        ),
+        (
+            "index_of_wrong_enum",
+            "varga A { x }\nvarga B { x }\ndhruva xs: [A] = [A.x]\nlikh_pankti(index_of(xs, B.x))\n",
+            "`index_of`/`suchi` expects an element of type A for this array, found B",
+        ),
+        (
+            "sort_enum_array",
+            "varga A { x, y }\ndhruva xs: [A] = [A.x, A.y]\nlikh_pankti(sort(xs))\n",
+            "`sort`/`kramay` expects an array of Int, Float or Str, found [A]",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("enum_arr_i_{}", name), src);
+        assert!(!ok, "interpreter accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for `{}` was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("enum_arr_c_{}", name), src);
         assert!(!cok, "checker accepted `{}`", name);
         assert!(
             cerr.contains(needle),

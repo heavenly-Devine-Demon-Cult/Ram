@@ -1,0 +1,23 @@
+// Arrays of enum values: literals, indexing, push/pop, search, reverse and loops.
+varga chinha {
+    rikta
+    sankhya(purnanka)
+    shabda(vakya)
+}
+
+rachana peti {
+    vastu: [chinha]
+}
+
+cara xs: [chinha] = [chinha.rikta, chinha.sankhya(1), chinha.shabda("hi")]
+likh_pankti(xs)
+likh_pankti(reverse(xs))
+likh_pankti(contains(xs, chinha.sankhya(1)), " ", index_of(xs, chinha.shabda("hi")))
+push(xs, chinha.sankhya(2))
+likh_pankti(xs)
+cara last: chinha = pop(xs)
+likh_pankti(last)
+prati v madhye xs { likh_pankti(v) }
+
+dhruva p = peti { vastu: [chinha.rikta, chinha.shabda("s")] }
+likh_pankti(p)

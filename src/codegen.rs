@@ -25,6 +25,7 @@ enum CType {
     ArrBool,
     ArrStr,
     ArrStruct(&'static str),
+    ArrEnum(&'static str),
     /// User-defined struct type; carries the source name (interned for the
     /// lifetime of the compiler process).
     Struct(&'static str),
@@ -50,6 +51,14 @@ fn enum_print_fn(name: &str) -> String {
 
 fn enum_eq_fn(name: &str) -> String {
     format!("ram_eq_e_{}", mangle(name))
+}
+
+fn enum_arr_index_fn(name: &str) -> String {
+    format!("ram_arr_index_e_{}", mangle(name))
+}
+
+fn enum_arr_print_fn(name: &str) -> String {
+    format!("ram_print_arr_e_{}", mangle(name))
 }
 
 fn ctype_field_kind(t: CType) -> FieldKind {
@@ -122,7 +131,8 @@ impl CType {
             | CType::ArrFloat
             | CType::ArrBool
             | CType::ArrStr
-            | CType::ArrStruct(_) => "RamArr*".to_string(),
+            | CType::ArrStruct(_)
+            | CType::ArrEnum(_) => "RamArr*".to_string(),
             CType::Struct(n) => format!("RamS_{}", mangle(n)),
             CType::Enum(n) => format!("RamE_{}", mangle(n)),
         }
@@ -140,6 +150,7 @@ impl CType {
             CType::ArrBool => "[Bool]".to_string(),
             CType::ArrStr => "[Str]".to_string(),
             CType::ArrStruct(n) => format!("[{}]", n),
+            CType::ArrEnum(n) => format!("[{}]", n),
             CType::Struct(n) => n.to_string(),
             CType::Enum(n) => n.to_string(),
         }
@@ -157,6 +168,7 @@ impl CType {
             CType::ArrBool => Some(CType::Bool),
             CType::ArrStr => Some(CType::Str),
             CType::ArrStruct(n) => Some(CType::Struct(n)),
+            CType::ArrEnum(n) => Some(CType::Enum(n)),
             _ => None,
         }
     }
@@ -168,6 +180,7 @@ impl CType {
             CType::Bool => Some(CType::ArrBool),
             CType::Str => Some(CType::ArrStr),
             CType::Struct(n) => Some(CType::ArrStruct(n)),
+            CType::Enum(n) => Some(CType::ArrEnum(n)),
             _ => None,
         }
     }
@@ -180,6 +193,7 @@ impl CType {
             CType::ArrBool => Some("ram_print_arr_b".to_string()),
             CType::ArrStr => Some("ram_print_arr_s".to_string()),
             CType::ArrStruct(n) => Some(format!("ram_print_arr_s_{}", mangle(n))),
+            CType::ArrEnum(n) => Some(format!("ram_print_arr_e_{}", mangle(n))),
             _ => None,
         }
     }
@@ -195,7 +209,8 @@ impl CType {
             | CType::ArrFloat
             | CType::ArrBool
             | CType::ArrStr
-            | CType::ArrStruct(_) => "((RamArr*)0)".to_string(),
+            | CType::ArrStruct(_)
+            | CType::ArrEnum(_) => "((RamArr*)0)".to_string(),
             CType::Struct(_) | CType::Enum(_) => format!("({}){{0}}", self.c_name()),
         }
     }
@@ -1102,6 +1117,13 @@ fn store_u64(ty: CType, code: &str) -> String {
                 tag, tag, tag, code
             )
         }
+        CType::Enum(n) => {
+            let tag = enum_tag(n).c_name();
+            format!(
+                "(({{ {}* __ram_ep = ({}*)malloc(sizeof({})); if (!__ram_ep) ram_fatal(\"out of memory\"); *__ram_ep = ({}); (uint64_t)(uintptr_t)__ram_ep; }}))",
+                tag, tag, tag, code
+            )
+        }
         _ => unreachable!("store_u64 called with non-element type"),
     }
 }
@@ -1114,6 +1136,7 @@ fn decode_u64(ty: CType, raw: &str) -> String {
         CType::Bool => format!("(({}) != 0)", raw),
         CType::Str => format!("((const char*)(uintptr_t)({}))", raw),
         CType::Struct(n) => format!("(*(({}*)(uintptr_t)({})))", struct_tag(n).c_name(), raw),
+        CType::Enum(n) => format!("(*(({}*)(uintptr_t)({})))", enum_tag(n).c_name(), raw),
         _ => unreachable!("decode_u64 called with non-element type"),
     }
 }
@@ -1589,6 +1612,49 @@ impl Cg {
                 line(&mut out, 1, "}");
                 line(&mut out, 1, "return false;");
                 line(&mut out, 0, "}");
+
+                line(
+                    &mut out,
+                    0,
+                    &format!("static void {}(RamArr* a) {{", enum_arr_print_fn(&name)),
+                );
+                line(&mut out, 1, "printf(\"[\");");
+                line(&mut out, 1, "for (int64_t i = 0; i < a->len; i++) {");
+                line(&mut out, 2, "if (i) printf(\", \");");
+                let etag = enum_tag(&name).c_name();
+                line(
+                    &mut out,
+                    2,
+                    &format!("{} v = *(({}*)(uintptr_t)a->data[i]);", etag, etag),
+                );
+                line(&mut out, 2, &format!("{}(v);", enum_print_fn(&name)));
+                line(&mut out, 1, "}");
+                line(&mut out, 1, "printf(\"]\");");
+                line(&mut out, 0, "}");
+
+                line(
+                    &mut out,
+                    0,
+                    &format!(
+                        "static int64_t {}(RamArr* a, {} v) {{",
+                        enum_arr_index_fn(&name),
+                        etag
+                    ),
+                );
+                line(&mut out, 1, "for (int64_t i = 0; i < a->len; i++) {");
+                line(
+                    &mut out,
+                    2,
+                    &format!("{} x = *(({}*)(uintptr_t)a->data[i]);", etag, etag),
+                );
+                line(
+                    &mut out,
+                    2,
+                    &format!("if ({}(x, v)) return i;", enum_eq_fn(&name)),
+                );
+                line(&mut out, 1, "}");
+                line(&mut out, 1, "return -1;");
+                line(&mut out, 0, "}");
             }
             out.push('\n');
         }
@@ -1680,7 +1746,8 @@ impl Cg {
                         | CType::ArrFloat
                         | CType::ArrBool
                         | CType::ArrStr
-                        | CType::ArrStruct(_) => {
+                        | CType::ArrStruct(_)
+                        | CType::ArrEnum(_) => {
                             let helper = ft.arr_print_helper().unwrap();
                             line(&mut out, 1, &format!("{}({});", helper, fe));
                         }
@@ -3643,7 +3710,8 @@ impl Cg {
                         | CType::ArrFloat
                         | CType::ArrBool
                         | CType::ArrStr
-                        | CType::ArrStruct(_) => {
+                        | CType::ArrStruct(_)
+                        | CType::ArrEnum(_) => {
                             let helper = t.arr_print_helper().unwrap();
                             let tmp = self.fresh("parr");
                             s.push_str(&format!(
@@ -4149,14 +4217,15 @@ impl Cg {
                     ));
                 }
                 if let Some(elem) = at.elem() {
-                    let helper = match elem {
-                        CType::Int => "ram_arr_index_i",
-                        CType::Float => "ram_arr_index_d",
-                        CType::Bool => "ram_arr_index_b",
-                        CType::Str => "ram_arr_index_s",
+                    let helper: String = match elem {
+                        CType::Int => "ram_arr_index_i".to_string(),
+                        CType::Float => "ram_arr_index_d".to_string(),
+                        CType::Bool => "ram_arr_index_b".to_string(),
+                        CType::Str => "ram_arr_index_s".to_string(),
+                        CType::Enum(n) => enum_arr_index_fn(n),
                         _ => {
                             return Err(format!(
-                                "{}: `contains`/`antargata` expects an array of Int, Float, Bool or Str, found {}",
+                                "{}: `contains`/`antargata` expects an array of Int, Float, Bool, Str or an enum, found {}",
                                 line_no,
                                 at.name()
                             ))
@@ -4263,14 +4332,15 @@ impl Cg {
                     ));
                 }
                 if let Some(elem) = at.elem() {
-                    let helper = match elem {
-                        CType::Int => "ram_arr_index_i",
-                        CType::Float => "ram_arr_index_d",
-                        CType::Bool => "ram_arr_index_b",
-                        CType::Str => "ram_arr_index_s",
+                    let helper: String = match elem {
+                        CType::Int => "ram_arr_index_i".to_string(),
+                        CType::Float => "ram_arr_index_d".to_string(),
+                        CType::Bool => "ram_arr_index_b".to_string(),
+                        CType::Str => "ram_arr_index_s".to_string(),
+                        CType::Enum(n) => enum_arr_index_fn(n),
                         _ => {
                             return Err(format!(
-                                "{}: `index_of`/`suchi` expects an array of Int, Float, Bool or Str, found {}",
+                                "{}: `index_of`/`suchi` expects an array of Int, Float, Bool, Str or an enum, found {}",
                                 line_no,
                                 at.name()
                             ))
@@ -4598,7 +4668,7 @@ impl Cg {
                     CType::ArrInt => 0,
                     CType::ArrFloat => 1,
                     CType::ArrStr => 2,
-                    CType::ArrBool | CType::ArrStruct(_) => {
+                    CType::ArrBool | CType::ArrStruct(_) | CType::ArrEnum(_) => {
                         return Err(format!(
                             "{}: `sort`/`kramay` expects an array of Int, Float or Str, found {}",
                             line_no,
@@ -4638,6 +4708,7 @@ impl Cg {
                         | CType::ArrBool
                         | CType::ArrStr
                         | CType::ArrStruct(_)
+                        | CType::ArrEnum(_)
                 ) {
                     return Err(format!(
                         "{}: `reverse`/`viparyay` expects an array, found {}",

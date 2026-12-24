@@ -119,6 +119,7 @@ pub fn type_name(t: &Type) -> String {
 fn array_search_index(
     arr: &Rc<RefCell<ArrVal>>,
     needle: &Value,
+    enums: &HashMap<String, &EnumDef>,
     line: usize,
     label: &str,
 ) -> Result<i64, EvalErr> {
@@ -140,6 +141,17 @@ fn array_search_index(
             .items
             .iter()
             .position(|v| matches!(v, Value::Str(x) if x == n)),
+        (Type::Struct(ename), Value::Enum(n)) if enums.contains_key(ename) => {
+            if &n.name != ename {
+                return err(format!(
+                    "{}: {} expects an element of type {} for this array, found {}",
+                    line, label, ename, n.name
+                ));
+            }
+            b.items
+                .iter()
+                .position(|v| matches!(v, Value::Enum(e) if enum_values_equal(e, n)))
+        }
         (Type::Int | Type::Float | Type::Bool | Type::Str, other) => {
             return err(format!(
                 "{}: {} expects an element of type {} for this array, found {}",
@@ -149,9 +161,18 @@ fn array_search_index(
                 other.ty_name()
             ));
         }
+        (Type::Struct(ename), other) if enums.contains_key(ename) => {
+            return err(format!(
+                "{}: {} expects an element of type {} for this array, found {}",
+                line,
+                label,
+                ename,
+                other.ty_name()
+            ));
+        }
         (other, _) => {
             return err(format!(
-                "{}: {} expects an array of Int, Float, Bool or Str, found [{}]",
+                "{}: {} expects an array of Int, Float, Bool, Str or an enum, found [{}]",
                 line,
                 label,
                 type_name(other)
@@ -2333,7 +2354,7 @@ impl<'a> Interp<'a> {
                         }
                         (Value::Array(a), needle) => {
                             let idx =
-                                array_search_index(a, needle, line, "`contains`/`antargata`")?;
+                                array_search_index(a, needle, &self.enums, line, "`contains`/`antargata`")?;
                             Ok(Value::Bool(idx >= 0))
                         }
                         (Value::Str(_), b) => err(format!(
@@ -2404,7 +2425,7 @@ impl<'a> Interp<'a> {
                             }))
                         }
                         (Value::Array(a), needle) => {
-                            let idx = array_search_index(a, needle, line, "`index_of`/`suchi`")?;
+                            let idx = array_search_index(a, needle, &self.enums, line, "`index_of`/`suchi`")?;
                             Ok(Value::Int(idx))
                         }
                         (Value::Str(_), b) => err(format!(

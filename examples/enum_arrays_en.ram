@@ -1,0 +1,23 @@
+// Arrays of enum values: literals, indexing, push/pop, search, reverse and loops.
+enum Mark {
+    Empty
+    Number(Int)
+    Text(Str)
+}
+
+struct Box {
+    items: [Mark]
+}
+
+let mut xs: [Mark] = [Mark.Empty, Mark.Number(1), Mark.Text("hi")]
+println(xs)
+println(reverse(xs))
+println(contains(xs, Mark.Number(1)), " ", index_of(xs, Mark.Text("hi")))
+push(xs, Mark.Number(2))
+println(xs)
+let mut last: Mark = pop(xs)
+println(last)
+for v in xs { println(v); }
+
+let p = Box { items: [Mark.Empty, Mark.Text("s")] };
+println(p)
