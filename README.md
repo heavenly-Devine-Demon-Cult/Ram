@@ -7,7 +7,7 @@ capabilities. Sanskrit is its native linguistic foundation, English keywords are
 first-class, and both produce exactly the same semantics. The implementation is written
 in Rust and ships with a tree-walking interpreter and a native C backend.
 
-> **Status: Milestone 2 in progress — arrays, structs (records), arrays of structs, nested field assignment and IAST input are live.**
+> **Status: Milestone 2 in progress — arrays, structs (records), arrays of structs, nested field assignment, Unicode string indexing/slicing, array slicing and IAST input are live.**
 > Everything described under "Language at a glance" is implemented and covered by tests.
 > See "Roadmap" for what is not there yet.
 >
@@ -107,6 +107,13 @@ Supplementary spellings also work: IAST with diacritics (`kriyā`, `yāvat`, `ph
   `[a, b, c]`. Arrays are **reference values**: assigning/passing shares storage (no copy).
   An empty literal `[]` needs a type annotation: `cara xs: [purnanka] = []`.
   Arrays of structs `[Bindu]` hold copies on push/set and return copies on index/pop/for.
+  Slicing `a[start..end]` (half-open, `len`/`maap` allowed as bounds) returns a **new**
+  array with copied elements, independent of the original storage.
+- **Strings:** immutable UTF-8; `len`/`maap` counts Unicode code points; `s[i]` returns the
+  one-code-point string at index `i` (bounds-checked); `s[start..end]` returns a new
+  substring by code-point positions (half-open, bounds-checked). `+` is concatenation,
+  comparisons are lexicographic. Indexing/slicing counts code points (including combining
+  marks), not bytes or grapheme clusters.
 - **Structs (records):** `rachana` / `struct` declarations with typed fields, literals
   `Bindu { x: 3.0, y: 4.0 }`, field access `p.x` (including nested reads `s.sthana.x`),
   field assignment and compound assignment `p.x = v` / `p.x += v` and nested paths
@@ -283,7 +290,7 @@ Source layout:
 - Array limitations: element arrays may not be nested in native mode (`[[Int]]` works only
   in the interpreter); arrays are reference values (no copy-on-assignment); `push`/`pop`
   only accept a plain mutable array variable, not an arbitrary array expression (so not
-  `p.field` or `arr[0]`); no array/string slicing yet.
+  `p.field` or `arr[0]`).
 - Struct limitations: empty structs, `Unit` fields and recursive by-value structs are
   rejected; structs cannot be compared with `==`/`!=` yet; an empty struct literal `Name {}`
   is not parseable (struct literals must list at least one `field: value`); field
@@ -291,7 +298,12 @@ Source layout:
   element (`arr[0].x = v` is not supported yet — read the element, modify a copy, and
   assign it back); methods on structs are not implemented yet.
 - Arrays of structs in native mode allocate a small heap copy per stored element and
-  never free it (no memory management yet).
+  never free it (no memory management yet). The same applies to native string indexing
+  (`ram_str_at`) and string slicing (`ram_str_slice`), which heap-allocate each result.
+- Indexing has no negative-from-end form (`s[-1]` is an out-of-bounds error, not "last");
+  slices require explicit `start..end` with `0 <= start <= end <= len`.
+- Slicing arrays of arrays works only in the interpreter (nested array element types are
+  still unsupported in native mode).
 - Arrays, strings and concatenations are never freed (no memory management yet).
 - Evaluation order note: builtin `print`/`likh_pankti` streams its arguments left-to-right
   in native code, while the interpreter evaluates all arguments before printing; with
@@ -347,6 +359,13 @@ Source layout:
 - Runtime errors: division by zero, out-of-bounds index (positive and negative), pop from
   empty array — in interpreter and native binary.
 - Unicode string length and concatenation.
+- String indexing and slicing by code point (`नमस्ते जगत्`), array slicing returning an
+  independent copy, slicing arrays of structs, slicing concatenated-string expressions.
+- Slices examples in Romanized Sanskrit and pure English (`slices.ram`, `slices_en.ram`)
+  produce identical output in interpreter and native builds.
+- Slice errors in both modes: index/slice on non-indexable values, non-Int index or
+  bounds, string out-of-bounds index (including negative and Unicode), slice range
+  out of bounds (negative, reversed, past end) for strings and arrays.
 
 ---
 
@@ -354,9 +373,9 @@ Source layout:
 
 - **Milestone 2 — real programs:** ~~typed arrays, `for` over arrays, `push`/`pop`, IAST
   keyword input, struct/records, nested field assignment, arrays of structs in native
-  mode~~ (done); next: string methods, `fmt`/`str` conversion, labelled loops, nested
-  arrays in native mode, standard library modules (`ganita` math, `vakya` text, `patha`
-  I/O), file I/O.
+  mode, Unicode string indexing/slicing, array slicing~~ (done); next: string methods,
+  `fmt`/`str` conversion, labelled loops, nested arrays in native mode, standard library
+  modules (`ganita` math, `vakya` text, `patha` I/O), file I/O.
 - **Milestone 3 — language depth:** modules/imports, enums + pattern matching, generics or
   interfaces, option/result error handling, closures.
 - **Milestone 4 — systems:** ownership/move semantics, references/borrowing, memory

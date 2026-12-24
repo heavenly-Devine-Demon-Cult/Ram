@@ -166,10 +166,17 @@ pub enum Expr {
         args: Vec<Expr>,
         line: usize,
     },
-    /// Indexing expression: `arr[i]`
+    /// Indexing expression: `arr[i]` or `s[i]`
     Index {
         target: Box<Expr>,
         index: Box<Expr>,
+        line: usize,
+    },
+    /// Half-open slicing: `s[start..end]` or `arr[start..end]`
+    Slice {
+        target: Box<Expr>,
+        start: Box<Expr>,
+        end: Box<Expr>,
         line: usize,
     },
     Assign {

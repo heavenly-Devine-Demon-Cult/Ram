@@ -553,13 +553,24 @@ impl Parser {
             if self.is(&Tok::LBracket) {
                 let t = self.peek().clone();
                 self.advance();
-                let index = self.parse_expr()?;
-                self.expect(&Tok::RBracket, "`]`")?;
-                expr = Expr::Index {
-                    target: Box::new(expr),
-                    index: Box::new(index),
-                    line: t.line,
-                };
+                let start = self.parse_expr()?;
+                if self.eat(&Tok::DotDot) {
+                    let end = self.parse_expr()?;
+                    self.expect(&Tok::RBracket, "`]`")?;
+                    expr = Expr::Slice {
+                        target: Box::new(expr),
+                        start: Box::new(start),
+                        end: Box::new(end),
+                        line: t.line,
+                    };
+                } else {
+                    self.expect(&Tok::RBracket, "`]`")?;
+                    expr = Expr::Index {
+                        target: Box::new(expr),
+                        index: Box::new(start),
+                        line: t.line,
+                    };
+                }
             } else if self.is(&Tok::Dot) {
                 let t = self.peek().clone();
                 self.advance();

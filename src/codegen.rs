@@ -210,6 +210,62 @@ static void ram_fatal(const char* msg) {
     exit(1);
 }
 
+/* Byte offset of the idx-th code point; idx == count yields the end offset. */
+static int64_t ram_utf8_off(const char* s, int64_t idx) {
+    int64_t n = 0;
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p) {
+        if ((*p & 0xC0) != 0x80) {
+            if (n == idx) return (int64_t)(p - (const unsigned char*)s);
+            n++;
+        }
+        p++;
+    }
+    return (int64_t)(p - (const unsigned char*)s);
+}
+
+/* One-code-point substring `s[i]`, UTF-8 aware and bounds-checked. */
+static const char* ram_str_at(const char* s, int64_t i) {
+    int64_t len = ram_str_len(s);
+    if (i < 0 || i >= len) {
+        char msg[128];
+        snprintf(msg, sizeof msg, "index out of bounds: index %lld, length %lld",
+                 (long long)i, (long long)len);
+        ram_fatal(msg);
+    }
+    int64_t a = ram_utf8_off(s, i);
+    int64_t b = ram_utf8_off(s, i + 1);
+    int64_t n = b - a;
+    char* r = (char*)malloc((size_t)n + 1);
+    if (!r) ram_fatal("out of memory");
+    memcpy(r, s + a, (size_t)n);
+    r[n] = '\0';
+    return r;
+}
+
+static void ram_slice_check(int64_t start, int64_t end, int64_t len) {
+    if (start < 0 || end < start || end > len) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "slice range out of bounds: %lld..%lld, length %lld",
+                 (long long)start, (long long)end, (long long)len);
+        ram_fatal(msg);
+    }
+}
+
+/* Half-open code-point slice `s[start..end]`. */
+static const char* ram_str_slice(const char* s, int64_t start, int64_t end) {
+    int64_t len = ram_str_len(s);
+    ram_slice_check(start, end, len);
+    int64_t a = ram_utf8_off(s, start);
+    int64_t b = ram_utf8_off(s, end);
+    int64_t n = b - a;
+    char* r = (char*)malloc((size_t)n + 1);
+    if (!r) ram_fatal("out of memory");
+    memcpy(r, s + a, (size_t)n);
+    r[n] = '\0';
+    return r;
+}
+
 static int64_t ram_div(int64_t a, int64_t b, int is_mod) {
     if (b == 0) ram_fatal(is_mod ? "remainder by zero" : "division by zero");
     return is_mod ? (a % b) : (a / b);
@@ -503,6 +559,9 @@ fn expr_has_return(e: &Expr) -> bool {
         Expr::Call { args, .. } => args.iter().any(expr_has_return),
         Expr::Array(elems) => elems.iter().any(expr_has_return),
         Expr::Index { target, index, .. } => expr_has_return(target) || expr_has_return(index),
+        Expr::Slice {
+            target, start, end, ..
+        } => expr_has_return(target) || expr_has_return(start) || expr_has_return(end),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_has_return(e)),
         Expr::Field { target, .. } => expr_has_return(target),
         Expr::FieldAssign { value, .. } => expr_has_return(value),
@@ -1565,19 +1624,29 @@ impl Cg {
                 line: line_no,
             } => {
                 let (tc, tt) = self.emit_expr(target)?;
-                let elem = tt.elem().ok_or_else(|| {
-                    format!("{}: cannot index a value of type {}", line_no, tt.name())
-                })?;
                 let (ic, it) = self.emit_expr(index)?;
                 if it != CType::Int {
                     return Err(format!(
-                        "{}: array index must be Int, found {}",
+                        "{}: index must be Int, found {}",
                         line_no,
                         it.name()
                     ));
                 }
-                let atmp = self.fresh("arr");
                 let itmp = self.fresh("i");
+                if tt == CType::Str {
+                    let stmp = self.fresh("str");
+                    return Ok((
+                        format!(
+                            "({{ const char* {} = {}; int64_t {} = {}; ram_str_at({}, {}); }})",
+                            stmp, tc, itmp, ic, stmp, itmp
+                        ),
+                        CType::Str,
+                    ));
+                }
+                let elem = tt.elem().ok_or_else(|| {
+                    format!("{}: cannot index a value of type {}", line_no, tt.name())
+                })?;
+                let atmp = self.fresh("arr");
                 Ok((
                     format!(
                         "({{ RamArr* {} = {}; int64_t {} = {}; {}; }})",
@@ -1589,6 +1658,60 @@ impl Cg {
                     ),
                     elem,
                 ))
+            }
+            Expr::Slice {
+                target,
+                start,
+                end,
+                line: line_no,
+            } => {
+                let (tc, tt) = self.emit_expr(target)?;
+                let (sc, st) = self.emit_expr(start)?;
+                let (ec, et) = self.emit_expr(end)?;
+                if st != CType::Int || et != CType::Int {
+                    return Err(format!(
+                        "{}: slice bounds must be Int, found {} and {}",
+                        line_no,
+                        st.name(),
+                        et.name()
+                    ));
+                }
+                let stmp = self.fresh("sl");
+                let etmp = self.fresh("el");
+                if tt == CType::Str {
+                    let ttmp = self.fresh("str");
+                    return Ok((
+                        format!(
+                            "({{ const char* {} = {}; int64_t {} = {}; int64_t {} = {}; ram_str_slice({}, {}, {}); }})",
+                            ttmp, tc, stmp, sc, etmp, ec, ttmp, stmp, etmp
+                        ),
+                        CType::Str,
+                    ));
+                }
+                let elem = tt.elem().ok_or_else(|| {
+                    format!("{}: cannot slice a value of type {}", line_no, tt.name())
+                })?;
+                let atmp = self.fresh("arr");
+                let ntmp = self.fresh("n");
+                let rtmp = self.fresh("res");
+                let jtmp = self.fresh("j");
+                let pushed = store_u64(elem, &load_from(elem, &atmp, &jtmp));
+                let mut code = String::from("({ ");
+                code.push_str(&format!("RamArr* {} = {}; ", atmp, tc));
+                code.push_str(&format!("int64_t {} = {}; ", stmp, sc));
+                code.push_str(&format!("int64_t {} = {}; ", etmp, ec));
+                code.push_str(&format!("int64_t {} = {}->len; ", ntmp, atmp));
+                code.push_str(&format!("ram_slice_check({}, {}, {}); ", stmp, etmp, ntmp));
+                code.push_str(&format!(
+                    "RamArr* {} = ram_arr_new({} - {}); ",
+                    rtmp, etmp, stmp
+                ));
+                code.push_str(&format!(
+                    "for (int64_t {} = {}; {} < {}; {}++) {{ ram_arr_push({}, {}); }} ",
+                    jtmp, stmp, jtmp, etmp, jtmp, rtmp, pushed
+                ));
+                code.push_str(&format!("{}; }})", rtmp));
+                Ok((code, tt))
             }
             Expr::Assign {
                 name,

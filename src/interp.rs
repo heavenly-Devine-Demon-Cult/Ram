@@ -829,38 +829,112 @@ impl<'a> Interp<'a> {
                 index,
                 line,
             } => {
-                let arr = self.eval(target)?;
+                let target_val = self.eval(target)?;
                 let idx = self.eval(index)?;
-                let a = match arr {
-                    Value::Array(a) => a,
-                    other => {
-                        return err(format!(
-                            "{}: cannot index a value of type {}",
-                            line,
-                            other.ty_name()
-                        ))
-                    }
-                };
                 let i = match idx {
                     Value::Int(i) => i,
                     other => {
                         return err(format!(
-                            "{}: array index must be Int, found {}",
+                            "{}: index must be Int, found {}",
                             line,
                             other.ty_name()
                         ))
                     }
                 };
-                let b = a.borrow();
-                if i < 0 || (i as usize) >= b.items.len() {
-                    return err(format!(
-                        "{}: index out of bounds: index {}, length {}",
+                match target_val {
+                    Value::Array(a) => {
+                        let b = a.borrow();
+                        if i < 0 || (i as usize) >= b.items.len() {
+                            return err(format!(
+                                "{}: index out of bounds: index {}, length {}",
+                                line,
+                                i,
+                                b.items.len()
+                            ));
+                        }
+                        Ok(b.items[i as usize].clone())
+                    }
+                    Value::Str(s) => {
+                        let chars: Vec<char> = s.chars().collect();
+                        if i < 0 || (i as usize) >= chars.len() {
+                            return err(format!(
+                                "{}: index out of bounds: index {}, length {}",
+                                line,
+                                i,
+                                chars.len()
+                            ));
+                        }
+                        Ok(Value::Str(chars[i as usize].to_string()))
+                    }
+                    other => err(format!(
+                        "{}: cannot index a value of type {}",
                         line,
-                        i,
-                        b.items.len()
-                    ));
+                        other.ty_name()
+                    )),
                 }
-                Ok(b.items[i as usize].clone())
+            }
+            Expr::Slice {
+                target,
+                start,
+                end,
+                line,
+            } => {
+                let target_val = self.eval(target)?;
+                let sv = self.eval(start)?;
+                let ev = self.eval(end)?;
+                let a = match sv {
+                    Value::Int(i) => i,
+                    other => {
+                        return err(format!(
+                            "{}: slice bounds must be Int, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let b = match ev {
+                    Value::Int(i) => i,
+                    other => {
+                        return err(format!(
+                            "{}: slice bounds must be Int, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let check = |len: usize| -> Result<(usize, usize), EvalErr> {
+                    if a < 0 || b < a || b > len as i64 {
+                        return err(format!(
+                            "{}: slice range out of bounds: {}..{}, length {}",
+                            line, a, b, len
+                        ));
+                    }
+                    Ok((a as usize, b as usize))
+                };
+                match target_val {
+                    Value::Str(s) => {
+                        let chars: Vec<char> = s.chars().collect();
+                        let (lo, hi) = check(chars.len())?;
+                        Ok(Value::Str(chars[lo..hi].iter().collect()))
+                    }
+                    Value::Array(arr) => {
+                        let (lo, hi, elem) = {
+                            let br = arr.borrow();
+                            let (lo, hi) = check(br.items.len())?;
+                            (lo, hi, br.elem.clone())
+                        };
+                        let items: Vec<Value> = {
+                            let br = arr.borrow();
+                            br.items[lo..hi].to_vec()
+                        };
+                        Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))))
+                    }
+                    other => err(format!(
+                        "{}: cannot slice a value of type {}",
+                        line,
+                        other.ty_name()
+                    )),
+                }
             }
             Expr::Assign {
                 name,

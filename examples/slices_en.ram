@@ -1,0 +1,18 @@
+// RAM string indexing/slicing and array slicing — pure English
+// Indices count Unicode code points, not bytes. Identical output to slices.ram.
+
+let nama = "नमस्ते जगत्"
+println("length = ", len(nama))
+println("first = ", nama[0], ", last = ", nama[len(nama) - 1])
+println("greeting = ", nama[0..4])
+println("middle = ", nama[4..6])
+
+let roman = "ramayana"
+println(roman[0], roman[1..4], roman[7])
+
+let mut nums = [10, 20, 30, 40, 50]
+let tail = nums[2..len(nums)]
+let copy = nums[1..4]
+nums[1] = 99
+println("nums = ", nums)
+println("tail = ", tail, " copy = ", copy)

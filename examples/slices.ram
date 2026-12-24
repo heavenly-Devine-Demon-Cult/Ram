@@ -1,0 +1,18 @@
+// RAM string indexing/slicing and array slicing — Romanized Sanskrit style
+// Indices count Unicode code points, not bytes. See slices_en.ram for English.
+
+dhruva nama = "नमस्ते जगत्"
+likh_pankti("length = ", maap(nama))
+likh_pankti("first = ", nama[0], ", last = ", nama[maap(nama) - 1])
+likh_pankti("greeting = ", nama[0..4])
+likh_pankti("middle = ", nama[4..6])
+
+dhruva roman = "ramayana"
+likh_pankti(roman[0], roman[1..4], roman[7])
+
+cara nums = [10, 20, 30, 40, 50]
+dhruva tail = nums[2..maap(nums)]
+dhruva copy = nums[1..4]
+nums[1] = 99
+likh_pankti("nums = ", nums)
+likh_pankti("tail = ", tail, " copy = ", copy)

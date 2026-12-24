@@ -885,3 +885,179 @@ fn array_runtime_errors_are_reported_in_both_modes() {
         }
     }
 }
+
+const SLICES_OUT: &str = "length = 11\nfirst = न, last = ्\ngreeting = नमस्\nmiddle = ते\nramaa\nnums = [10, 99, 30, 40, 50]\ntail = [30, 40, 50] copy = [20, 30, 40]\n";
+
+#[test]
+fn slices_sanskrit_and_english_programs_match() {
+    let (ok_sa, out_sa, err_sa) = run_file(&example("slices.ram"));
+    assert!(ok_sa, "slices.ram failed: {}", err_sa);
+    assert_eq!(out_sa, SLICES_OUT);
+    let (ok_en, out_en, err_en) = run_file(&example("slices_en.ram"));
+    assert!(ok_en, "slices_en.ram failed: {}", err_en);
+    assert_eq!(out_en, SLICES_OUT);
+}
+
+#[test]
+fn slices_native_build_matches_interpreter() {
+    for name in ["slices.ram", "slices_en.ram"] {
+        let path = example(name);
+        let (i_ok, i_out, i_err) = run_file(&path);
+        assert!(i_ok, "interpreter failed on {}: {}", name, i_err);
+        let Some((n_ok, n_out, n_err)) = build_and_run(name, &path) else {
+            continue;
+        };
+        assert!(n_ok, "native binary failed on {}: {}", name, n_err);
+        assert_eq!(n_out, i_out, "native/interpreter mismatch for {}", name);
+    }
+}
+
+#[test]
+fn string_index_and_slice_unicode_and_arrays_slice_copy() {
+    let src = r#"
+dhruva s = "नमस्ते जगत्"
+likh_pankti(maap(s), " ", s[0], s[1], s[6], s[7])
+likh_pankti(s[0..4], "|", s[4..6], "|", s[0..0], "|", s[0..maap(s)])
+likh_pankti("hello"[1..4], " ", "hello"[4])
+likh_pankti(("ab" + "cd")[1..3])
+
+cara a = [10, 20, 30, 40, 50]
+dhruva b = a[1..4]
+yojay(a, 60)
+likh_pankti(a, " ", b, " len=", maap(b))
+
+rachana P { x: purnanka }
+cara ps = [P { x: 1 }, P { x: 2 }, P { x: 3 }]
+cara q = ps[0..2]
+cara p0 = q[0]
+p0.x = 9
+q[0] = p0
+likh_pankti(ps, " ", q)
+"#;
+    let expected = "11 नम ज\nनमस्|ते||नमस्ते जगत्\nell o\nbc\n[10, 20, 30, 40, 50, 60] [20, 30, 40] len=3\n[P { x: 1 }, P { x: 2 }, P { x: 3 }] [P { x: 9 }, P { x: 2 }]\n";
+    let (ok, out, err) = run_src("slice_ok", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("slice_ok", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected, "native slice semantics differ");
+    }
+}
+
+#[test]
+fn slice_static_errors_are_rejected() {
+    for (name, src, needle) in [
+        (
+            "slice_int",
+            "cara n = 5\nlikh_pankti(n[0..1])\n",
+            "cannot slice",
+        ),
+        (
+            "slice_idx_int",
+            "cara n = 5\nlikh_pankti(n[0])\n",
+            "cannot index",
+        ),
+        (
+            "slice_float_idx",
+            "dhruva s = \"abc\"\nlikh_pankti(s[1.5])\n",
+            "index must be Int",
+        ),
+        (
+            "slice_float_bound",
+            "dhruva s = \"abc\"\nlikh_pankti(s[0..1.5])\n",
+            "slice bounds must be Int",
+        ),
+        (
+            "slice_str_bound",
+            "dhruva s = \"abc\"\nlikh_pankti(s[\"a\"..1])\n",
+            "slice bounds must be Int",
+        ),
+        (
+            "slice_assign",
+            "dhruva s = \"abc\"\ns[0..1] = \"x\"\n",
+            "invalid assignment target",
+        ),
+    ] {
+        let (ok, _, err) = check_src(&format!("st_{}", name), src);
+        assert!(!ok, "`{}` unexpectedly accepted", name);
+        assert!(err.contains(needle), "error for {} was: {}", name, err);
+        let (ok, _, err) = run_src(&format!("st_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interp error for {} was: {}",
+            name,
+            err
+        );
+    }
+}
+
+#[test]
+fn slice_runtime_errors_are_reported_in_both_modes() {
+    let cases: [(&str, &str, &str); 9] = [
+        (
+            "str_oob",
+            "dhruva s = \"abc\"\nlikh_pankti(s[3])\n",
+            "index out of bounds",
+        ),
+        (
+            "str_neg",
+            "dhruva s = \"abc\"\nlikh_pankti(s[0 - 1])\n",
+            "index out of bounds",
+        ),
+        (
+            "uni_oob",
+            "dhruva s = \"नमस्ते\"\nlikh_pankti(s[6])\n",
+            "index out of bounds",
+        ),
+        (
+            "str_slice_hi",
+            "dhruva s = \"abc\"\nlikh_pankti(s[0..4])\n",
+            "slice range out of bounds",
+        ),
+        (
+            "str_slice_rev",
+            "dhruva s = \"abc\"\nlikh_pankti(s[2..1])\n",
+            "slice range out of bounds",
+        ),
+        (
+            "str_slice_neg",
+            "dhruva s = \"abc\"\nlikh_pankti(s[0 - 1..2])\n",
+            "slice range out of bounds",
+        ),
+        (
+            "arr_slice_hi",
+            "dhruva a = [1, 2, 3]\nlikh_pankti(a[1..4])\n",
+            "slice range out of bounds",
+        ),
+        (
+            "arr_slice_lo",
+            "dhruva a = [1, 2, 3]\nlikh_pankti(a[0 - 2..2])\n",
+            "slice range out of bounds",
+        ),
+        (
+            "arr_slice_rev",
+            "dhruva a = [1, 2, 3]\nlikh_pankti(a[2..0])\n",
+            "slice range out of bounds",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("rt_{}", name), src);
+        assert!(!ok, "interpreter unexpectedly accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for {} was: {}",
+            name,
+            err
+        );
+        if let Some((n_ok, _, n_err)) = build_and_run_src(&format!("rt_{}", name), src) {
+            assert!(!n_ok, "native binary unexpectedly accepted `{}`", name);
+            assert!(
+                n_err.contains(needle),
+                "native error for {} was: {}",
+                name,
+                n_err
+            );
+        }
+    }
+}
