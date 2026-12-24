@@ -2121,6 +2121,90 @@ impl<'a> Interp<'a> {
                         )),
                     };
                 }
+                "write_lines" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `write_lines`/`likh_panktayah` expects 2 arguments (path, lines), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let path = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `write_lines`/`likh_panktayah` expects a Str path, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let items = match &args[1] {
+                        Value::Array(a) => {
+                            let b = a.borrow();
+                            if b.elem != Type::Str {
+                                return err(format!(
+                                    "{}: `write_lines`/`likh_panktayah` expects a [Str] array of lines, found [{}]",
+                                    line,
+                                    type_name(&b.elem)
+                                ));
+                            }
+                            b.items.clone()
+                        }
+                        other => {
+                            return err(format!(
+                                "{}: `write_lines`/`likh_panktayah` expects a [Str] array of lines, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let mut out = String::new();
+                    for v in &items {
+                        if let Value::Str(s) = v {
+                            out.push_str(s);
+                            out.push('\n');
+                        }
+                    }
+                    return match std::fs::write(&path, out) {
+                        Ok(()) => Ok(Value::Unit),
+                        Err(e) => err(format!("{}: cannot write file `{}`: {}", line, path, e)),
+                    };
+                }
+                "to_upper" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `to_upper`/`maha_akshara` expects 1 argument (string), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(s) => Ok(Value::Str(s.to_ascii_uppercase())),
+                        other => err(format!(
+                            "{}: `to_upper`/`maha_akshara` expects a Str, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "to_lower" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `to_lower`/`laghu_akshara` expects 1 argument (string), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(s) => Ok(Value::Str(s.to_ascii_lowercase())),
+                        other => err(format!(
+                            "{}: `to_lower`/`laghu_akshara` expects a Str, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
                 _ => {}
             }
         }

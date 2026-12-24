@@ -337,6 +337,30 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "पर्यावरण_अस्ति",
         meaning: "whether an environment variable is set, even if its value is empty (paryavarana 'environment' + asti 'is')",
     },
+    Builtin {
+        canonical: "write_lines",
+        english: "write_lines",
+        sanskrit_ascii: "likh_panktayah",
+        sanskrit_iast: "likh_paṅktayaḥ",
+        sanskrit_devanagari: "लिख्_पङ्क्तयः",
+        meaning: "write a [Str] array of lines to a file, each followed by a newline, replacing the file (likh 'write' + panktayah 'lines'); runtime error on failure",
+    },
+    Builtin {
+        canonical: "to_upper",
+        english: "to_upper",
+        sanskrit_ascii: "maha_akshara",
+        sanskrit_iast: "mahā_akṣara",
+        sanskrit_devanagari: "महा_अक्षर",
+        meaning: "uppercase text: turn ASCII letters a-z into A-Z and leave every other character unchanged (maha 'great' + akshara 'letter'; modern extension)",
+    },
+    Builtin {
+        canonical: "to_lower",
+        english: "to_lower",
+        sanskrit_ascii: "laghu_akshara",
+        sanskrit_iast: "laghu_akṣara",
+        sanskrit_devanagari: "लघु_अक्षर",
+        meaning: "lowercase text: turn ASCII letters A-Z into a-z and leave every other character unchanged (laghu 'light, small' + akshara 'letter'; modern extension)",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -404,6 +428,9 @@ mod tests {
         assert_eq!(canonical("paṭha_paṅktayaḥ"), Some("read_lines"));
         assert_eq!(canonical("paryāvaraṇa"), Some("env"));
         assert_eq!(canonical("paryāvaraṇa_asti"), Some("env_exists"));
+        assert_eq!(canonical("likh_paṅktayaḥ"), Some("write_lines"));
+        assert_eq!(canonical("mahā_akṣara"), Some("to_upper"));
+        assert_eq!(canonical("laghu_akṣara"), Some("to_lower"));
         assert_eq!(canonical("nope"), None);
     }
 }

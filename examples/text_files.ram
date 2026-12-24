@@ -1,0 +1,15 @@
+// ASCII case conversion and write_lines (each line gets a trailing newline).
+// Pass a file path as the first argument to try the write/read round trip.
+likh_pankti(maha_akshara("Ram 0.16 beta!"))
+likh_pankti(laghu_akshara("RAM 0.16 BETA!"))
+likh_pankti(maha_akshara("नमस्ते abc"))
+likh_pankti(laghu_akshara("नमस्ते ABC"))
+
+dhruva cli = yukti()
+yadi maap(cli) > 0 {
+    dhruva out = cli[0]
+    likh_panktayah(out, ["prathama", "dvitīya", ""])
+    dhruva back = patha_panktayah(out)
+    likh_pankti("lines: ", maap(back), " [", sanyojay(back, "|"), "]")
+    apanay_patra(out)
+}

@@ -1,0 +1,15 @@
+// ASCII case conversion and write_lines (each line gets a trailing newline).
+// Pass a file path as the first argument to try the write/read round trip.
+println(to_upper("Ram 0.16 beta!"))
+println(to_lower("RAM 0.16 BETA!"))
+println(to_upper("नमस्ते abc"))
+println(to_lower("नमस्ते ABC"))
+
+let cli = args()
+if len(cli) > 0 {
+    let out = cli[0]
+    write_lines(out, ["prathama", "dvitīya", ""])
+    let back = read_lines(out)
+    println("lines: ", len(back), " [", join(back, "|"), "]")
+    remove_file(out)
+}

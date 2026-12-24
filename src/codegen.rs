@@ -495,6 +495,30 @@ static const char* ram_str_slice(const char* s, int64_t start, int64_t end) {
     return r;
 }
 
+static const char* ram_ascii_upper(const char* s) {
+    size_t n = strlen(s);
+    char* r = (char*)malloc(n + 1);
+    if (!r) ram_fatal("out of memory");
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        r[i] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+    }
+    r[n] = '\0';
+    return r;
+}
+
+static const char* ram_ascii_lower(const char* s) {
+    size_t n = strlen(s);
+    char* r = (char*)malloc(n + 1);
+    if (!r) ram_fatal("out of memory");
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        r[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    r[n] = '\0';
+    return r;
+}
+
 /* ---- string helpers: trim, contains, replace, index_of ---- */
 static const char* ram_str_dup_range(const char* p, size_t n) {
     char* r = (char*)malloc(n + 1);
@@ -765,6 +789,28 @@ static const char* ram_str_join(RamArr* a, const char* sep) {
     }
     r[pos] = '\0';
     return r;
+}
+
+static void ram_write_lines(const char* path, RamArr* a) {
+    FILE* f = fopen(path, "wb");
+    if (!f) {
+        char msg[512];
+        snprintf(msg, sizeof msg, "cannot write file `%s`", path);
+        ram_fatal(msg);
+    }
+    int bad = 0;
+    for (int64_t i = 0; i < a->len && !bad; i++) {
+        const char* s = (const char*)(uintptr_t)a->data[i];
+        size_t n = strlen(s);
+        if (n > 0 && fwrite(s, 1, n, f) != n) bad = 1;
+        else if (fputc('\n', f) == EOF) bad = 1;
+    }
+    if (fclose(f) != 0) bad = 1;
+    if (bad) {
+        char msg[512];
+        snprintf(msg, sizeof msg, "cannot write file `%s`", path);
+        ram_fatal(msg);
+    }
 }
 
 static RamArr* ram_read_lines(const char* path) {
@@ -3767,6 +3813,69 @@ impl Cg {
                         tmp, c, tmp
                     ),
                     CType::ArrStr,
+                ))
+            }
+            "write_lines" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `write_lines`/`likh_panktayah` expects 2 arguments (path, lines), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (pc, pt) = self.emit_expr(&args[0])?;
+                let (lc, lt) = self.emit_expr(&args[1])?;
+                if pt != CType::Str {
+                    return Err(format!(
+                        "{}: `write_lines`/`likh_panktayah` expects a Str path, found {}",
+                        line_no,
+                        pt.name()
+                    ));
+                }
+                if lt != CType::ArrStr {
+                    return Err(format!(
+                        "{}: `write_lines`/`likh_panktayah` expects a [Str] array of lines, found {}",
+                        line_no,
+                        lt.name()
+                    ));
+                }
+                let ptmp = self.fresh("p");
+                let ltmp = self.fresh("ls");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; RamArr* {} = {}; ram_write_lines({}, {}); (void)0; }})",
+                        ptmp, pc, ltmp, lc, ptmp, ltmp
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "to_upper" | "to_lower" => {
+                let (label, helper) = if canon == "to_upper" {
+                    ("`to_upper`/`maha_akshara`", "ram_ascii_upper")
+                } else {
+                    ("`to_lower`/`laghu_akshara`", "ram_ascii_lower")
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (string), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("s");
+                Ok((
+                    format!("({{ const char* {} = {}; {}({}); }})", tmp, c, helper, tmp),
+                    CType::Str,
                 ))
             }
             "env" | "env_exists" => {
