@@ -1,0 +1,23 @@
+// Prefix/suffix checks, file helpers and math helpers.
+// Pass a file path as the first argument to try append/remove.
+let cli = args()
+let path = "examples/lib/shapes.ram"
+
+println("prefix = ", starts_with(path, "examples/"), ", suffix = ", ends_with(path, ".ram"), ", wrong = ", starts_with(path, "nope"))
+println("exists = ", file_exists(path), ", missing = ", file_exists("examples/lib/nope.ram"))
+
+println("floor = ", floor(2.7), ", ", floor(0.0 - 2.1))
+println("ceil = ", ceil(2.1), ", ", ceil(0.0 - 2.7))
+println("round = ", round(2.5), ", ", round(0.0 - 2.5), ", ", round(2.4))
+println("min = ", min(3, 7), ", ", min(2.5, 2))
+println("max = ", max(3, 7), ", ", max(0 - 1.5, 0 - 3))
+
+if len(cli) > 0 {
+    let out = cli[0]
+    if file_exists(out) { remove_file(out) }
+    append_file(out, "first\n")
+    append_file(out, "second\n")
+    println("appended: ", replace(read_file(out), "\n", " | "))
+    remove_file(out)
+    println("removed, exists = ", file_exists(out))
+}

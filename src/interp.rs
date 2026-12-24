@@ -1576,6 +1576,252 @@ impl<'a> Interp<'a> {
                         Err(e) => Err(EvalErr::Error(e)),
                     };
                 }
+                "starts_with" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `starts_with`/`purvapada` expects 2 arguments (string, prefix), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match (&args[0], &args[1]) {
+                        (Value::Str(s), Value::Str(p)) => {
+                            Ok(Value::Bool(s.starts_with(p.as_str())))
+                        }
+                        (a, b) => {
+                            let bad = if !matches!(a, Value::Str(_)) { a } else { b };
+                            err(format!(
+                                "{}: `starts_with`/`purvapada` expects Str arguments, found {}",
+                                line,
+                                bad.ty_name()
+                            ))
+                        }
+                    };
+                }
+                "ends_with" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `ends_with`/`uttarapada` expects 2 arguments (string, suffix), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match (&args[0], &args[1]) {
+                        (Value::Str(s), Value::Str(p)) => Ok(Value::Bool(s.ends_with(p.as_str()))),
+                        (a, b) => {
+                            let bad = if !matches!(a, Value::Str(_)) { a } else { b };
+                            err(format!(
+                                "{}: `ends_with`/`uttarapada` expects Str arguments, found {}",
+                                line,
+                                bad.ty_name()
+                            ))
+                        }
+                    };
+                }
+                "file_exists" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `file_exists`/`patra_asti` expects 1 argument (path), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(p) => Ok(Value::Bool(std::path::Path::new(p).is_file())),
+                        other => err(format!(
+                            "{}: `file_exists`/`patra_asti` expects a Str path, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "append_file" => {
+                    use std::io::Write;
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `append_file`/`sanyojay_patra` expects 2 arguments (path, text), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let path = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `append_file`/`sanyojay_patra` expects a Str path, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let text = match &args[1] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `append_file`/`sanyojay_patra` expects Str text, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let mut f = match std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&path)
+                    {
+                        Ok(f) => f,
+                        Err(e) => {
+                            return err(format!(
+                                "{}: cannot append to file `{}`: {}",
+                                line, path, e
+                            ))
+                        }
+                    };
+                    return match f.write_all(text.as_bytes()) {
+                        Ok(()) => Ok(Value::Unit),
+                        Err(e) => err(format!("{}: cannot append to file `{}`: {}", line, path, e)),
+                    };
+                }
+                "remove_file" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `remove_file`/`apanay_patra` expects 1 argument (path), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let path = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `remove_file`/`apanay_patra` expects a Str path, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    return match std::fs::remove_file(&path) {
+                        Ok(()) => Ok(Value::Unit),
+                        Err(e) => err(format!("{}: cannot remove file `{}`: {}", line, path, e)),
+                    };
+                }
+                "floor" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `floor`/`bhumi` expects 1 argument (Float), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Float(f) => Ok(Value::Int(f.floor() as i64)),
+                        other => err(format!(
+                            "{}: `floor`/`bhumi` expects a Float, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "ceil" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `ceil`/`vitana` expects 1 argument (Float), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Float(f) => Ok(Value::Int(f.ceil() as i64)),
+                        other => err(format!(
+                            "{}: `ceil`/`vitana` expects a Float, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "round" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `round`/`vritta` expects 1 argument (Float), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Float(f) => Ok(Value::Int(f.round() as i64)),
+                        other => err(format!(
+                            "{}: `round`/`vritta` expects a Float, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "min" | "max" => {
+                    let label = if canon == "min" {
+                        "`min`/`nyunatama`"
+                    } else {
+                        "`max`/`adhikatama`"
+                    };
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: {} expects 2 arguments (Int or Float), got {}",
+                            line,
+                            label,
+                            args.len()
+                        ));
+                    }
+                    let is_min = canon == "min";
+                    return match (&args[0], &args[1]) {
+                        (Value::Int(a), Value::Int(b)) => Ok(Value::Int(if is_min {
+                            if a < b {
+                                *a
+                            } else {
+                                *b
+                            }
+                        } else if a > b {
+                            *a
+                        } else {
+                            *b
+                        })),
+                        (a, b) => {
+                            let fa = match a {
+                                Value::Int(i) => *i as f64,
+                                Value::Float(f) => *f,
+                                other => {
+                                    return err(format!(
+                                        "{}: {} expects Int or Float values, found {}",
+                                        line,
+                                        label,
+                                        other.ty_name()
+                                    ))
+                                }
+                            };
+                            let fb = match b {
+                                Value::Int(i) => *i as f64,
+                                Value::Float(f) => *f,
+                                other => {
+                                    return err(format!(
+                                        "{}: {} expects Int or Float values, found {}",
+                                        line,
+                                        label,
+                                        other.ty_name()
+                                    ))
+                                }
+                            };
+                            Ok(Value::Float(if is_min {
+                                if fa < fb {
+                                    fa
+                                } else {
+                                    fb
+                                }
+                            } else if fa > fb {
+                                fa
+                            } else {
+                                fb
+                            }))
+                        }
+                    };
+                }
                 _ => {}
             }
         }

@@ -352,6 +352,42 @@ static void ram_write_file(const char* path, const char* text) {
     }
 }
 
+static bool ram_file_exists(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    fclose(f);
+    return true;
+}
+
+static void ram_append_file(const char* path, const char* text) {
+    FILE* f = fopen(path, "ab");
+    if (!f) {
+        char msg[512];
+        snprintf(msg, sizeof msg, "cannot append to file `%s`", path);
+        ram_fatal(msg);
+    }
+    size_t n = strlen(text);
+    if (n > 0 && fwrite(text, 1, n, f) != n) {
+        fclose(f);
+        char msg[512];
+        snprintf(msg, sizeof msg, "cannot append to file `%s`", path);
+        ram_fatal(msg);
+    }
+    if (fclose(f) != 0) {
+        char msg[512];
+        snprintf(msg, sizeof msg, "cannot append to file `%s`", path);
+        ram_fatal(msg);
+    }
+}
+
+static void ram_remove_file(const char* path) {
+    if (remove(path) != 0) {
+        char msg[512];
+        snprintf(msg, sizeof msg, "cannot remove file `%s`", path);
+        ram_fatal(msg);
+    }
+}
+
 /* Byte offset of the idx-th code point; idx == count yields the end offset. */
 static int64_t ram_utf8_off(const char* s, int64_t idx) {
     int64_t n = 0;
@@ -427,6 +463,16 @@ static const char* ram_str_trim(const char* s) {
 
 static bool ram_str_contains(const char* s, const char* sub) {
     return strstr(s, sub) != NULL;
+}
+
+static bool ram_str_starts_with(const char* s, const char* prefix) {
+    return strncmp(s, prefix, strlen(prefix)) == 0;
+}
+
+static bool ram_str_ends_with(const char* s, const char* suffix) {
+    size_t slen = strlen(s), suflen = strlen(suffix);
+    if (suflen > slen) return false;
+    return memcmp(s + slen - suflen, suffix, suflen) == 0;
 }
 
 /* Code-point index of the first occurrence of `sub`, or -1. */
@@ -3110,6 +3156,229 @@ impl Cg {
                     format!("({{ {}ram_fmt({}, {}, {}); }})", setup, ttmp, n, parts_expr),
                     CType::Str,
                 ))
+            }
+            "starts_with" | "ends_with" => {
+                let (label, helper) = if canon == "starts_with" {
+                    ("`starts_with`/`purvapada`", "ram_str_starts_with")
+                } else {
+                    ("`ends_with`/`uttarapada`", "ram_str_ends_with")
+                };
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: {} expects 2 arguments (string, {}), got {}",
+                        line_no,
+                        label,
+                        if canon == "starts_with" {
+                            "prefix"
+                        } else {
+                            "suffix"
+                        },
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (bc, bt) = self.emit_expr(&args[1])?;
+                if at != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects Str arguments, found {}",
+                        line_no,
+                        label,
+                        at.name()
+                    ));
+                }
+                if bt != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects Str arguments, found {}",
+                        line_no,
+                        label,
+                        bt.name()
+                    ));
+                }
+                let atmp = self.fresh("a");
+                let btmp = self.fresh("b");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; {}({}, {}); }})",
+                        atmp, ac, btmp, bc, helper, atmp, btmp
+                    ),
+                    CType::Bool,
+                ))
+            }
+            "file_exists" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `file_exists`/`patra_asti` expects 1 argument (path), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `file_exists`/`patra_asti` expects a Str path, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let p = self.fresh("p");
+                Ok((
+                    format!("({{ const char* {} = {}; ram_file_exists({}); }})", p, c, p),
+                    CType::Bool,
+                ))
+            }
+            "append_file" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `append_file`/`sanyojay_patra` expects 2 arguments (path, text), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (pc, pt) = self.emit_expr(&args[0])?;
+                let (tc, tt) = self.emit_expr(&args[1])?;
+                if pt != CType::Str {
+                    return Err(format!(
+                        "{}: `append_file`/`sanyojay_patra` expects a Str path, found {}",
+                        line_no,
+                        pt.name()
+                    ));
+                }
+                if tt != CType::Str {
+                    return Err(format!(
+                        "{}: `append_file`/`sanyojay_patra` expects Str text, found {}",
+                        line_no,
+                        tt.name()
+                    ));
+                }
+                let ptmp = self.fresh("p");
+                let ttmp = self.fresh("t");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; ram_append_file({}, {}); (void)0; }})",
+                        ptmp, pc, ttmp, tc, ptmp, ttmp
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "remove_file" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `remove_file`/`apanay_patra` expects 1 argument (path), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `remove_file`/`apanay_patra` expects a Str path, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let p = self.fresh("p");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; ram_remove_file({}); (void)0; }})",
+                        p, c, p
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "floor" | "ceil" | "round" => {
+                let (label, helper) = match canon {
+                    "floor" => ("`floor`/`bhumi`", "floor"),
+                    "ceil" => ("`ceil`/`vitana`", "ceil"),
+                    _ => ("`round`/`vritta`", "round"),
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (Float), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Float {
+                    return Err(format!(
+                        "{}: {} expects a Float, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("x");
+                Ok((
+                    format!(
+                        "({{ double {} = {}; (int64_t){}({}); }})",
+                        tmp, c, helper, tmp
+                    ),
+                    CType::Int,
+                ))
+            }
+            "min" | "max" => {
+                let (label, is_min) = if canon == "min" {
+                    ("`min`/`nyunatama`", true)
+                } else {
+                    ("`max`/`adhikatama`", false)
+                };
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: {} expects 2 arguments (Int or Float), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (bc, bt) = self.emit_expr(&args[1])?;
+                if !matches!(at, CType::Int | CType::Float) {
+                    return Err(format!(
+                        "{}: {} expects Int or Float values, found {}",
+                        line_no,
+                        label,
+                        at.name()
+                    ));
+                }
+                if !matches!(bt, CType::Int | CType::Float) {
+                    return Err(format!(
+                        "{}: {} expects Int or Float values, found {}",
+                        line_no,
+                        label,
+                        bt.name()
+                    ));
+                }
+                let atmp = self.fresh("a");
+                let btmp = self.fresh("b");
+                let cmp = if is_min { "<" } else { ">" };
+                if at == CType::Int && bt == CType::Int {
+                    Ok((
+                        format!(
+                            "({{ int64_t {} = {}; int64_t {} = {}; {} {} {} ? {} : {}; }})",
+                            atmp, ac, btmp, bc, atmp, cmp, btmp, atmp, btmp
+                        ),
+                        CType::Int,
+                    ))
+                } else {
+                    let conv_a = if at == CType::Int {
+                        format!("(double)({})", ac)
+                    } else {
+                        ac
+                    };
+                    let conv_b = if bt == CType::Int {
+                        format!("(double)({})", bc)
+                    } else {
+                        bc
+                    };
+                    Ok((
+                        format!(
+                            "({{ double {} = {}; double {} = {}; {} {} {} ? {} : {}; }})",
+                            atmp, conv_a, btmp, conv_b, atmp, cmp, btmp, atmp, btmp
+                        ),
+                        CType::Float,
+                    ))
+                }
             }
             _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),
         }

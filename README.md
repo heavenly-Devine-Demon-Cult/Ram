@@ -8,7 +8,7 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.9.0**. It is usable for real console programs now: arguments, stdin, file read/write, string functions, formatting, arrays, structs, and imports all work in both the interpreter and native builds.
+Version **0.10.0**. It is usable for real console programs now: arguments, stdin, file read/write/append/remove, string functions, formatting, math helpers, arrays, structs, and imports all work in both the interpreter and native builds.
 
 It is not finished. Memory is never freed, there is no error/result type, and there is no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
@@ -75,11 +75,13 @@ while i < 10 {
 
 **Arrays.** Literals, bounds-checked indexing, element and compound assignment, `len`, `push` (`yojay`), `pop` (`apanay`), and `for` over arrays. Arrays are reference values: passing one around shares the same storage. Slicing (`a[start..end]`) returns a new independent array. An empty literal needs a type, e.g. `cara xs: [purnanka] = []`.
 
-**Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `contains`, `replace`, `index_of`, and `fmt` for templates.
+**Strings.** Concatenation with `+`, lexicographic comparison, `len` counting Unicode code points, indexing `s[i]` and slicing `s[start..end]` by code point. Builtin functions: `split`, `join`, `trim`, `contains`, `replace`, `index_of`, `starts_with`, `ends_with`, and `fmt` for templates. `starts_with`/`ends_with` handle Unicode text by exact code points; empty prefixes/suffixes are always true.
 
 **Structs.** `struct`/`rachana` with typed fields, struct literals, nested reads and writes (`a.b.c = v`), struct parameters and returns, and `[Struct]` arrays. Structs are value types. A struct field can be an array. Empty structs, `Unit` fields, and recursive by-value structs are rejected.
 
-**I/O and conversions.** `args()` returns the command-line arguments as `[Str]`. `read_line()` reads a line from stdin without the newline (empty string at EOF). `read_file` and `write_file` handle whole UTF-8 files. `to_str`, `to_int` and `to_float` convert between scalars and strings. `exit(code)` ends the program with a status code. File and parse failures are runtime errors.
+**I/O and conversions.** `args()` returns the command-line arguments as `[Str]`. `read_line()` reads a line from stdin without the newline (empty string at EOF). `read_file`, `write_file`, `append_file`, `remove_file` and `file_exists` cover whole-file text work (append creates the file if needed). `to_str`, `to_int` and `to_float` convert between scalars and strings. `exit(code)` ends the program with a status code. File and parse failures are runtime errors.
+
+**Math helpers.** Alongside `abs` and `sqrt`: `floor`, `ceil` and `round` take a `Float` and return an `Int` (`round` sends halves away from zero); `min` and `max` take two `Int`/`Float` values, keep `Int` when both are `Int`, and otherwise return `Float`.
 
 **Modules.** `import "path.ram"` (or `agama`) at the top level. Paths are relative to the importing file. A file is spliced in at the import site, included once per program, and cycles are reported with the file chain.
 
@@ -105,6 +107,11 @@ while i < 10 {
 | `replace` | `parivartay` | परिवर्तय | replace all occurrences |
 | `index_of` | `suchi` | सूची | code-point index, or `-1` |
 | `fmt` | `samskara` | संस्कार | template formatting |
+| `starts_with` / `ends_with` | `purvapada` / `uttarapada` | पूर्वपद / उत्तरपद | prefix / suffix test on a string |
+| `file_exists` | `patra_asti` | पत्र_अस्ति | true if the path opens as a file |
+| `append_file` / `remove_file` | `sanyojay_patra` / `apanay_patra` | संयोजय_पत्र / अपनय_पत्र | append text to a file / delete a file |
+| `floor` / `ceil` / `round` | `bhumi` / `vitana` / `vritta` | भूमि / वितान / वृत्त | `Float` to `Int` rounding (centre: nearest, halves away from zero) |
+| `min` / `max` | `nyunatama` / `adhikatama` | न्यूनतम / अधिकतम | smaller / larger of two numbers; mixed `Int`/`Float` gives `Float` |
 
 IAST forms from `src/builtins.rs` are accepted as well. Matching is by exact code points; there is no Unicode normalization yet. User-defined functions can shadow builtins.
 
@@ -128,11 +135,12 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 
 - **Memory.** Strings, arrays, and struct copies in arrays are heap allocated and never freed. Fine for short programs, not for long-running ones.
 - **Error handling.** There is no `Option` or `Result`. Bad files or bad number parses stop the program with a runtime error.
-- **Strings.** No methods, case conversion, padding, or Unicode whitespace trimming. `trim` only strips ASCII whitespace. `fmt` takes scalars only, not arrays or structs.
+- **Strings.** No methods, case conversion, padding, or Unicode whitespace trimming. `trim` only strips ASCII whitespace. `fmt` takes scalars only, not arrays or structs. `starts_with`/`ends_with`/`replace` match exact code-point sequences, not grapheme clusters or case-insensitive text.
+- **Files.** `file_exists` means the path can be opened as a file (directories and special files may differ between interpreter and Windows); no directory listing, rename, metadata, or binary mode. `append_file` appends text without adding a newline itself. `remove_file` removes files, not directories.
 - **Native arrays.** Nested arrays like `[[Int]]` work in the interpreter but not in compiled code. Arrays of structs do work; each stored element is a small heap copy.
 - **Structs.** No `==`/`!=`, methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back.
 - **Modules.** One global namespace; no selective imports, aliases, or private items. Imported files are parsed as RAM. Semantic errors from imported code show the line number without the file name (load-time syntax errors do show the path).
-- **Missing language features.** Closures, enums and pattern matching, generics/interfaces, labelled loops, and a standard library.
+- **Missing language features.** Closures, enums and pattern matching, generics/interfaces, labelled loops, array sort/search helpers, and a broader standard library.
 - **Float printing.** Native uses `%.15g`, the interpreter uses Rust's formatting, so long or irrational values can differ in the last digits.
 - **Small things.** No negative indexing. Slices need both bounds (`a[0..n]`, not `a[n..]`). `%` is integer-only. The native backend supports GNU statement expressions, so a strict ISO C compiler may not accept its output. The interpreter lets function parameters omit types; the native backend does not.
 
@@ -163,7 +171,7 @@ Both backends enforce the same type, mutability, and return rules. Every example
 - Memory management (arena, reference counting, or GC; I haven't picked one yet).
 - `Option`/`Result`-style error handling and an `enum`/pattern-matching system.
 - Closures, generics, labelled loops, nested arrays in native mode.
-- A small standard library: math, text, path/file helpers.
+- Array helpers (sort, reverse, search) and more of a standard library: math, text, path/file helpers.
 - Terminal helpers for TUI apps, then platform bindings for GUI/mobile later.
 - Performance work and an LLVM backend option.
 - Tooling: REPL, formatter, editor support.

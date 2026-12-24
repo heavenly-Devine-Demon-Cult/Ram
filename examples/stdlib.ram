@@ -1,0 +1,23 @@
+// Prefix/suffix checks, file helpers and math helpers.
+// Pass a file path as the first argument to try append/remove.
+dhruva cli = yukti()
+dhruva path = "examples/lib/shapes.ram"
+
+likh_pankti("prefix = ", purvapada(path, "examples/"), ", suffix = ", uttarapada(path, ".ram"), ", wrong = ", purvapada(path, "nope"))
+likh_pankti("exists = ", patra_asti(path), ", missing = ", patra_asti("examples/lib/nope.ram"))
+
+likh_pankti("floor = ", bhumi(2.7), ", ", bhumi(0.0 - 2.1))
+likh_pankti("ceil = ", vitana(2.1), ", ", vitana(0.0 - 2.7))
+likh_pankti("round = ", vritta(2.5), ", ", vritta(0.0 - 2.5), ", ", vritta(2.4))
+likh_pankti("min = ", nyunatama(3, 7), ", ", nyunatama(2.5, 2))
+likh_pankti("max = ", adhikatama(3, 7), ", ", adhikatama(0 - 1.5, 0 - 3))
+
+yadi maap(cli) > 0 {
+    dhruva out = cli[0]
+    yadi patra_asti(out) { apanay_patra(out) }
+    sanyojay_patra(out, "first\n")
+    sanyojay_patra(out, "second\n")
+    likh_pankti("appended: ", parivartay(read_file(out), "\n", " | "))
+    apanay_patra(out)
+    likh_pankti("removed, exists = ", patra_asti(out))
+}

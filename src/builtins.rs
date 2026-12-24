@@ -193,6 +193,86 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "संस्कार",
         meaning: "format a template: {} takes arguments in order, {N} picks argument N (0-based), {{ and }} are literal braces; values may be Int, Float, Bool or Str, and every argument must be used (saṃskāra 'preparation, refinement, form')",
     },
+    Builtin {
+        canonical: "starts_with",
+        english: "starts_with",
+        sanskrit_ascii: "purvapada",
+        sanskrit_iast: "pūrvapada",
+        sanskrit_devanagari: "पूर्वपद",
+        meaning: "first member or word (pūrvapada, grammar); whether a string starts with a given prefix",
+    },
+    Builtin {
+        canonical: "ends_with",
+        english: "ends_with",
+        sanskrit_ascii: "uttarapada",
+        sanskrit_iast: "uttarapada",
+        sanskrit_devanagari: "उत्तरपद",
+        meaning: "latter member or word (uttarapada, grammar); whether a string ends with a given suffix",
+    },
+    Builtin {
+        canonical: "file_exists",
+        english: "file_exists",
+        sanskrit_ascii: "patra_asti",
+        sanskrit_iast: "patra_asti",
+        sanskrit_devanagari: "पत्र_अस्ति",
+        meaning: "whether a path exists and can be opened as a file (patra 'document' + asti 'is')",
+    },
+    Builtin {
+        canonical: "append_file",
+        english: "append_file",
+        sanskrit_ascii: "sanyojay_patra",
+        sanskrit_iast: "saṃyojay_patra",
+        sanskrit_devanagari: "संयोजय_पत्र",
+        meaning: "append text to the end of a file, creating it if needed (saṃ-yuj 'join' + patra 'document'); runtime error on failure",
+    },
+    Builtin {
+        canonical: "remove_file",
+        english: "remove_file",
+        sanskrit_ascii: "apanay_patra",
+        sanskrit_iast: "apanay_patra",
+        sanskrit_devanagari: "अपनय_पत्र",
+        meaning: "delete a file (apa-ni 'take away' + patra 'document'); runtime error on failure",
+    },
+    Builtin {
+        canonical: "floor",
+        english: "floor",
+        sanskrit_ascii: "bhumi",
+        sanskrit_iast: "bhūmi",
+        sanskrit_devanagari: "भूमि",
+        meaning: "ground, floor; greatest Int not greater than the Float (modern technical extension)",
+    },
+    Builtin {
+        canonical: "ceil",
+        english: "ceil",
+        sanskrit_ascii: "vitana",
+        sanskrit_iast: "vitāna",
+        sanskrit_devanagari: "वितान",
+        meaning: "canopy, ceiling; least Int not less than the Float (modern technical extension)",
+    },
+    Builtin {
+        canonical: "round",
+        english: "round",
+        sanskrit_ascii: "vritta",
+        sanskrit_iast: "vṛtta",
+        sanskrit_devanagari: "वृत्त",
+        meaning: "round, circular; nearest Int to the Float, halves away from zero (modern technical extension)",
+    },
+    Builtin {
+        canonical: "min",
+        english: "min",
+        sanskrit_ascii: "nyunatama",
+        sanskrit_iast: "nyūnatama",
+        sanskrit_devanagari: "न्यूनतम",
+        meaning: "least (superlative of nyūna 'less'); smaller of two Int/Float values (mixed Int/Float gives Float)",
+    },
+    Builtin {
+        canonical: "max",
+        english: "max",
+        sanskrit_ascii: "adhikatama",
+        sanskrit_iast: "adhikatama",
+        sanskrit_devanagari: "अधिकतम",
+        meaning: "greatest (superlative of adhika 'more'); larger of two Int/Float values (mixed Int/Float gives Float)",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -242,6 +322,16 @@ mod tests {
         assert_eq!(canonical("sūcī"), Some("index_of"));
         assert_eq!(canonical("fmt"), Some("fmt"));
         assert_eq!(canonical("saṃskāra"), Some("fmt"));
+        assert_eq!(canonical("pūrvapada"), Some("starts_with"));
+        assert_eq!(canonical("uttarapada"), Some("ends_with"));
+        assert_eq!(canonical("patra_asti"), Some("file_exists"));
+        assert_eq!(canonical("saṃyojay_patra"), Some("append_file"));
+        assert_eq!(canonical("apanay_patra"), Some("remove_file"));
+        assert_eq!(canonical("bhūmi"), Some("floor"));
+        assert_eq!(canonical("vitāna"), Some("ceil"));
+        assert_eq!(canonical("vṛtta"), Some("round"));
+        assert_eq!(canonical("nyūnatama"), Some("min"));
+        assert_eq!(canonical("adhikatama"), Some("max"));
         assert_eq!(canonical("nope"), None);
     }
 }
