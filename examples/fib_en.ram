@@ -1,0 +1,11 @@
+// fib_en.ram — the same program as fib.ram, written in English keywords.
+fn fib(n: Int) -> Int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+let mut i = 0;
+while i < 10 {
+    println(fib(i));
+    i += 1;
+}

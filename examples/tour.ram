@@ -1,0 +1,49 @@
+// A tour of RAM. Sanskrit and English keywords can be mixed freely.
+
+kriya classify(n: Int) -> Str {
+    yadi n < 0 {
+        "negative"
+    } else if n == 0 {
+        "zero"
+    } else {
+        "positive"
+    }
+}
+
+dhruva greeting: vakya = "Namaste"
+likh_pankti(greeting + ", Jagat!")        // sandhi: string +
+
+likh_pankti(classify(-5))
+likh_pankti(classify(0))
+likh_pankti(classify(7))
+
+// if as an expression
+cara total = 0
+prati i in 1..11 {
+    yadi i % 2 == 0 { punah }
+    total += i
+}
+cara label = yadi total > 20 { "big" } else { "small" }
+likh_pankti("odd sum = ", total, " (", label, ")")
+
+// floats, with automatic Int -> Float promotion
+kriya average(a: dashamsha, b: dashamsha) -> dashamsha {
+    (a + b) / 2.0
+}
+likh_pankti("average = ", average(3.0, 4.0))
+likh_pankti("promoted = ", 1 + 2.5)
+
+// builtins (Sanskrit names)
+likh_pankti("abs = ", shuddha(-7), " sqrt = ", vargamula(144), " len = ", maap("ram"))
+
+// while + break
+cara k = 0
+yavat satya {
+    k += 1
+    yadi k > 5 { viram }
+}
+likh_pankti("k = ", k)
+
+// immutable binding
+dhruva answer: purnanka = 42
+likh_pankti("answer = ", answer)

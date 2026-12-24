@@ -1,0 +1,11 @@
+// fib.ram — first ten Fibonacci numbers, written in Sanskrit keywords.
+kriya fib(n: purnanka) -> purnanka {
+    yadi n < 2 { phala n }
+    phala fib(n - 1) + fib(n - 2)
+}
+
+cara i = 0
+yavat i < 10 {
+    likh_pankti(fib(i))
+    i += 1
+}

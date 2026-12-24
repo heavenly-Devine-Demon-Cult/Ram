@@ -1,0 +1,3 @@
+// RAM — Sanskrit-native, English-aliased.
+// likh_pankti (लिख्_पङ्क्ति) = "write a line" = println.
+likh_pankti("Namaste, Jagat!")
