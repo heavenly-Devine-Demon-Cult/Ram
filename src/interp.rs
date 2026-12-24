@@ -121,6 +121,8 @@ pub struct Interp<'a> {
     structs: HashMap<String, &'a StructDef>,
     scopes: Vec<HashMap<String, Binding>>,
     depth: usize,
+    /// Command-line arguments after the program name (`args()` / `yukti()`).
+    cli_args: Vec<String>,
 }
 
 /// Validates struct declarations: unique/known field names, no Unit fields,
@@ -195,7 +197,7 @@ fn validate_structs(structs: &HashMap<String, &StructDef>) -> Result<(), String>
     Ok(())
 }
 
-pub fn run(prog: &[Stmt]) -> Result<(), String> {
+pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
     let mut fns: HashMap<&str, &FnDef> = HashMap::new();
     let mut structs: HashMap<String, &StructDef> = HashMap::new();
     for s in prog {
@@ -220,6 +222,7 @@ pub fn run(prog: &[Stmt]) -> Result<(), String> {
         structs,
         scopes: vec![HashMap::new()],
         depth: 0,
+        cli_args: cli_args.to_vec(),
     };
     for s in prog {
         if matches!(s, Stmt::Fn(_) | Stmt::StructDef(_)) {
@@ -1168,6 +1171,183 @@ impl<'a> Interp<'a> {
                         },
                         other => err(format!(
                             "{}: `pop`/`apanay` expects an array, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "args" => {
+                    if !args.is_empty() {
+                        return err(format!(
+                            "{}: `args`/`yukti` expects 0 arguments, got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let items: Vec<Value> = self
+                        .cli_args
+                        .iter()
+                        .map(|s| Value::Str(s.clone()))
+                        .collect();
+                    return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                        elem: Type::Str,
+                        items,
+                    }))));
+                }
+                "read_line" => {
+                    if !args.is_empty() {
+                        return err(format!(
+                            "{}: `read_line`/`patha_pankti` expects 0 arguments, got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let mut buf = String::new();
+                    match std::io::stdin().read_line(&mut buf) {
+                        Ok(_) => {
+                            if buf.ends_with('\n') {
+                                buf.pop();
+                                if buf.ends_with('\r') {
+                                    buf.pop();
+                                }
+                            }
+                            return Ok(Value::Str(buf));
+                        }
+                        Err(e) => {
+                            return err(format!("{}: cannot read line from stdin: {}", line, e))
+                        }
+                    }
+                }
+                "read_file" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `read_file`/`patha_patra` expects 1 argument (path), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let path = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `read_file`/`patha_patra` expects a Str path, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    return match std::fs::read_to_string(&path) {
+                        Ok(text) => Ok(Value::Str(text)),
+                        Err(e) => err(format!("{}: cannot read file `{}`: {}", line, path, e)),
+                    };
+                }
+                "write_file" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `write_file`/`likh_patra` expects 2 arguments (path, text), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let path = match &args[0] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `write_file`/`likh_patra` expects a Str path, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let text = match &args[1] {
+                        Value::Str(s) => s.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `write_file`/`likh_patra` expects Str text, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    return match std::fs::write(&path, text.as_bytes()) {
+                        Ok(()) => Ok(Value::Unit),
+                        Err(e) => err(format!("{}: cannot write file `{}`: {}", line, path, e)),
+                    };
+                }
+                "to_str" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `to_str`/`vakya_kuru` expects 1 argument, got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Int(i) => Ok(Value::Str(i.to_string())),
+                        Value::Float(f) => Ok(Value::Str(format!("{}", f))),
+                        Value::Bool(b) => {
+                            Ok(Value::Str(if *b { "true" } else { "false" }.to_string()))
+                        }
+                        Value::Str(s) => Ok(Value::Str(s.clone())),
+                        other => err(format!(
+                            "{}: `to_str`/`vakya_kuru` expects Int, Float, Bool or Str, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "to_int" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `to_int`/`purnanka_kuru` expects 1 argument, got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(s) => match s.trim().parse::<i64>() {
+                            Ok(i) => Ok(Value::Int(i)),
+                            Err(_) => err(format!("{}: cannot convert `{}` to Int", line, s)),
+                        },
+                        other => err(format!(
+                            "{}: `to_int`/`purnanka_kuru` expects a Str, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "to_float" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `to_float`/`dashamsha_kuru` expects 1 argument, got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Str(s) => match s.trim().parse::<f64>() {
+                            Ok(f) => Ok(Value::Float(f)),
+                            Err(_) => err(format!("{}: cannot convert `{}` to Float", line, s)),
+                        },
+                        other => err(format!(
+                            "{}: `to_float`/`dashamsha_kuru` expects a Str, found {}",
+                            line,
+                            other.ty_name()
+                        )),
+                    };
+                }
+                "exit" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `exit`/`nirgama` expects 1 argument (code), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return match &args[0] {
+                        Value::Int(code) => std::process::exit(*code as i32),
+                        other => err(format!(
+                            "{}: `exit`/`nirgama` expects an Int code, found {}",
                             line,
                             other.ty_name()
                         )),

@@ -7,7 +7,7 @@ capabilities. Sanskrit is its native linguistic foundation, English keywords are
 first-class, and both produce exactly the same semantics. The implementation is written
 in Rust and ships with a tree-walking interpreter and a native C backend.
 
-> **Status: Milestone 2 in progress — arrays, structs (records), arrays of structs, nested field assignment, Unicode string indexing/slicing, array slicing and IAST input are live.**
+> **Status: Milestone 3 in progress — command-line arguments, standard input, file read/write, scalar↔string conversions and `exit` are now live, on top of arrays, structs, slicing and IAST input.**
 > Everything described under "Language at a glance" is implemented and covered by tests.
 > See "Roadmap" for what is not there yet.
 >
@@ -28,6 +28,11 @@ cargo build --release
 ./target/release/ram run examples/fib.ram
 ./target/release/ram run examples/arrays.ram
 ./target/release/ram run examples/structs.ram
+./target/release/ram run examples/slices.ram
+./target/release/ram run examples/io.ram
+
+# Arguments after the file reach the program through args()/yukti()
+./target/release/ram run examples/io.ram /tmp/ram_out.txt
 
 # Compile to a native binary (C + clang/gcc -O3), then run it
 ./target/release/ram build examples/fib.ram -o fib
@@ -138,6 +143,14 @@ Supplementary spellings also work: IAST with diacritics (`kriyā`, `yāvat`, `ph
   or array length), `abs`/`shuddha`, `sqrt`/`vargamula`, `push`/`yojay` (append),
   `pop`/`apanay` (remove and return last). User functions may shadow builtins.
   `push`/`pop` require a mutable array variable as their first argument.
+- **Input, files and conversions (Milestone 3):** `args`/`yukti` returns the command-line
+  arguments after the program name as `[Str]`; `read_line`/`patha_pankti` reads one line
+  from standard input without the trailing newline (empty string at end of input);
+  `read_file`/`patha_patra` returns a file's UTF-8 text; `write_file`/`likh_patra`
+  replaces a file's contents; `to_str`/`vakya_kuru` converts `Int`, `Float`, `Bool` or
+  `Str` to `Str`; `to_int`/`purnanka_kuru` and `to_float`/`dashamsha_kuru` parse a `Str`
+  (surrounding whitespace allowed); `exit`/`nirgama` ends the program with an `Int`
+  status code. File and parse failures are clear runtime errors in both modes.
 - **Lexical:** `//` and `/* */` comments, string escapes (`\n \t \r \0 \\ \"`), English,
   Romanized Sanskrit, IAST and Devanagari keywords, Devanagari digits `०`–`९`,
   Devanagari identifiers, trailing expression of a block as its value.
@@ -201,6 +214,14 @@ The authoritative table lives in `src/lexicon.rs` (with glosses) and `src/builti
 | `sqrt` | `vargamula` | vargamūla | वर्गमूल | square root (varga + mūla) |
 | `push` | `yojay` | yojay | योजय | join, attach; append to array |
 | `pop` | `apanay` | apanay | अपनय | take away; remove last element |
+| `args` | `yukti` | yukti | युक्ति | reason, argument; command-line arguments (modern technical extension) |
+| `read_line` | `patha_pankti` | paṭha_paṅkti | पठ_पङ्क्ति | read a line from stdin (paṭha "read" + paṅkti "line") |
+| `read_file` | `patha_patra` | paṭha_patra | पठ_पत्र | read a file as text (paṭha "read" + patra "document") |
+| `write_file` | `likh_patra` | likh_patra | लिख्_पत्र | write text to a file (likh "write" + patra "document") |
+| `to_str` | `vakya_kuru` | vākya_kuru | वाक्य_कुरु | make into text (vākya "speech/text" + kuru "do, make") |
+| `to_int` | `purnanka_kuru` | pūrṇāṅka_kuru | पूर्णाङ्क_कुरु | parse an integer (pūrṇāṅka "integer" + kuru "make") |
+| `to_float` | `dashamsha_kuru` | daśāṃśa_kuru | दशांश_कुरु | parse a decimal number (daśāṃśa "decimal fraction" + kuru "make") |
+| `exit` | `nirgama` | nirgama | निर्गम | departure, exit; end the program with a status code |
 
 Keyword and builtin lookup accepts English, Sanskrit ASCII (primary style), the exact IAST
 form from the table, and the exact Devanagari form. All resolve to one canonical token
@@ -283,10 +304,21 @@ Source layout:
     `decode_u64`) and get a generated `ram_print_arr_s_*` helper, so they behave like the
     interpreter's value-copy arrays.
 
-### Known limitations (Milestone 2, in progress)
+### Known limitations (Milestone 3, in progress)
 
-- String mutation/methods, closures, modules/imports, generics/enums, pattern matching and
-  the wider standard library are not implemented yet. No file I/O yet.
+- String mutation/methods, `fmt`/interpolation, closures, modules/imports, generics/enums,
+  pattern matching and the wider standard library are not implemented yet.
+- I/O limitations: `read_line` returns `""` both for an empty line and at end of input
+  (there is no EOF test or `Option`/`Result` yet); `read_file`/`write_file` work on whole
+  UTF-8 text files only (no append, binary, line iteration, or streams); reading a file
+  with invalid UTF-8 fails; file and conversion failures abort the program with a runtime
+  error instead of returning an error value; `exit` ends the process immediately (there is no
+  cleanup/defer mechanism or unwinding yet); `args()` excludes the program name; `to_int` accepts
+  only decimal integers within 64-bit signed range; `to_int`/`to_float` trim ASCII
+  whitespace in native mode and Unicode whitespace in the interpreter; `to_float` accepts
+  the usual `inf`/`nan` spellings with slight spelling differences between modes; `to_str`
+  accepts only `Int`, `Float`, `Bool`, `Str` (not arrays/structs/`Unit`), and float
+  formatting follows the same `%.15g` vs shortest-Display difference as printing.
 - Array limitations: element arrays may not be nested in native mode (`[[Int]]` works only
   in the interpreter); arrays are reference values (no copy-on-assignment); `push`/`pop`
   only accept a plain mutable array variable, not an arbitrary array expression (so not
@@ -366,6 +398,17 @@ Source layout:
 - Slice errors in both modes: index/slice on non-indexable values, non-Int index or
   bounds, string out-of-bounds index (including negative and Unicode), slice range
   out of bounds (negative, reversed, past end) for strings and arrays.
+- I/O examples in Romanized Sanskrit and pure English (`io.ram`, `io_en.ram`) produce
+  identical output in interpreter and native builds.
+- Command-line args (`args()`/`yukti()`), piped stdin with `read_line()`, integer exit
+  status via `exit`/`nirgama`, and file write/read round-trips (including Devanagari
+  text and multi-line contents) in both modes.
+- Conversions: `to_int` (whitespace, sign), `to_float`, `to_str` for all scalar types,
+  and the IAST builtin spellings (`yukti`, `vākya_kuru`, `pūrṇāṅka_kuru`,
+  `daśāṃśa_kuru`).
+- I/O errors: missing file read/write, invalid/empty/trailing-garbage number parses in
+  both modes; wrong argument types/counts for every new builtin rejected by interpreter
+  and static checker.
 
 ---
 
@@ -374,10 +417,12 @@ Source layout:
 - **Milestone 2 — real programs:** ~~typed arrays, `for` over arrays, `push`/`pop`, IAST
   keyword input, struct/records, nested field assignment, arrays of structs in native
   mode, Unicode string indexing/slicing, array slicing~~ (done); next: string methods,
-  `fmt`/`str` conversion, labelled loops, nested arrays in native mode, standard library
-  modules (`ganita` math, `vakya` text, `patha` I/O), file I/O.
-- **Milestone 3 — language depth:** modules/imports, enums + pattern matching, generics or
-  interfaces, option/result error handling, closures.
+  `fmt`/interpolation, labelled loops, nested arrays in native mode, standard library
+  modules (`ganita` math, `vakya` text, `patha` I/O).
+- **Milestone 3 — I/O and language depth:** ~~command-line args, stdin line input, file
+  read/write, scalar↔string conversions, `exit`~~ (done); next: modules/imports, enums +
+  pattern matching, option/result error handling, closures, generics or interfaces, line
+  iteration and append mode, string methods and `fmt`.
 - **Milestone 4 — systems:** ownership/move semantics, references/borrowing, memory
   management (arena/RC/GC decision), FFI, `unsafe` boundary.
 - **Milestone 5 — performance & portability:** LLVM backend option, cross-compilation

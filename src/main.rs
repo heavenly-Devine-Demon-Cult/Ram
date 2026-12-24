@@ -29,7 +29,7 @@ fn usage() {
         "RAM {VERSION} - Sanskrit-rooted, English-aliased programming language
 
 USAGE:
-    ram run <file.ram>               Interpret a RAM program
+    ram run <file.ram> [args...]     Interpret a RAM program (args go to args()/yukti())
     ram build <file.ram> [-o <out>]  Compile to a native binary (via C + clang/gcc)
     ram emit-c <file.ram>            Print the generated C code
     ram check <file.ram>             Parse and statically check a program
@@ -66,11 +66,11 @@ fn main() {
         }
         "help" | "--help" | "-h" => usage(),
         "run" => {
-            if args.len() != 3 {
-                die("usage: ram run <file.ram>");
+            if args.len() < 3 {
+                die("usage: ram run <file.ram> [args...]");
             }
             let prog = parse_file(&args[2]).unwrap_or_else(|e| die(&e));
-            if let Err(e) = interp::run(&prog) {
+            if let Err(e) = interp::run(&prog, &args[3..]) {
                 die(&e);
             }
         }

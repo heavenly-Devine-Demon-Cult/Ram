@@ -1,0 +1,36 @@
+// RAM I/O demo: command-line args, stdin, files and conversions.
+// Run: ram run examples/io_en.ram [write-target]
+let cli = args()
+println("arg count = ", len(cli))
+
+// With no piped input this returns "" (end of input).
+let line = read_line()
+println("stdin line = [", line, "]")
+
+// Read this very source file and show its first 7 characters.
+let text = read_file("examples/io_en.ram")
+println("file starts with: ", text[0..7])
+
+// String -> number parsing allows surrounding whitespace.
+let n = to_int("  -42 ")
+let f = to_float(" 2.5 ")
+println("n + 1 = ", n + 1, ", f * 2 = ", f * 2.0)
+
+// Scalar -> string conversion.
+println(
+    "to_str: ",
+    to_str(123),
+    " | ",
+    to_str(2.5),
+    " | ",
+    to_str(true),
+    " | ",
+    to_str("ok")
+)
+
+// Write and read back only when a target path is given as the first arg.
+if len(cli) > 0 {
+    let target = cli[0]
+    write_file(target, "likhitam " + to_str(n) + "\n")
+    println("wrote: ", read_file(target))
+}

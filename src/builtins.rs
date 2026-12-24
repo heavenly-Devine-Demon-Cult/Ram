@@ -73,6 +73,70 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "अपनय",
         meaning: "remove and return the last element of an array; apa-ni 'to take away' (modern technical extension)",
     },
+    Builtin {
+        canonical: "args",
+        english: "args",
+        sanskrit_ascii: "yukti",
+        sanskrit_iast: "yukti",
+        sanskrit_devanagari: "युक्ति",
+        meaning: "reason, argument (yukti); command-line arguments passed after the program name, as [Str] (modern technical extension)",
+    },
+    Builtin {
+        canonical: "read_line",
+        english: "read_line",
+        sanskrit_ascii: "patha_pankti",
+        sanskrit_iast: "paṭha_paṅkti",
+        sanskrit_devanagari: "पठ_पङ्क्ति",
+        meaning: "read a line from standard input, without the trailing newline (patha 'read' + pankti 'line'); empty string at end of input",
+    },
+    Builtin {
+        canonical: "read_file",
+        english: "read_file",
+        sanskrit_ascii: "patha_patra",
+        sanskrit_iast: "paṭha_patra",
+        sanskrit_devanagari: "पठ_पत्र",
+        meaning: "read a file as UTF-8 text (patha 'read' + patra 'document'); runtime error if the file cannot be read",
+    },
+    Builtin {
+        canonical: "write_file",
+        english: "write_file",
+        sanskrit_ascii: "likh_patra",
+        sanskrit_iast: "likh_patra",
+        sanskrit_devanagari: "लिख्_पत्र",
+        meaning: "write text to a file, replacing its contents (likh 'write' + patra 'document'); runtime error on failure",
+    },
+    Builtin {
+        canonical: "to_str",
+        english: "to_str",
+        sanskrit_ascii: "vakya_kuru",
+        sanskrit_iast: "vākya_kuru",
+        sanskrit_devanagari: "वाक्य_कुरु",
+        meaning: "convert an Int, Float, Bool or Str to Str (vakya 'speech/text' + kuru 'do, make')",
+    },
+    Builtin {
+        canonical: "to_int",
+        english: "to_int",
+        sanskrit_ascii: "purnanka_kuru",
+        sanskrit_iast: "pūrṇāṅka_kuru",
+        sanskrit_devanagari: "पूर्णाङ्क_कुरु",
+        meaning: "parse a string as an Int, allowing surrounding whitespace (purnanka 'integer' + kuru 'make')",
+    },
+    Builtin {
+        canonical: "to_float",
+        english: "to_float",
+        sanskrit_ascii: "dashamsha_kuru",
+        sanskrit_iast: "daśāṃśa_kuru",
+        sanskrit_devanagari: "दशांश_कुरु",
+        meaning: "parse a string as a Float, allowing surrounding whitespace (dashamsha 'decimal fraction' + kuru 'make')",
+    },
+    Builtin {
+        canonical: "exit",
+        english: "exit",
+        sanskrit_ascii: "nirgama",
+        sanskrit_iast: "nirgama",
+        sanskrit_devanagari: "निर्गम",
+        meaning: "exit the program with the given Int status code (nirgama 'departure, exit')",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -105,6 +169,15 @@ mod tests {
         assert_eq!(canonical("vargamūla"), Some("sqrt"));
         assert_eq!(canonical("yojay"), Some("push"));
         assert_eq!(canonical("apanay"), Some("pop"));
+        assert_eq!(canonical("yukti"), Some("args"));
+        assert_eq!(canonical("patha_pankti"), Some("read_line"));
+        assert_eq!(canonical("paṭha_paṅkti"), Some("read_line"));
+        assert_eq!(canonical("patha_patra"), Some("read_file"));
+        assert_eq!(canonical("likh_patra"), Some("write_file"));
+        assert_eq!(canonical("vākya_kuru"), Some("to_str"));
+        assert_eq!(canonical("pūrṇāṅka_kuru"), Some("to_int"));
+        assert_eq!(canonical("daśāṃśa_kuru"), Some("to_float"));
+        assert_eq!(canonical("nirgama"), Some("exit"));
         assert_eq!(canonical("nope"), None);
     }
 }

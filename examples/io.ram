@@ -1,0 +1,36 @@
+// RAM I/O demo: command-line args, stdin, files and conversions.
+// Run: ram run examples/io.ram [write-target]
+dhruva cli = args()
+likh_pankti("arg count = ", maap(cli))
+
+// With no piped input this returns "" (end of input).
+dhruva line = read_line()
+likh_pankti("stdin line = [", line, "]")
+
+// Read this very source file and show its first 7 characters.
+dhruva text = read_file("examples/io.ram")
+likh_pankti("file starts with: ", text[0..7])
+
+// String -> number parsing allows surrounding whitespace.
+dhruva n = to_int("  -42 ")
+dhruva f = to_float(" 2.5 ")
+likh_pankti("n + 1 = ", n + 1, ", f * 2 = ", f * 2.0)
+
+// Scalar -> string conversion.
+likh_pankti(
+    "to_str: ",
+    to_str(123),
+    " | ",
+    to_str(2.5),
+    " | ",
+    to_str(satya),
+    " | ",
+    to_str("ok")
+)
+
+// Write and read back only when a target path is given as the first arg.
+yadi maap(cli) > 0 {
+    dhruva target = cli[0]
+    write_file(target, "likhitam " + to_str(n) + "\n")
+    likh_pankti("wrote: ", read_file(target))
+}
