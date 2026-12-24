@@ -55,6 +55,15 @@ pub const KEYWORDS: &[KeywordEntry] = &[
         tier: Tier::ModernExtension,
     },
     KeywordEntry {
+        tok: Tok::Struct,
+        english: "struct",
+        sanskrit_ascii: "rachana",
+        sanskrit_iast: "racanā",
+        sanskrit_devanagari: "रचना",
+        gloss: "arrangement, construction, composition (root rac); a record type is a modern technical extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
         tok: Tok::Let,
         english: "let",
         sanskrit_ascii: "",

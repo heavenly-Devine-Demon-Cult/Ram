@@ -1,0 +1,58 @@
+// RAM structs (records) — pure English (identical output to structs.ram)
+
+struct Bindu {
+    x: Float
+    y: Float
+}
+
+struct Vidyarthi {
+    nama: Str
+    ayu: Int
+    sthana: Bindu
+    sakriya: Bool
+}
+
+struct Yatra {
+    naam: Str
+    padani: [Int]
+}
+
+fn durnam(p: Bindu) -> Float {
+    return sqrt(p.x * p.x + p.y * p.y)
+}
+
+fn shift_x(p: Bindu, dx: Float) -> Bindu {
+    return Bindu { x: p.x + dx, y: p.y }
+}
+
+let a = Bindu { x: 3.0, y: 4.0 }
+println("a = ", a)
+println("durnam(a) = ", durnam(a))
+
+// Structs are value types: assigning copies the fields.
+let mut b = a
+b.x = 12.0
+b.y += 1.0
+println("a (unchanged) = ", a)
+println("b (copy) = ", b)
+
+let mut c = shift_x(b, 0.0)
+println("c = ", c)
+
+let mut s = Vidyarthi { nama: "Sita", ayu: 20, sthana: Bindu { x: 1.5, y: 2.5 }, sakriya: true }
+println("s = ", s)
+println("s.nama = ", s.nama, ", s.sthana.x = ", s.sthana.x)
+s.ayu += 1
+s.sthana = Bindu { x: s.sthana.x + 0.5, y: s.sthana.y * 2.0 }
+println("s updated = ", s)
+println("active? ", s.sakriya)
+
+let mut steps = [1, 2, 3]
+push(steps, 4)
+let y = Yatra { naam: "yatra", padani: steps }
+println("y = ", y)
+println("first step = ", y.padani[0], ", steps = ", len(y.padani))
+for st in y.padani {
+    print("step ", st, " ")
+}
+println("")

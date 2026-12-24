@@ -1,0 +1,59 @@
+// RAM structs (records) — Romanized Sanskrit (primary style)
+// English aliases are equally valid; see structs_en.ram for the same program.
+
+rachana Bindu {
+    x: dashamsha
+    y: dashamsha
+}
+
+rachana Vidyarthi {
+    nama: vakya
+    ayu: purnanka
+    sthana: Bindu
+    sakriya: tarka
+}
+
+rachana Yatra {
+    naam: vakya
+    padani: [purnanka]
+}
+
+kriya durnam(p: Bindu) -> dashamsha {
+    phala vargamula(p.x * p.x + p.y * p.y)
+}
+
+kriya shift_x(p: Bindu, dx: dashamsha) -> Bindu {
+    phala Bindu { x: p.x + dx, y: p.y }
+}
+
+dhruva a = Bindu { x: 3.0, y: 4.0 }
+likh_pankti("a = ", a)
+likh_pankti("durnam(a) = ", durnam(a))
+
+// Structs are value types: assigning copies the fields.
+cara b = a
+b.x = 12.0
+b.y += 1.0
+likh_pankti("a (unchanged) = ", a)
+likh_pankti("b (copy) = ", b)
+
+cara c = shift_x(b, 0.0)
+likh_pankti("c = ", c)
+
+cara s = Vidyarthi { nama: "Sita", ayu: 20, sthana: Bindu { x: 1.5, y: 2.5 }, sakriya: satya }
+likh_pankti("s = ", s)
+likh_pankti("s.nama = ", s.nama, ", s.sthana.x = ", s.sthana.x)
+s.ayu += 1
+s.sthana = Bindu { x: s.sthana.x + 0.5, y: s.sthana.y * 2.0 }
+likh_pankti("s updated = ", s)
+likh_pankti("active? ", s.sakriya)
+
+cara steps = [1, 2, 3]
+yojay(steps, 4)
+dhruva y = Yatra { naam: "yatra", padani: steps }
+likh_pankti("y = ", y)
+likh_pankti("first step = ", y.padani[0], ", steps = ", maap(y.padani))
+prati st madhye y.padani {
+    likh("step ", st, " ")
+}
+likh_pankti("")

@@ -7,7 +7,7 @@ capabilities. Sanskrit is its native linguistic foundation, English keywords are
 first-class, and both produce exactly the same semantics. The implementation is written
 in Rust and ships with a tree-walking interpreter and a native C backend.
 
-> **Status: Milestone 2 in progress — arrays and IAST input are live.**
+> **Status: Milestone 2 in progress — arrays, structs (records) and IAST input are live.**
 > Everything described under "Language at a glance" is implemented and covered by tests.
 > See "Roadmap" for what is not there yet.
 >
@@ -26,6 +26,8 @@ cargo build --release
 
 # Interpret (development mode)
 ./target/release/ram run examples/fib.ram
+./target/release/ram run examples/arrays.ram
+./target/release/ram run examples/structs.ram
 
 # Compile to a native binary (C + clang/gcc -O3), then run it
 ./target/release/ram build examples/fib.ram -o fib
@@ -103,6 +105,12 @@ Supplementary spellings also work: IAST with diacritics (`kriyā`, `yāvat`, `ph
   `prati x madhye xs` / `for x in xs` (live length), `print`/`likh_pankti` display as
   `[a, b, c]`. Arrays are **reference values**: assigning/passing shares storage (no copy).
   An empty literal `[]` needs a type annotation: `cara xs: [purnanka] = []`.
+- **Structs (records):** `rachana` / `struct` declarations with typed fields, literals
+  `Bindu { x: 3.0, y: 4.0 }`, field access `p.x` (including nested reads `s.sthana.x`),
+  field assignment and compound assignment `p.x = v` / `p.x += v` on mutable bindings,
+  struct parameters and return types, printing as `Bindu { x: 3, y: 4 }`. Structs are
+  **value types** (assignment and argument passing copy the fields; arrays stored inside
+  still share their storage).
 - **Declarations:** immutable by default (`dhruva` / `let`), mutable with `cara` /
   `let mut`. Type annotations optional on bindings (inferred from the initializer);
   required on function parameters (native mode requires annotations on every parameter).
@@ -129,8 +137,8 @@ Supplementary spellings also work: IAST with diacritics (`kriyā`, `yāvat`, `ph
 ### Semantics guarantee
 
 Keywords are resolved entirely in the lexer through one lexicon table. The parser and
-AST never see `yadi`, `if`, `यदि`, `fn`, `kriya`, or `क्रिया` — they see `Tok::If`,
-`Tok::Fn`. Therefore Sanskrit, English, Devanagari and mixed programs are guaranteed to
+AST never see `yadi`, `if`, `यदि`, `fn`, `kriya`, `क्रिया`, `rachana`, `struct` or
+`रचना` — they see `Tok::If`, `Tok::Fn`, `Tok::Struct`. Therefore Sanskrit, English, Devanagari and mixed programs are guaranteed to
 have identical semantics *by construction*, not by convention.
 
 ---
@@ -144,6 +152,7 @@ separate classical words from modern technical usage.
 | English | Sanskrit ASCII | IAST | Devanagari | Literal meaning | Tier |
 |---|---|---|---|---|---|
 | `fn` | `kriya` | kriyā | क्रिया | action, doing, verb (√kṛ) | ModernExtension |
+| `struct` | `rachana` | racanā | रचना | arrangement, construction, composition (√rac) | ModernExtension |
 | `let` | `dhruva` | dhruva | ध्रुव | fixed, firm, constant (Pole Star) | ModernExtension |
 | `let mut` | `cara` | cara | चर | moving, movable, variable | ModernExtension |
 | `if` | `yadi` | yadi | यदि | if (conditional particle) | Classical |
@@ -256,15 +265,27 @@ Source layout:
    the C backend uses a `RamArr` (`uint64_t` slots + element type known statically),
    with `ram_arr_get/set` bounds checks and `ram_arr_pop` empty checks. Iteration re-reads
    the length each step (live semantics) in both modes.
+10. **Structs are value types in both modes.** The interpreter stores a cloned field list;
+    the C backend emits `typedef struct { ... } RamS_<name>;` with `f_<mangled>` fields,
+    passes/returns structs by value, and prints them with a generated `ram_print_s_*`
+    helper. Struct definitions are emitted in dependency order; recursive by-value structs
+    and arrays of structs are rejected in compiled mode for now.
 
 ### Known limitations (Milestone 2, in progress)
 
 - Structs/records, string mutation, closures, modules/imports, generics, and the wider
   standard library are not implemented yet. No file I/O yet.
 - Array limitations: element arrays may not be nested in native mode (`[[Int]]` works only
-  in the interpreter); arrays are reference values (no copy-on-assignment);
-  `push`/`pop` only accept a plain mutable array variable, not an arbitrary array
-  expression; no array/string slicing yet.
+  in the interpreter); arrays of structs work only in the interpreter; arrays are
+  reference values (no copy-on-assignment); `push`/`pop` only accept a plain mutable array
+  variable, not an arbitrary array expression (so not `p.field` or `arr[0]`); no
+  array/string slicing yet.
+- Struct limitations: assignment/access is supported for whole fields (`p.x = v`,
+  `p.x += v`) and nested reads (`a.b.c`), but nested field assignment (`a.b.c = v`) is not
+  yet implemented; empty structs, `Unit` fields and recursive by-value structs are
+  rejected; structs cannot be compared with `==`/`!=` yet; an empty struct literal `Name {}`
+  is not parseable (struct literals must list at least one `field: value`); methods on
+  structs are not implemented yet.
 - Arrays, strings and concatenations are never freed (no memory management yet).
 - Evaluation order note: builtin `print`/`likh_pankti` streams its arguments left-to-right
   in native code, while the interpreter evaluates all arguments before printing; with
@@ -299,6 +320,13 @@ Source layout:
   semantics, and live iteration when the body appends to the iterated array.
 - IAST-with-diacritics program (`kriyā`, `pūrṇāṅka`, `yāvat`, `likh_paṅkti`, `yojay`,
   `apanay`, `daśāṃśa`) runs identically in both modes.
+- Structs: Romanized Sanskrit and pure English programs (`structs.ram`, `structs_en.ram`)
+  produce identical output in interpreter and native builds — nested structs, struct
+  parameters/returns, value-copy semantics, field mutations, arrays as fields, printing.
+- Struct validation: immutable field assignment, wrong field types, unknown/missing/
+  duplicate fields, unknown struct names, recursive structs, empty structs, Unit fields,
+  field access on non-structs, nested field assignment, arrays of structs in compiled mode.
+- `rachana`/`racanā`/`रचना` spellings of `struct` all work.
 - Native `ram build` output matches the interpreter for every example (skipped gracefully
   if no C compiler is installed).
 - Static errors: immutable assignment, annotation mismatch, argument type mismatch, float
@@ -314,9 +342,10 @@ Source layout:
 ## Roadmap
 
 - **Milestone 2 — real programs:** ~~typed arrays, `for` over arrays, `push`/`pop`, IAST
-  keyword input~~ (done); next: `Struct`/records, string methods, `fmt`/`str` conversion,
-  labelled loops, nested arrays in native mode, standard library modules (`ganita` math,
-  `vakya` text, `patha` I/O), file I/O.
+  keyword input, struct/records~~ (done); next: nested field assignment, arrays of structs
+  in native mode, string methods, `fmt`/`str` conversion, labelled loops, nested arrays in
+  native mode, standard library modules (`ganita` math, `vakya` text, `patha` I/O), file
+  I/O.
 - **Milestone 3 — language depth:** modules/imports, enums + pattern matching, generics or
   interfaces, option/result error handling, closures.
 - **Milestone 4 — systems:** ownership/move semantics, references/borrowing, memory

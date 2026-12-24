@@ -22,6 +22,14 @@ pub struct ArrVal {
     pub items: Vec<Value>,
 }
 
+/// Struct (record) value. Structs are value types: assigning or passing a
+/// struct copies its fields (arrays stored inside still share their storage).
+#[derive(Clone, Debug)]
+pub struct StructVal {
+    pub name: String,
+    pub fields: Vec<(String, Value)>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Value {
     Int(i64),
@@ -30,6 +38,7 @@ pub enum Value {
     Str(String),
     Unit,
     Array(Rc<RefCell<ArrVal>>),
+    Struct(StructVal),
 }
 
 impl Value {
@@ -45,6 +54,14 @@ impl Value {
                 let parts: Vec<String> = b.items.iter().map(|v| v.display()).collect();
                 format!("[{}]", parts.join(", "))
             }
+            Value::Struct(s) => {
+                let parts: Vec<String> = s
+                    .fields
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k, v.display()))
+                    .collect();
+                format!("{} {{ {} }}", s.name, parts.join(", "))
+            }
         }
     }
 
@@ -56,6 +73,7 @@ impl Value {
             Value::Str(_) => Type::Str,
             Value::Unit => Type::Unit,
             Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
+            Value::Struct(s) => Type::Struct(s.name.clone()),
         }
     }
 
@@ -72,6 +90,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Str => "Str".to_string(),
         Type::Unit => "Unit".to_string(),
         Type::Array(inner) => format!("[{}]", type_name(inner)),
+        Type::Struct(name) => name.clone(),
     }
 }
 
@@ -99,27 +118,111 @@ const MAX_DEPTH: usize = 1024;
 
 pub struct Interp<'a> {
     fns: HashMap<&'a str, &'a FnDef>,
+    structs: HashMap<String, &'a StructDef>,
     scopes: Vec<HashMap<String, Binding>>,
     depth: usize,
 }
 
-pub fn run(prog: &[Stmt]) -> Result<(), String> {
-    let mut fns: HashMap<&str, &FnDef> = HashMap::new();
-    for s in prog {
-        if let Stmt::Fn(f) = s {
-            if fns.contains_key(f.name.as_str()) {
-                return Err(format!("{}: duplicate function `{}`", f.line, f.name));
-            }
-            fns.insert(f.name.as_str(), f);
+/// Validates struct declarations: unique/known field names, no Unit fields,
+/// and no recursive by-value struct cycles (the C backend cannot represent
+/// those, so both modes reject them).
+fn validate_structs(structs: &HashMap<String, &StructDef>) -> Result<(), String> {
+    fn collect_deps(t: &Type, out: &mut Vec<String>) {
+        match t {
+            Type::Struct(n) => out.push(n.clone()),
+            Type::Array(inner) => collect_deps(inner, out),
+            _ => {}
         }
     }
+    fn visit(
+        name: &str,
+        structs: &HashMap<String, &StructDef>,
+        state: &mut HashMap<String, u8>,
+    ) -> Result<(), String> {
+        match state.get(name).copied().unwrap_or(0) {
+            1 => {
+                return Err(format!(
+                    "recursive struct types are not supported (involving `{}`)",
+                    name
+                ))
+            }
+            2 => return Ok(()),
+            _ => {}
+        }
+        state.insert(name.to_string(), 1);
+        let sd = structs[name];
+        for (_, t) in &sd.fields {
+            let mut ds = Vec::new();
+            collect_deps(t, &mut ds);
+            for d in ds {
+                if !structs.contains_key(&d) {
+                    return Err(format!(
+                        "{}: struct `{}` has a field of unknown type `{}`",
+                        sd.line, sd.name, d
+                    ));
+                }
+                visit(&d, structs, state)?;
+            }
+        }
+        state.insert(name.to_string(), 2);
+        Ok(())
+    }
+    let mut state: HashMap<String, u8> = HashMap::new();
+    for sd in structs.values() {
+        if sd.fields.is_empty() {
+            return Err(format!(
+                "{}: struct `{}` must have at least one field",
+                sd.line, sd.name
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (fname, fty) in &sd.fields {
+            if !seen.insert(fname.as_str()) {
+                return Err(format!(
+                    "{}: duplicate field `{}` in struct `{}`",
+                    sd.line, fname, sd.name
+                ));
+            }
+            if matches!(fty, Type::Unit) {
+                return Err(format!(
+                    "{}: field `{}` of struct `{}` cannot have type Unit",
+                    sd.line, fname, sd.name
+                ));
+            }
+        }
+        visit(sd.name.as_str(), structs, &mut state)?;
+    }
+    Ok(())
+}
+
+pub fn run(prog: &[Stmt]) -> Result<(), String> {
+    let mut fns: HashMap<&str, &FnDef> = HashMap::new();
+    let mut structs: HashMap<String, &StructDef> = HashMap::new();
+    for s in prog {
+        match s {
+            Stmt::Fn(f) => {
+                if fns.contains_key(f.name.as_str()) {
+                    return Err(format!("{}: duplicate function `{}`", f.line, f.name));
+                }
+                fns.insert(f.name.as_str(), f);
+            }
+            Stmt::StructDef(sd) => {
+                if structs.insert(sd.name.clone(), sd).is_some() {
+                    return Err(format!("{}: duplicate struct `{}`", sd.line, sd.name));
+                }
+            }
+            _ => {}
+        }
+    }
+    validate_structs(&structs)?;
     let mut it = Interp {
         fns,
+        structs,
         scopes: vec![HashMap::new()],
         depth: 0,
     };
     for s in prog {
-        if matches!(s, Stmt::Fn(_)) {
+        if matches!(s, Stmt::Fn(_) | Stmt::StructDef(_)) {
             continue;
         }
         match it.exec_stmt(s) {
@@ -240,6 +343,10 @@ impl<'a> Interp<'a> {
                 self.declare(name.clone(), v, *mutable, bind_ty, *line)
             }
             Stmt::Fn(_) => Ok(()), // hoisted already
+            Stmt::StructDef(sd) => err(format!(
+                "{}: nested struct definition `{}` is not supported (define structs at the top level)",
+                sd.line, sd.name
+            )),
             Stmt::Expr { expr, .. } => {
                 self.eval(expr)?;
                 Ok(())
@@ -446,6 +553,153 @@ impl<'a> Interp<'a> {
                     elem: elem.unwrap(),
                     items: vals,
                 }))))
+            }
+            Expr::StructLit { name, fields, line } => {
+                let sd = match self.structs.get(name.as_str()) {
+                    Some(s) => *s,
+                    None => return err(format!("{}: unknown struct `{}`", line, name)),
+                };
+                // Check the supplied field names before evaluating values.
+                let mut seen: Vec<&str> = Vec::new();
+                for (fname, _) in fields {
+                    if !sd.fields.iter().any(|(d, _)| d == fname) {
+                        return err(format!(
+                            "{}: struct `{}` has no field `{}`",
+                            line, name, fname
+                        ));
+                    }
+                    if seen.contains(&fname.as_str()) {
+                        return err(format!(
+                            "{}: field `{}` given more than once in `{}` literal",
+                            line, fname, name
+                        ));
+                    }
+                    seen.push(fname.as_str());
+                }
+                for (dname, _) in &sd.fields {
+                    if !seen.contains(&dname.as_str()) {
+                        return err(format!(
+                            "{}: missing field `{}` in `{}` literal",
+                            line, dname, name
+                        ));
+                    }
+                }
+                // Evaluate values in source order.
+                let mut given: Vec<(String, Value)> = Vec::new();
+                for (fname, fexpr) in fields {
+                    let v = self.eval(fexpr)?;
+                    given.push((fname.clone(), v));
+                }
+                // Store in definition order and check field types.
+                let mut out_fields = Vec::new();
+                for (dname, dty) in &sd.fields {
+                    let v = given
+                        .iter()
+                        .find(|(n, _)| n == dname)
+                        .map(|(_, v)| v.clone())
+                        .unwrap();
+                    let vt = v.type_of();
+                    if vt != *dty {
+                        return err(format!(
+                            "{}: field `{}` of struct `{}` expects {}, found {}",
+                            line,
+                            dname,
+                            name,
+                            type_name(dty),
+                            type_name(&vt)
+                        ));
+                    }
+                    out_fields.push((dname.clone(), v));
+                }
+                Ok(Value::Struct(StructVal {
+                    name: name.clone(),
+                    fields: out_fields,
+                }))
+            }
+            Expr::Field {
+                target,
+                field,
+                line,
+            } => {
+                let tv = self.eval(target)?;
+                match tv {
+                    Value::Struct(s) => match s.fields.iter().find(|(n, _)| n == field) {
+                        Some((_, v)) => Ok(v.clone()),
+                        None => err(format!(
+                            "{}: struct `{}` has no field `{}`",
+                            line, s.name, field
+                        )),
+                    },
+                    other => err(format!(
+                        "{}: cannot access field `{}` on a value of type {}",
+                        line,
+                        field,
+                        other.ty_name()
+                    )),
+                }
+            }
+            Expr::FieldAssign {
+                name,
+                field,
+                op,
+                value,
+                line,
+            } => {
+                let binding = self.lookup(name, *line)?;
+                if !binding.mutable {
+                    return err(format!(
+                        "{}: cannot assign to immutable variable `{}` (declare it with `let mut`/`cara`)",
+                        line, name
+                    ));
+                }
+                let mut sv = match binding.value {
+                    Value::Struct(s) => s,
+                    other => {
+                        return err(format!(
+                            "{}: cannot assign a field of a value of type {} (only structs support `var.field = value`)",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let idx = match sv.fields.iter().position(|(n, _)| n == field) {
+                    Some(i) => i,
+                    None => {
+                        return err(format!(
+                            "{}: struct `{}` has no field `{}`",
+                            line, sv.name, field
+                        ))
+                    }
+                };
+                let old = sv.fields[idx].1.clone();
+                let newv = match op {
+                    None => self.eval(value)?,
+                    Some(bop) => {
+                        let rhs = self.eval(value)?;
+                        apply_binary(*bop, old, rhs, *line)?
+                    }
+                };
+                let dty = {
+                    let sd = self.structs[sv.name.as_str()];
+                    sd.fields
+                        .iter()
+                        .find(|(n, _)| n == field)
+                        .map(|(_, t)| t.clone())
+                        .unwrap()
+                };
+                let nty = newv.type_of();
+                if nty != dty {
+                    return err(format!(
+                        "{}: cannot store {} in field `{}` of type {}",
+                        line,
+                        type_name(&nty),
+                        field,
+                        type_name(&dty)
+                    ));
+                }
+                sv.fields[idx].1 = newv.clone();
+                self.assign(name, Value::Struct(sv), *line)?;
+                Ok(newv)
             }
             Expr::Ident { name, line } => Ok(self.lookup(name, *line)?.value),
             Expr::Unary { op, expr, line } => {

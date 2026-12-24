@@ -130,9 +130,10 @@ impl Parser {
             Tok::TyBool => Type::Bool,
             Tok::TyStr => Type::Str,
             Tok::TyUnit => Type::Unit,
+            Tok::Ident(name) => Type::Struct(name),
             _ => {
                 return Err(format!(
-                    "{}:{}: expected a type name (Int, Float, Bool, Str or Unit / purnanka, dashamsha, tarka, vakya or shunya), found {}",
+                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name or [T] / purnanka, dashamsha, tarka, vakya, shunya), found {}",
                     t.line,
                     t.col,
                     describe(&t.kind)
@@ -151,6 +152,10 @@ impl Parser {
             Tok::Fn => {
                 self.advance();
                 self.parse_fn_def(t.line).map(Stmt::Fn)
+            }
+            Tok::Struct => {
+                self.advance();
+                self.parse_struct_def(t.line).map(Stmt::StructDef)
             }
             Tok::Let => {
                 self.advance();
@@ -249,6 +254,33 @@ impl Parser {
         })
     }
 
+    fn parse_struct_def(&mut self, line: usize) -> Result<StructDef, String> {
+        let name = self.expect_ident("struct name")?;
+        self.expect(&Tok::LBrace, "`{`")?;
+        let mut fields = Vec::new();
+        while !self.is(&Tok::RBrace) {
+            if self.at_eof() {
+                return self.err("unexpected end of file: missing `}`");
+            }
+            let fname = self.expect_ident("field name")?;
+            self.expect(&Tok::Colon, "`:`")?;
+            let fty = self.parse_type()?;
+            fields.push((fname, fty));
+            if self.eat(&Tok::Comma) {
+                continue;
+            }
+            if self.is(&Tok::RBrace) {
+                break;
+            }
+            if self.at_line_end() {
+                continue; // newline separates fields
+            }
+            return self.err("expected `,`, a newline or `}` after struct field");
+        }
+        self.expect(&Tok::RBrace, "`}`")?;
+        Ok(StructDef { name, fields, line })
+    }
+
     fn parse_let(&mut self, mutable: bool, line: usize) -> Result<Stmt, String> {
         let name = self.expect_ident("variable name")?;
         let ty = if self.eat(&Tok::Colon) {
@@ -344,6 +376,19 @@ impl Parser {
                         line: t.line,
                     }),
                     _ => Err(format!("{}:{}: invalid assignment target", t.line, t.col)),
+                },
+                Expr::Field { target, field, .. } => match *target {
+                    Expr::Ident { name, .. } => Ok(Expr::FieldAssign {
+                        name,
+                        field,
+                        op,
+                        value: Box::new(value),
+                        line: t.line,
+                    }),
+                    _ => Err(format!(
+                        "{}:{}: invalid assignment target (only `var.field = value` is supported; nested field assignment is not yet implemented)",
+                        t.line, t.col
+                    )),
                 },
                 _ => Err(format!("{}:{}: invalid assignment target", t.line, t.col)),
             }
@@ -484,21 +529,47 @@ impl Parser {
         }
     }
 
-    /// Postfix indexing: `expr[index]` (also allows `f(x)[i]`, `[1,2][0]`, ...).
+    /// Postfix indexing and field access: `expr[index]`, `expr.field`
+    /// (also allows `f(x).field`, `a[0].x`, `[1,2][0]`, ...).
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_primary()?;
-        while self.is(&Tok::LBracket) {
-            let t = self.peek().clone();
-            self.advance();
-            let index = self.parse_expr()?;
-            self.expect(&Tok::RBracket, "`]`")?;
-            expr = Expr::Index {
-                target: Box::new(expr),
-                index: Box::new(index),
-                line: t.line,
-            };
+        loop {
+            if self.is(&Tok::LBracket) {
+                let t = self.peek().clone();
+                self.advance();
+                let index = self.parse_expr()?;
+                self.expect(&Tok::RBracket, "`]`")?;
+                expr = Expr::Index {
+                    target: Box::new(expr),
+                    index: Box::new(index),
+                    line: t.line,
+                };
+            } else if self.is(&Tok::Dot) {
+                let t = self.peek().clone();
+                self.advance();
+                let field = self.expect_ident("field name")?;
+                expr = Expr::Field {
+                    target: Box::new(expr),
+                    field,
+                    line: t.line,
+                };
+            } else {
+                break;
+            }
         }
         Ok(expr)
+    }
+
+    /// True when the upcoming tokens are `{ ident :`, the unambiguous start of
+    /// a struct literal. Empty struct literals `Name {}` are intentionally not
+    /// supported because they would collide with `if flag { ... }`.
+    fn is_struct_literal_start(&self) -> bool {
+        if !self.is(&Tok::LBrace) {
+            return false;
+        }
+        let a = self.toks.get(self.pos + 1).map(|t| &t.kind);
+        let b = self.toks.get(self.pos + 2).map(|t| &t.kind);
+        matches!(a, Some(Tok::Ident(_))) && matches!(b, Some(Tok::Colon))
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
@@ -541,6 +612,36 @@ impl Parser {
                     Ok(Expr::Call {
                         name,
                         args,
+                        line: t.line,
+                    })
+                } else if self.is_struct_literal_start() {
+                    // `Point { x: 3, y: 4 }`: distinguished from `if flag { ... }`
+                    // by requiring `{ ident :` immediately after the name.
+                    self.advance(); // `{`
+                    let mut fields = Vec::new();
+                    loop {
+                        if self.is(&Tok::RBrace) {
+                            break;
+                        }
+                        let fname = self.expect_ident("field name")?;
+                        self.expect(&Tok::Colon, "`:`")?;
+                        let fval = self.parse_expr()?;
+                        fields.push((fname, fval));
+                        if self.eat(&Tok::Comma) {
+                            continue;
+                        }
+                        if self.is(&Tok::RBrace) {
+                            break;
+                        }
+                        if self.at_line_end() {
+                            continue;
+                        }
+                        return self.err("expected `,`, a newline or `}` after struct field");
+                    }
+                    self.expect(&Tok::RBrace, "`}`")?;
+                    Ok(Expr::StructLit {
+                        name,
+                        fields,
                         line: t.line,
                     })
                 } else {

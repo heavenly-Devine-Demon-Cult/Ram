@@ -230,6 +230,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
         let (kind, len): (Tok, usize) = match (c, next) {
             ('-', Some('>')) => (Tok::Arrow, 2),
             ('.', Some('.')) => (Tok::DotDot, 2),
+            ('.', _) => (Tok::Dot, 1),
             ('=', Some('=')) => (Tok::EqEq, 2),
             ('=', _) => (Tok::Eq, 1),
             ('!', Some('=')) => (Tok::BangEq, 2),

@@ -499,6 +499,276 @@ fn array_static_errors_are_rejected() {
     );
 }
 
+const STRUCTS_OUT: &str = "a = Bindu { x: 3, y: 4 }\ndurnam(a) = 5\na (unchanged) = Bindu { x: 3, y: 4 }\nb (copy) = Bindu { x: 12, y: 5 }\nc = Bindu { x: 12, y: 5 }\ns = Vidyarthi { nama: Sita, ayu: 20, sthana: Bindu { x: 1.5, y: 2.5 }, sakriya: true }\ns.nama = Sita, s.sthana.x = 1.5\ns updated = Vidyarthi { nama: Sita, ayu: 21, sthana: Bindu { x: 2, y: 5 }, sakriya: true }\nactive? true\ny = Yatra { naam: yatra, padani: [1, 2, 3, 4] }\nfirst step = 1, steps = 4\nstep 1 step 2 step 3 step 4 \n";
+
+#[test]
+fn structs_sanskrit_and_english_programs_match() {
+    let (ok_sa, out_sa, err_sa) = run_file(&example("structs.ram"));
+    assert!(ok_sa, "structs.ram failed: {}", err_sa);
+    assert_eq!(out_sa, STRUCTS_OUT);
+
+    let (ok_en, out_en, err_en) = run_file(&example("structs_en.ram"));
+    assert!(ok_en, "structs_en.ram failed: {}", err_en);
+    assert_eq!(out_en, STRUCTS_OUT);
+    assert_eq!(
+        out_sa, out_en,
+        "Sanskrit and English struct programs must agree"
+    );
+}
+
+#[test]
+fn structs_native_build_matches_interpreter() {
+    for name in ["structs.ram", "structs_en.ram"] {
+        let path = example(name);
+        let (i_ok, i_out, i_err) = run_file(&path);
+        assert!(i_ok, "interpreter failed on {}: {}", name, i_err);
+        let Some((n_ok, n_out, n_err)) = build_and_run(name, &path) else {
+            continue;
+        };
+        assert!(n_ok, "native binary failed on {}: {}", name, n_err);
+        assert_eq!(n_out, i_out, "native/interpreter mismatch for {}", name);
+    }
+}
+
+#[test]
+fn structs_value_semantics_and_if_expression() {
+    let src = r#"
+rachana Kosh {
+    v: purnanka
+}
+
+kriya bump(b: Kosh) -> Kosh {
+    phala Kosh { v: b.v + 1 }
+}
+
+kriya classify(b: Kosh) -> vakya {
+    yadi b.v > 5 { "bada" } anyatha { "chota" }
+}
+
+cara x = Kosh { v: 1 }
+cara y = bump(x)
+x.v += 10
+likh_pankti(x, " ", y)
+cara z = yadi x.v > 5 { Kosh { v: x.v * 2 } } anyatha { Kosh { v: 0 } }
+likh_pankti(z, " ", classify(z), " ", classify(y))
+likh_pankti(Kosh { v: 3 }.v)
+"#;
+    let expected = "Kosh { v: 11 } Kosh { v: 2 }\nKosh { v: 22 } bada chota\n3\n";
+    let (ok, out, err) = run_src("struct_value", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("struct_value", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected, "native semantics differ");
+    }
+}
+
+#[test]
+fn iast_and_devanagari_struct_keyword_run() {
+    let src = "racanā Bindu { x: pūrṇāṅka, y: pūrṇāṅka }\ncara b = Bindu { x: 1, y: 2 }\nlikh_paṅkti(b.x + b.y, \" \", b)\n";
+    let (ok, out, err) = run_src("iast_struct", src);
+    assert!(ok, "IAST struct failed: {}", err);
+    assert_eq!(out, "3 Bindu { x: 1, y: 2 }\n");
+
+    let src =
+        "रचना बिन्दु { x: पूर्णाङ्क, y: पूर्णाङ्क }\nचर ब = बिन्दु { x: २, y: ३ }\nलिख्_पङ्क्ति(ब.x * ब.y)\n";
+    let (ok, out, err) = run_src("deva_struct", src);
+    assert!(ok, "Devanagari struct failed: {}", err);
+    assert_eq!(out, "6\n");
+}
+
+#[test]
+fn struct_static_errors_are_rejected() {
+    // Immutable field assignment.
+    let (ok, _, err) = check_src(
+        "st_imm",
+        "rachana P { x: purnanka }\ndhruva p = P { x: 1 }\np.x = 2\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("immutable"), "unexpected error: {}", err);
+
+    // Compound field assignment also needs mutability.
+    let (ok, _, err) = check_src(
+        "st_imm_cmp",
+        "rachana P { x: purnanka }\ndhruva p = P { x: 1 }\np.x += 2\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("immutable"), "unexpected error: {}", err);
+
+    // Wrong field type in a literal.
+    let (ok, _, err) = check_src(
+        "st_lit_ty",
+        "rachana P { x: purnanka }\ncara p = P { x: \"no\" }\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("expects Int"), "unexpected error: {}", err);
+
+    // Wrong field type in an assignment.
+    let (ok, _, err) = check_src(
+        "st_set_ty",
+        "rachana P { x: purnanka }\ncara p = P { x: 1 }\np.x = 2.5\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("cannot store"), "unexpected error: {}", err);
+
+    // Unknown / missing / duplicate fields.
+    let (ok, _, err) = check_src(
+        "st_unknown_f",
+        "rachana P { x: purnanka }\ncara p = P { x: 1, y: 2 }\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("has no field"), "unexpected error: {}", err);
+
+    let (ok, _, err) = check_src(
+        "st_missing_f",
+        "rachana P { x: purnanka, y: purnanka }\ncara p = P { x: 1 }\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("missing field"), "unexpected error: {}", err);
+
+    let (ok, _, err) = check_src("st_dup_f", "rachana P { x: purnanka, x: purnanka }\n");
+    assert!(!ok);
+    assert!(err.contains("duplicate field"), "unexpected error: {}", err);
+
+    let (ok, _, err) = check_src(
+        "st_dup_lit",
+        "rachana P { x: purnanka }\ncara p = P { x: 1, x: 2 }\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("more than once"), "unexpected error: {}", err);
+
+    // Unknown struct in literal / annotation.
+    let (ok, _, err) = check_src("st_unknown", "cara p = Ghost { x: 1 }\n");
+    assert!(!ok);
+    assert!(err.contains("unknown struct"), "unexpected error: {}", err);
+
+    let (ok, _, err) = check_src("st_unknown_ann", "cara p: Ghost = 1\n");
+    assert!(!ok);
+    assert!(
+        err.contains("unknown struct type"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Unknown field type in a struct definition.
+    let (ok, _, err) = check_src("st_bad_field_ty", "rachana P { x: Ghost }\n");
+    assert!(!ok);
+    assert!(
+        err.contains("unknown struct type"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Recursive by-value structs.
+    let (ok, _, err) = check_src("st_recursive", "rachana P { q: Q }\nrachana Q { p: P }\n");
+    assert!(!ok);
+    assert!(
+        err.contains("recursive struct"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Empty struct.
+    let (ok, _, err) = check_src("st_empty", "rachana P { }\n");
+    assert!(!ok);
+    assert!(
+        err.contains("at least one field"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Unit field.
+    let (ok, _, err) = check_src("st_unit_field", "rachana P { x: shunya }\n");
+    assert!(!ok);
+    assert!(
+        err.contains("cannot have type Unit"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Field access / assignment on a non-struct.
+    let (ok, _, err) = check_src("st_field_non", "cara n = 1\ncara m = n.x\n");
+    assert!(!ok);
+    assert!(
+        err.contains("cannot access field"),
+        "unexpected error: {}",
+        err
+    );
+
+    let (ok, _, err) = check_src("st_set_non", "cara n = 1\nn.x = 2\n");
+    assert!(!ok);
+    assert!(
+        err.contains("cannot assign a field"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Nested field assignment is not supported yet.
+    let (ok, _, err) = check_src(
+        "st_nested_set",
+        "rachana A { x: purnanka }\nrachana B { a: A }\ncara b = B { a: A { x: 1 } }\nb.a.x = 2\n",
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("invalid assignment target"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Arrays of structs are rejected in compiled mode.
+    let (ok, _, err) = check_src(
+        "st_arr",
+        "rachana P { x: purnanka }\ndhruva a = [P { x: 1 }]\n",
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("are not supported in compiled mode"),
+        "unexpected error: {}",
+        err
+    );
+}
+
+#[test]
+fn struct_errors_match_in_interpreter() {
+    // Immutable field assignment in interpreter.
+    let (ok, _, err) = run_src(
+        "st_imm_run",
+        "rachana P { x: purnanka }\ndhruva p = P { x: 1 }\np.x = 2\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("immutable"), "unexpected error: {}", err);
+
+    // Wrong field type in interpreter.
+    let (ok, _, err) = run_src(
+        "st_ty_run",
+        "rachana P { x: purnanka }\ncara p = P { x: 1 }\np.x = \"no\"\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("cannot store"), "unexpected error: {}", err);
+
+    // Missing field in interpreter.
+    let (ok, _, err) = run_src(
+        "st_missing_run",
+        "rachana P { x: purnanka, y: purnanka }\ncara p = P { x: 1 }\n",
+    );
+    assert!(!ok);
+    assert!(err.contains("missing field"), "unexpected error: {}", err);
+
+    // Recursive struct rejected by interpreter too.
+    let (ok, _, err) = run_src("st_rec_run", "rachana P { p: P }\n");
+    assert!(!ok);
+    assert!(
+        err.contains("recursive struct"),
+        "unexpected error: {}",
+        err
+    );
+
+    // Arrays of structs DO work in the interpreter (documented difference).
+    let (ok, out, err) = run_src("st_arr_run", "rachana P { x: purnanka }\ndhruva a = [P { x: 1 }, P { x: 2 }]\nprati p madhye a { likh_pankti(p.x) }\n");
+    assert!(ok, "interpreter array of structs failed: {}", err);
+    assert_eq!(out, "1\n2\n");
+}
+
 #[test]
 fn array_runtime_errors_are_reported_in_both_modes() {
     let cases: [(&str, &str, &str); 3] = [

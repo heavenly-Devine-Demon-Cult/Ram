@@ -8,6 +8,14 @@ pub enum Type {
     Str,
     Unit,
     Array(Box<Type>),
+    Struct(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<(String, Type)>,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +52,7 @@ pub enum Stmt {
         line: usize,
     },
     Fn(FnDef),
+    StructDef(StructDef),
     Expr {
         expr: Expr,
         semi: bool,
@@ -116,6 +125,26 @@ pub enum Expr {
     Str(String),
     /// Array literal: `[1, 2, 3]`
     Array(Vec<Expr>),
+    /// Struct literal: `Point { x: 3, y: 4 }`
+    StructLit {
+        name: String,
+        fields: Vec<(String, Expr)>,
+        line: usize,
+    },
+    /// Field access: `p.x`
+    Field {
+        target: Box<Expr>,
+        field: String,
+        line: usize,
+    },
+    /// Assignment to a struct field: `p.x = v` / `p.x += v`
+    FieldAssign {
+        name: String,
+        field: String,
+        op: Option<BinOp>,
+        value: Box<Expr>,
+        line: usize,
+    },
     Ident {
         name: String,
         line: usize,
