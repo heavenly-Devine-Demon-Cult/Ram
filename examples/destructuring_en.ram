@@ -1,0 +1,25 @@
+// Destructuring let: tuples, structs, wildcards, nesting and mutability.
+struct Point {
+    x: Int
+    y: Int
+}
+
+let Point { x, y } = Point { x: 3, y: 4 }
+println(x + y)
+println(x)
+
+let (a, b) = (7, "ram")
+println(fmt("{} {}", a, b))
+
+let (m, s): (Int, Str) = (5, "paanch")
+println(fmt("{} {}", m, s))
+
+let ((n1, n2), Point { x: bx, y: by }) = ((1, 2), Point { x: 5, y: 6 })
+println(fmt("{} {} {} {}", n1, n2, bx, by))
+
+let (first, _, last) = (10, "skip", 30)
+println(first + last)
+
+let mut (p, q) = (1, 2)
+p = p + 8
+println(p + q)

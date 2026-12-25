@@ -1,0 +1,49 @@
+// Map<Str> / Map<value>: string-keyed maps, Option results and key iteration.
+struct bindu {
+    x: Int
+    y: Int
+}
+
+fn get_or(m: Map<Int>, k: Str) -> Int {
+    return match map_get(m, k) {
+        Option.Some(v) => v,
+        Option.None => -1,
+    }
+}
+
+fn count<V>(m: Map<V>) -> Int {
+    return len(m)
+}
+
+let mut scores: Map<Int> = Map<Int>()
+map_set(scores, "ram", 10)
+map_set(scores, "sita", 20)
+map_set(scores, "ram", 15)
+println(len(scores))
+println(scores)
+println(map_has(scores, "sita"))
+println(map_keys(scores))
+println(map_values(scores))
+println(get_or(scores, "ram"))
+println(get_or(scores, "hanuman"))
+println(count(scores))
+
+match map_remove(scores, "sita") {
+    Option.Some(v) => println(v),
+    Option.None => println("nahi"),
+}
+
+println(map_has(scores, "sita"))
+for k in scores {
+    println(k)
+}
+
+map_clear(scores)
+println(len(scores))
+println(scores)
+
+let p = bindu { x: 3, y: 4 }
+let mut names: Map<bindu> = Map<bindu>()
+map_set(names, "p", p)
+println(names)
+println(map_get(names, "p"))

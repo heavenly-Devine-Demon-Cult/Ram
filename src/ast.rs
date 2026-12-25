@@ -16,6 +16,8 @@ pub enum Type {
     Option(Box<Type>),
     /// Built-in result value: `Result<T, E>`.
     Result(Box<Type>, Box<Type>),
+    /// Built-in string-keyed map value: `Map<V>`.
+    Map(Box<Type>),
     /// A type parameter inside a generic function, e.g. `T` in `fn id<T>(x: T) -> T`.
     Param(String),
 }
@@ -98,6 +100,21 @@ pub struct FnDef {
     pub line: usize,
 }
 
+/// Binding pattern used by destructuring `let` statements.
+#[derive(Debug, Clone)]
+pub enum BindingPattern {
+    /// A binding name, or `_` for a wildcard.
+    Name(String),
+    Wildcard,
+    /// `(a, b)` / `(a, (b, c))`.
+    Tuple(Vec<BindingPattern>),
+    /// `Point { x, y: py }`.
+    Struct {
+        name: String,
+        fields: Vec<(String, BindingPattern)>,
+    },
+}
+
 /// What a `for ... in` loop iterates over.
 #[derive(Debug, Clone)]
 pub enum ForIter {
@@ -111,6 +128,14 @@ pub enum ForIter {
 pub enum Stmt {
     Let {
         name: String,
+        mutable: bool,
+        ty: Option<Type>,
+        value: Expr,
+        line: usize,
+    },
+    /// Destructuring `let`: `let (a, b) = pair`, `let Point { x, y } = p`.
+    LetPat {
+        pattern: BindingPattern,
         mutable: bool,
         ty: Option<Type>,
         value: Expr,
@@ -216,6 +241,11 @@ pub enum Expr {
         type_args: Vec<Type>,
         variant: String,
         args: Vec<Expr>,
+        line: usize,
+    },
+    /// `Map<Int>()` or `Map()`: a new empty map (value type explicit or from context).
+    MapNew {
+        value_ty: Option<Type>,
         line: usize,
     },
     /// `expr?`: unwrap `Option.Some` / `Result.Ok`, or return `Option.None` / `Result.Err` early.
@@ -330,6 +360,7 @@ impl Type {
             Type::Struct(n) | Type::Param(n) => n.clone(),
             Type::Option(inner) => format!("Option<{}>", inner.display()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
+            Type::Map(inner) => format!("Map<{}>", inner.display()),
         }
     }
 }
@@ -360,6 +391,7 @@ pub fn subst_type(t: &Type, map: &HashMap<String, Type>) -> Type {
             Box::new(subst_type(ok, map)),
             Box::new(subst_type(err, map)),
         ),
+        Type::Map(inner) => Type::Map(Box::new(subst_type(inner, map))),
         other => other.clone(),
     }
 }
@@ -426,6 +458,14 @@ pub fn unify_type(
                 actual.display()
             )),
         },
+        Type::Map(p) => match actual {
+            Type::Map(a) => unify_type(p, a, map),
+            _ => Err(format!(
+                "expected Map<{}>, found {}",
+                p.display(),
+                actual.display()
+            )),
+        },
         _ => {
             if pattern == actual {
                 Ok(())
@@ -471,6 +511,10 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
             type_args: subst_enum_init(enum_name, type_args, map),
             variant: variant.clone(),
             args: args.iter().map(|x| subst_expr(x, map)).collect(),
+            line: *line,
+        },
+        Expr::MapNew { value_ty, line } => Expr::MapNew {
+            value_ty: value_ty.as_ref().map(|t| subst_type(t, map)),
             line: *line,
         },
         Expr::Match {
@@ -613,6 +657,19 @@ pub fn subst_stmts(stmts: &[Stmt], map: &HashMap<String, Type>) -> Vec<Stmt> {
                 line,
             } => Stmt::Let {
                 name: name.clone(),
+                mutable: *mutable,
+                ty: ty.as_ref().map(|t| subst_type(t, map)),
+                value: subst_expr(value, map),
+                line: *line,
+            },
+            Stmt::LetPat {
+                pattern,
+                mutable,
+                ty,
+                value,
+                line,
+            } => Stmt::LetPat {
+                pattern: pattern.clone(),
                 mutable: *mutable,
                 ty: ty.as_ref().map(|t| subst_type(t, map)),
                 value: subst_expr(value, map),

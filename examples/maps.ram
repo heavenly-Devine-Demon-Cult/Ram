@@ -1,0 +1,49 @@
+// Map<vakya> / Map<value>: string-keyed maps, Option results and key iteration.
+rachana bindu {
+    x: purnanka
+    y: purnanka
+}
+
+kriya paao(m: Map<purnanka>, k: vakya) -> purnanka {
+    phala milana kosh_praap(m, k) {
+        Option.Some(v) => v,
+        Option.None => -1,
+    }
+}
+
+kriya kul<V>(m: Map<V>) -> purnanka {
+    phala maap(m)
+}
+
+cara ank: Map<purnanka> = Map<purnanka>()
+kosh_nikshepay(ank, "ram", 10)
+kosh_nikshepay(ank, "sita", 20)
+kosh_nikshepay(ank, "ram", 15)
+likh_pankti(maap(ank))
+likh_pankti(ank)
+likh_pankti(kosh_asti(ank, "sita"))
+likh_pankti(kosh_kunjikah(ank))
+likh_pankti(kosh_mulya(ank))
+likh_pankti(paao(ank, "ram"))
+likh_pankti(paao(ank, "hanuman"))
+likh_pankti(kul(ank))
+
+milana kosh_apanay(ank, "sita") {
+    Option.Some(v) => likh_pankti(v),
+    Option.None => likh_pankti("nahi"),
+}
+
+likh_pankti(kosh_asti(ank, "sita"))
+prati k madhye ank {
+    likh_pankti(k)
+}
+
+kosh_rikt(ank)
+likh_pankti(maap(ank))
+likh_pankti(ank)
+
+dhruva p = bindu { x: 3, y: 4 }
+cara sabda: Map<bindu> = Map<bindu>()
+kosh_nikshepay(sabda, "p", p)
+likh_pankti(sabda)
+likh_pankti(kosh_praap(sabda, "p"))

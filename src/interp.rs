@@ -23,6 +23,14 @@ pub struct ArrVal {
     pub items: Vec<Value>,
 }
 
+/// String-keyed map value. Like arrays, maps are reference values; mutation
+/// (`map_set`/`map_remove`/`map_clear`) is visible through every handle.
+#[derive(Debug, Clone)]
+pub struct MapVal {
+    pub val: Type,
+    pub entries: Vec<(String, Value)>,
+}
+
 /// Struct (record) value. Structs are value types: assigning or passing a
 /// struct copies its fields (arrays stored inside still share their storage).
 #[derive(Clone, Debug)]
@@ -50,6 +58,8 @@ pub enum Value {
     Str(String),
     Unit,
     Array(Rc<RefCell<ArrVal>>),
+    /// String-keyed map value (reference value).
+    Map(Rc<RefCell<MapVal>>),
     /// Tuple value. Tuples are immutable, so sharing the vector is not observable.
     Tuple(Vec<Value>),
     Struct(StructVal),
@@ -68,6 +78,15 @@ impl Value {
                 let b = a.borrow();
                 let parts: Vec<String> = b.items.iter().map(|v| v.display()).collect();
                 format!("[{}]", parts.join(", "))
+            }
+            Value::Map(m) => {
+                let b = m.borrow();
+                let parts: Vec<String> = b
+                    .entries
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k, v.display()))
+                    .collect();
+                format!("Map {{ {} }}", parts.join(", "))
             }
             Value::Tuple(elems) => {
                 let parts: Vec<String> = elems.iter().map(|v| v.display()).collect();
@@ -104,6 +123,7 @@ impl Value {
             Value::Str(_) => Type::Str,
             Value::Unit => Type::Unit,
             Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
+            Value::Map(m) => Type::Map(Box::new(m.borrow().val.clone())),
             Value::Tuple(elems) => Type::Tuple(elems.iter().map(|v| v.type_of()).collect()),
             Value::Struct(s) => Type::Struct(s.name.clone()),
             Value::Enum(e) => match (e.name.as_str(), e.type_args.as_slice()) {
@@ -138,6 +158,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Struct(name) | Type::Param(name) => name.clone(),
         Type::Option(inner) => format!("Option<{}>", type_name(inner)),
         Type::Result(ok, err) => format!("Result<{}, {}>", type_name(ok), type_name(err)),
+        Type::Map(inner) => format!("Map<{}>", type_name(inner)),
     }
 }
 
@@ -263,8 +284,9 @@ fn validate_structs(
     fn collect_deps(t: &Type, enums: &HashMap<String, &EnumDef>, out: &mut Vec<String>) {
         match t {
             Type::Struct(n) if !enums.contains_key(n) => out.push(n.clone()),
-            Type::Array(inner) => collect_deps(inner, enums, out),
-            Type::Option(inner) => collect_deps(inner, enums, out),
+            Type::Array(inner) | Type::Option(inner) | Type::Map(inner) => {
+                collect_deps(inner, enums, out)
+            }
             Type::Result(ok, err) => {
                 collect_deps(ok, enums, out);
                 collect_deps(err, enums, out);
@@ -280,7 +302,7 @@ fn validate_structs(
     fn has_unit(t: &Type) -> bool {
         match t {
             Type::Unit => true,
-            Type::Array(i) | Type::Option(i) => has_unit(i),
+            Type::Array(i) | Type::Option(i) | Type::Map(i) => has_unit(i),
             Type::Result(a, b) => has_unit(a) || has_unit(b),
             Type::Tuple(elems) => elems.iter().any(has_unit),
             _ => false,
@@ -385,6 +407,12 @@ fn validate_enums(
                 }
                 check_type(a, structs, enums)?;
                 check_type(b, structs, enums)
+            }
+            Type::Map(inner) => {
+                if matches!(inner.as_ref(), Type::Unit) {
+                    return Err("Map element type cannot be Unit".to_string());
+                }
+                check_type(inner, structs, enums)
             }
             Type::Tuple(elems) => {
                 for e in elems {
@@ -703,6 +731,28 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 Ok(())
             }
+            Stmt::LetPat {
+                pattern,
+                ty,
+                value,
+                line,
+                ..
+            } => {
+                self.validate_expr(value, env)?;
+                let vt = ty.clone().or_else(|| self.infer_type(value, env));
+                let mut names = Vec::new();
+                pattern_collect_names(pattern, &mut names)
+                    .map_err(|e| format!("{}: {}", line, e))?;
+                let mut bindings = Vec::new();
+                validate_pattern_types(pattern, vt.as_ref(), &self.structs, &mut bindings)
+                    .map_err(|e| format!("{}: {}", line, e))?;
+                for (n, t) in bindings {
+                    if let Some(t) = t {
+                        env.last_mut().unwrap().insert(n, t);
+                    }
+                }
+                Ok(())
+            }
             Stmt::Fn(f) => self.validate_fn(f),
             Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => Ok(()),
             Stmt::Expr { expr, .. } => self.validate_expr(expr, env),
@@ -724,6 +774,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                         match self.infer_type(e, env) {
                             Some(Type::Array(inner)) => Some(*inner),
                             Some(Type::Str) => Some(Type::Str),
+                            Some(Type::Map(_)) => Some(Type::Str),
                             _ => None,
                         }
                     }
@@ -775,6 +826,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 Ok(())
             }
+            Expr::MapNew { .. } => Ok(()),
             Expr::Try { expr, .. } => self.validate_expr(expr, env),
             Expr::Match {
                 scrutinee,
@@ -922,6 +974,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 Some(Type::Struct(enum_name.clone()))
             }
+            Expr::MapNew { value_ty, .. } => value_ty.clone().map(|t| Type::Map(Box::new(t))),
             Expr::Try { expr, .. } => match self.infer_type(expr, env)? {
                 Type::Option(inner) => Some(*inner),
                 Type::Result(ok, _) => Some(*ok),
@@ -985,17 +1038,38 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
             },
             Expr::Call { name, args, .. } => {
-                let f = self.fns.get(name.as_str())?;
-                if f.type_params.is_empty() {
-                    return f.ret.clone();
+                if let Some(f) = self.fns.get(name.as_str()) {
+                    if f.type_params.is_empty() {
+                        return f.ret.clone();
+                    }
+                    let mut map = HashMap::new();
+                    for (p, a) in f.params.iter().zip(args.iter()) {
+                        let pt = p.ty.as_ref()?;
+                        let at = self.infer_type(a, env)?;
+                        unify_type(pt, &at, &mut map).ok()?;
+                    }
+                    return f.ret.as_ref().map(|t| subst_type(t, &map));
                 }
-                let mut map = HashMap::new();
-                for (p, a) in f.params.iter().zip(args.iter()) {
-                    let pt = p.ty.as_ref()?;
-                    let at = self.infer_type(a, env)?;
-                    unify_type(pt, &at, &mut map).ok()?;
+                match builtins::canonical(name)? {
+                    "map_get" | "map_remove" => {
+                        let first = self.infer_type(args.first()?, env)?;
+                        match first {
+                            Type::Map(inner) => Some(Type::Option(inner)),
+                            _ => None,
+                        }
+                    }
+                    "map_values" => {
+                        let first = self.infer_type(args.first()?, env)?;
+                        match first {
+                            Type::Map(inner) => Some(Type::Array(inner)),
+                            _ => None,
+                        }
+                    }
+                    "map_keys" => Some(Type::Array(Box::new(Type::Str))),
+                    "map_has" => Some(Type::Bool),
+                    "map_set" | "map_clear" => Some(Type::Unit),
+                    _ => None,
                 }
-                f.ret.as_ref().map(|t| subst_type(t, &map))
             }
             Expr::Index { target, .. } => match self.infer_type(target, env)? {
                 Type::Array(inner) => Some(*inner),
@@ -1053,7 +1127,7 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
                 fns.insert(f.name.as_str(), f);
             }
             Stmt::StructDef(sd) => {
-                if sd.name == "Option" || sd.name == "Result" {
+                if sd.name == "Option" || sd.name == "Result" || sd.name == "Map" {
                     return Err(format!(
                         "{}: `{}` is reserved for the built-in type",
                         sd.line, sd.name
@@ -1064,7 +1138,7 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
                 }
             }
             Stmt::EnumDef(ed) => {
-                if ed.name == "Option" || ed.name == "Result" {
+                if ed.name == "Option" || ed.name == "Result" || ed.name == "Map" {
                     return Err(format!(
                         "{}: `{}` is reserved for the built-in enum",
                         ed.line, ed.name
@@ -1112,7 +1186,199 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn pattern_collect_names(p: &BindingPattern, out: &mut Vec<String>) -> Result<(), String> {
+    match p {
+        BindingPattern::Name(n) => {
+            if out.contains(n) {
+                return Err(format!(
+                    "binding `{}` appears more than once in this pattern",
+                    n
+                ));
+            }
+            out.push(n.clone());
+            Ok(())
+        }
+        BindingPattern::Wildcard => Ok(()),
+        BindingPattern::Tuple(ps) => {
+            for q in ps {
+                pattern_collect_names(q, out)?;
+            }
+            Ok(())
+        }
+        BindingPattern::Struct { fields, .. } => {
+            for (_, q) in fields {
+                pattern_collect_names(q, out)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_pattern_types(
+    p: &BindingPattern,
+    ty: Option<&Type>,
+    structs: &HashMap<String, &StructDef>,
+    out: &mut Vec<(String, Option<Type>)>,
+) -> Result<(), String> {
+    match p {
+        BindingPattern::Name(n) => {
+            out.push((n.clone(), ty.cloned()));
+            Ok(())
+        }
+        BindingPattern::Wildcard => Ok(()),
+        BindingPattern::Tuple(ps) => {
+            let elem_tys: Option<&[Type]> = match ty {
+                Some(Type::Tuple(ts)) => {
+                    if ts.len() != ps.len() {
+                        return Err(format!(
+                            "tuple pattern has {} element(s) but tuple type {} has {}",
+                            ps.len(),
+                            ty.unwrap().display(),
+                            ts.len()
+                        ));
+                    }
+                    Some(ts.as_slice())
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "tuple pattern cannot destructure value of type {}",
+                        other.display()
+                    ))
+                }
+                None => None,
+            };
+            for (i, q) in ps.iter().enumerate() {
+                validate_pattern_types(q, elem_tys.map(|ts| &ts[i]), structs, out)?;
+            }
+            Ok(())
+        }
+        BindingPattern::Struct { name, fields } => {
+            let sd = match structs.get(name.as_str()) {
+                Some(s) => *s,
+                None => {
+                    return Err(format!(
+                        "unknown struct `{}` in destructuring pattern",
+                        name
+                    ))
+                }
+            };
+            if let Some(t) = ty {
+                if *t != Type::Struct(name.clone()) {
+                    return Err(format!(
+                        "struct pattern `{}` cannot destructure value of type {}",
+                        name,
+                        t.display()
+                    ));
+                }
+            }
+            for (fname, q) in fields {
+                let fty = match sd.fields.iter().find(|(n, _)| n == fname) {
+                    Some((_, t)) => t,
+                    None => {
+                        return Err(format!(
+                            "struct `{}` has no field `{}` in destructuring pattern",
+                            name, fname
+                        ))
+                    }
+                };
+                validate_pattern_types(q, Some(fty), structs, out)?;
+            }
+            Ok(())
+        }
+    }
+}
+
 impl<'a> Interp<'a> {
+    fn collect_pattern_bindings(
+        &self,
+        pattern: &BindingPattern,
+        value: &Value,
+        ty: &Type,
+        out: &mut Vec<(String, Value, Type)>,
+        line: usize,
+    ) -> Result<(), EvalErr> {
+        match pattern {
+            BindingPattern::Name(n) => {
+                if matches!(value, Value::Unit) {
+                    return err(format!("{}: cannot bind `{}` to a Unit value", line, n));
+                }
+                out.push((n.clone(), value.clone(), ty.clone()));
+                Ok(())
+            }
+            BindingPattern::Wildcard => Ok(()),
+            BindingPattern::Tuple(ps) => {
+                let vals = match value {
+                    Value::Tuple(vs) => vs,
+                    other => {
+                        return err(format!(
+                            "{}: tuple pattern cannot destructure {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let tys = match ty {
+                    Type::Tuple(ts) => ts,
+                    other => {
+                        return err(format!(
+                            "{}: tuple pattern cannot destructure {}",
+                            line,
+                            type_name(other)
+                        ))
+                    }
+                };
+                if vals.len() != ps.len() || tys.len() != ps.len() {
+                    return err(format!(
+                        "{}: tuple pattern has {} element(s), value has {}",
+                        line,
+                        ps.len(),
+                        vals.len()
+                    ));
+                }
+                for (i, p) in ps.iter().enumerate() {
+                    self.collect_pattern_bindings(p, &vals[i], &tys[i], out, line)?;
+                }
+                Ok(())
+            }
+            BindingPattern::Struct { name, fields } => {
+                let sv = match value {
+                    Value::Struct(s) if &s.name == name => s,
+                    other => {
+                        return err(format!(
+                            "{}: struct pattern `{}` cannot destructure {}",
+                            line,
+                            name,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let sd = match self.structs.get(name.as_str()) {
+                    Some(sd) => *sd,
+                    None => return err(format!("{}: unknown struct `{}`", line, name)),
+                };
+                for (fname, p) in fields {
+                    let fv = match sv.fields.iter().find(|(n, _)| n == fname) {
+                        Some((_, v)) => v,
+                        None => {
+                            return err(format!(
+                                "{}: struct `{}` has no field `{}`",
+                                line, name, fname
+                            ))
+                        }
+                    };
+                    let fty = sd
+                        .fields
+                        .iter()
+                        .find(|(n, _)| n == fname)
+                        .map(|(_, t)| t.clone())
+                        .unwrap();
+                    self.collect_pattern_bindings(p, fv, &fty, out, line)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn lookup(&self, name: &str, line: usize) -> Result<Binding, EvalErr> {
         for scope in self.scopes.iter().rev() {
             if let Some(v) = scope.get(name) {
@@ -1217,6 +1483,33 @@ impl<'a> Interp<'a> {
                 }
                 let bind_ty = ty.clone().unwrap_or(inferred);
                 self.declare(name.clone(), v, *mutable, bind_ty, *line)
+            }
+            Stmt::LetPat {
+                pattern,
+                mutable,
+                ty,
+                value,
+                line,
+            } => {
+                let v = self.eval_expected(value, ty.as_ref())?;
+                let inferred = v.type_of();
+                if let Some(t) = ty {
+                    if inferred != *t {
+                        return err(format!(
+                            "{}: pattern is annotated as {} but the value has type {}",
+                            line,
+                            type_name(t),
+                            v.ty_name()
+                        ));
+                    }
+                }
+                let bind_ty = ty.clone().unwrap_or(inferred);
+                let mut bindings = Vec::new();
+                self.collect_pattern_bindings(pattern, &v, &bind_ty, &mut bindings, *line)?;
+                for (name, val, bt) in bindings {
+                    self.declare(name, val, *mutable, bt, *line)?;
+                }
+                Ok(())
             }
             Stmt::Fn(_) => Ok(()), // hoisted already
             Stmt::Import { line, .. } => err(format!(
@@ -1382,6 +1675,47 @@ impl<'a> Interp<'a> {
                                 }
                                 Ok(())
                             }
+                            Value::Map(map) => {
+                                let mut idx: usize = 0;
+                                loop {
+                                    let key = {
+                                        let b = map.borrow();
+                                        match b.entries.get(idx) {
+                                            Some((k, _)) => k.clone(),
+                                            None => break,
+                                        }
+                                    };
+                                    let mut scope = Scope::new();
+                                    scope.insert(
+                                        var.clone(),
+                                        Binding {
+                                            value: Value::Str(key),
+                                            mutable: false,
+                                            ty: Type::Str,
+                                        },
+                                    );
+                                    self.scopes.push(scope);
+                                    let r = self.exec_block(body, false);
+                                    self.scopes.pop();
+                                    match r {
+                                        Ok(_) => {}
+                                        Err(EvalErr::Break(lbl)) => {
+                                            if loop_jump_matches(&lbl, label) {
+                                                break;
+                                            }
+                                            return Err(EvalErr::Break(lbl));
+                                        }
+                                        Err(EvalErr::Continue(lbl)) => {
+                                            if !loop_jump_matches(&lbl, label) {
+                                                return Err(EvalErr::Continue(lbl));
+                                            }
+                                        }
+                                        Err(e) => return Err(e),
+                                    }
+                                    idx += 1;
+                                }
+                                Ok(())
+                            }
                             Value::Str(s) => {
                                 for ch in s.chars() {
                                     let mut scope = Scope::new();
@@ -1415,7 +1749,7 @@ impl<'a> Interp<'a> {
                                 Ok(())
                             }
                             other => err(format!(
-                                "{}: `for`/`prati` expects an array, a string or a range, found {}",
+                                "{}: `for`/`prati` expects an array, a string, a Map or a range, found {}",
                                 line,
                                 other.ty_name()
                             )),
@@ -2102,6 +2436,41 @@ impl<'a> Interp<'a> {
                         }
                     }
                 }
+                if matches!(
+                    canon,
+                    Some("map_set") | Some("map_remove") | Some("map_clear")
+                ) {
+                    match args.first() {
+                        Some(Expr::Ident {
+                            name: var,
+                            line: vline,
+                        }) => {
+                            let b = self.lookup(var, *vline)?;
+                            if !b.mutable {
+                                return err(format!(
+                                    "{}: `{}` needs a mutable Map variable (declare it with `let mut`/`cara`)",
+                                    line,
+                                    canon.unwrap()
+                                ));
+                            }
+                            if !matches!(b.value, Value::Map(_)) {
+                                return err(format!(
+                                    "{}: `{}` expects a Map, found {}",
+                                    line,
+                                    canon.unwrap(),
+                                    b.value.ty_name()
+                                ));
+                            }
+                        }
+                        _ => {
+                            return err(format!(
+                                "{}: first argument to `{}` must be a Map variable",
+                                line,
+                                canon.unwrap()
+                            ))
+                        }
+                    }
+                }
                 // For non-generic user functions, pass declared parameter
                 // types as expected types so `Option.None` / `Result` literals
                 // can infer their type arguments.
@@ -2323,6 +2692,27 @@ impl<'a> Interp<'a> {
                 arr.borrow_mut().items[i as usize] = newv.clone();
                 Ok(newv)
             }
+            Expr::MapNew { value_ty, line } => {
+                let inner = match value_ty {
+                    Some(t) => t.clone(),
+                    None => match expected {
+                        Some(Type::Map(inner)) => inner.as_ref().clone(),
+                        _ => {
+                            return err(format!(
+                                "{}: cannot infer the Map value type; write `Map<Int>()` or add a type annotation",
+                                line
+                            ))
+                        }
+                    },
+                };
+                if matches!(inner, Type::Unit) {
+                    return err(format!("{}: Map value type cannot be Unit", line));
+                }
+                Ok(Value::Map(Rc::new(RefCell::new(MapVal {
+                    val: inner,
+                    entries: Vec::new(),
+                }))))
+            }
             Expr::Try { expr, line } => {
                 let ret = match self.ret_stack.last().cloned() {
                     Some(t) => t,
@@ -2440,8 +2830,9 @@ impl<'a> Interp<'a> {
                     return match &args[0] {
                         Value::Str(s) => Ok(Value::Int(s.chars().count() as i64)),
                         Value::Array(a) => Ok(Value::Int(a.borrow().items.len() as i64)),
+                        Value::Map(m) => Ok(Value::Int(m.borrow().entries.len() as i64)),
                         other => err(format!(
-                            "{}: `len`/`maap` expects a Str/vakya or an array, found {}",
+                            "{}: `len`/`maap` expects a Str/vakya, an array or a Map, found {}",
                             line,
                             other.ty_name()
                         )),
@@ -3575,6 +3966,202 @@ impl<'a> Interp<'a> {
                         )),
                     };
                 }
+                "map_set" => {
+                    if args.len() != 3 {
+                        return err(format!(
+                            "{}: `map_set` expects 3 arguments (map, key, value), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let m = match &args[0] {
+                        Value::Map(m) => m.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `map_set` expects a Map, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let key = match &args[1] {
+                        Value::Str(k) => k.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `map_set` key must be Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let val = args[2].clone();
+                    let mut b = m.borrow_mut();
+                    if val.type_of() != b.val {
+                        let expected = type_name(&b.val);
+                        return err(format!(
+                            "{}: `map_set` expects a value of type {}, found {}",
+                            line,
+                            expected,
+                            val.ty_name()
+                        ));
+                    }
+                    if let Some((_, slot)) = b.entries.iter_mut().find(|(k, _)| k == &key) {
+                        *slot = val;
+                    } else {
+                        b.entries.push((key, val));
+                    }
+                    return Ok(Value::Unit);
+                }
+                "map_get" | "map_remove" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `{}` expects 2 arguments (map, key), got {}",
+                            line,
+                            canon,
+                            args.len()
+                        ));
+                    }
+                    let m = match &args[0] {
+                        Value::Map(m) => m.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `{}` expects a Map, found {}",
+                                line,
+                                canon,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let key = match &args[1] {
+                        Value::Str(k) => k.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `{}` key must be Str, found {}",
+                                line,
+                                canon,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let mut b = m.borrow_mut();
+                    let found = if canon == "map_remove" {
+                        match b.entries.iter().position(|(k, _)| k == &key) {
+                            Some(i) => Some(b.entries.remove(i).1),
+                            None => None,
+                        }
+                    } else {
+                        b.entries
+                            .iter()
+                            .find(|(k, _)| k == &key)
+                            .map(|(_, v)| v.clone())
+                    };
+                    let inner = b.val.clone();
+                    drop(b);
+                    let ev = match found {
+                        Some(v) => EnumVal {
+                            name: "Option".to_string(),
+                            type_args: vec![inner],
+                            variant: "Some".to_string(),
+                            fields: vec![v],
+                        },
+                        None => EnumVal {
+                            name: "Option".to_string(),
+                            type_args: vec![inner],
+                            variant: "None".to_string(),
+                            fields: Vec::new(),
+                        },
+                    };
+                    return Ok(Value::Enum(ev));
+                }
+                "map_has" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `map_has` expects 2 arguments (map, key), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let m = match &args[0] {
+                        Value::Map(m) => m,
+                        other => {
+                            return err(format!(
+                                "{}: `map_has` expects a Map, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let key = match &args[1] {
+                        Value::Str(k) => k,
+                        other => {
+                            return err(format!(
+                                "{}: `map_has` key must be Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    return Ok(Value::Bool(
+                        m.borrow().entries.iter().any(|(k, _)| k == key),
+                    ));
+                }
+                "map_keys" | "map_values" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `{}` expects 1 argument (map), got {}",
+                            line,
+                            canon,
+                            args.len()
+                        ));
+                    }
+                    let m = match &args[0] {
+                        Value::Map(m) => m,
+                        other => {
+                            return err(format!(
+                                "{}: `{}` expects a Map, found {}",
+                                line,
+                                canon,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let b = m.borrow();
+                    if canon == "map_keys" {
+                        let items = b
+                            .entries
+                            .iter()
+                            .map(|(k, _)| Value::Str(k.clone()))
+                            .collect();
+                        return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                            elem: Type::Str,
+                            items,
+                        }))));
+                    }
+                    let elem = b.val.clone();
+                    let items = b.entries.iter().map(|(_, v)| v.clone()).collect();
+                    return Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))));
+                }
+                "map_clear" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `map_clear` expects 1 argument (map), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let m = match &args[0] {
+                        Value::Map(m) => m,
+                        other => {
+                            return err(format!(
+                                "{}: `map_clear` expects a Map, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    m.borrow_mut().entries.clear();
+                    return Ok(Value::Unit);
+                }
                 _ => {}
             }
         }
@@ -3822,6 +4409,19 @@ fn values_equal(a: &Value, b: &Value) -> bool {
                     .zip(yb.items.iter())
                     .all(|(u, v)| values_equal(u, v))
         }
+        (Value::Map(x), Value::Map(y)) => {
+            let xb = x.borrow();
+            let yb = y.borrow();
+            xb.val == yb.val
+                && xb.entries.len() == yb.entries.len()
+                && xb.entries.iter().all(|(k, v)| {
+                    yb.entries
+                        .iter()
+                        .find(|(yk, _)| yk == k)
+                        .map(|(_, yv)| values_equal(v, yv))
+                        .unwrap_or(false)
+                })
+        }
         (Value::Tuple(x), Value::Tuple(y)) => {
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(u, v)| values_equal(u, v))
         }
@@ -3935,7 +4535,7 @@ fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
                 _ => type_error(op, &l, &r, line),
             };
         }
-        (Array(_), Array(_)) => {
+        (Array(_), Array(_)) | (Map(_), Map(_)) => {
             if l.type_of() != r.type_of() {
                 return type_error(op, &l, &r, line);
             }

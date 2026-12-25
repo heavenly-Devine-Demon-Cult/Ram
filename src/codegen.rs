@@ -26,9 +26,10 @@ enum CType {
     ArrStr,
     ArrStruct(&'static str),
     ArrEnum(&'static str),
-    /// Array whose element is itself an array. The inner type is leaked so
-    /// `CType` can stay `Copy`; recursive array types like `[[[Int]]]` work.
+    /// Array whose element is itself an array (or another nested/reference value).
     ArrNested(&'static CType),
+    /// Built-in string-keyed map with a statically known value type.
+    Map(&'static CType),
     /// User-defined struct type; carries the source name (interned for the
     /// lifetime of the compiler process).
     Struct(&'static str),
@@ -144,6 +145,7 @@ impl CType {
             | CType::ArrStruct(_)
             | CType::ArrEnum(_)
             | CType::ArrNested(_) => "RamArr*".to_string(),
+            CType::Map(_) => "RamMap*".to_string(),
             CType::Struct(n) => format!("RamS_{}", mangle(n)),
             CType::Enum(n) => format!("RamE_{}", mangle(n)),
             CType::Tuple(_) => "RamTuple*".to_string(),
@@ -164,6 +166,7 @@ impl CType {
             CType::ArrStruct(n) => format!("[{}]", n),
             CType::ArrEnum(n) => format!("[{}]", n),
             CType::ArrNested(inner) => format!("[{}]", inner.name()),
+            CType::Map(inner) => format!("Map<{}>", inner.name()),
             CType::Struct(n) => n.to_string(),
             CType::Enum(n) => n.to_string(),
             CType::Tuple(elems) => {
@@ -223,6 +226,7 @@ impl CType {
             | CType::ArrStr
             | CType::ArrStruct(_)
             | CType::ArrEnum(_)
+            | CType::Map(_)
             | CType::Tuple(_) => Some(CType::ArrNested(Box::leak(Box::new(e)))),
             _ => None,
         }
@@ -242,6 +246,7 @@ impl CType {
             | CType::ArrStruct(_)
             | CType::ArrEnum(_)
             | CType::ArrNested(_) => "((RamArr*)0)".to_string(),
+            CType::Map(_) => "((RamMap*)0)".to_string(),
             CType::Struct(_) | CType::Enum(_) => format!("({}){{0}}", self.c_name()),
             CType::Tuple(_) => "((RamTuple*)0)".to_string(),
         }
@@ -347,6 +352,13 @@ fn to_ctype<K>(
                 );
             }
             Ok(enum_tag(&name))
+        }
+        Type::Map(inner) => {
+            let it = to_ctype(inner, structs, enums)?;
+            if it == CType::Unit {
+                return Err("Map<Unit> is not supported (map values cannot be Unit)".to_string());
+            }
+            Ok(CType::Map(Box::leak(Box::new(it))))
         }
     }
 }
@@ -1130,6 +1142,63 @@ static uint64_t ram_tuple_get(RamTuple* t, int64_t i) {
     return t->data[i];
 }
 
+/* ---- string-keyed maps (insertion order preserved) ---- */
+typedef struct { const char* key; uint64_t val; } RamMapEntry;
+typedef struct { RamMapEntry* data; int64_t len; int64_t cap; } RamMap;
+static RamMap* ram_map_new(void) {
+    RamMap* m = (RamMap*)malloc(sizeof(RamMap));
+    if (!m) ram_fatal("out of memory");
+    m->cap = 8;
+    m->data = (RamMapEntry*)malloc((size_t)m->cap * sizeof(RamMapEntry));
+    if (!m->data) ram_fatal("out of memory");
+    m->len = 0;
+    return m;
+}
+static void ram_map_reserve(RamMap* m, int64_t need) {
+    if (need <= m->cap) return;
+    int64_t cap = m->cap;
+    while (cap < need) cap *= 2;
+    RamMapEntry* d = (RamMapEntry*)realloc(m->data, (size_t)cap * sizeof(RamMapEntry));
+    if (!d) ram_fatal("out of memory");
+    m->data = d;
+    m->cap = cap;
+}
+static int64_t ram_map_find(RamMap* m, const char* key) {
+    if (!m) return -1;
+    for (int64_t i = 0; i < m->len; i++) {
+        if (strcmp(m->data[i].key, key) == 0) return i;
+    }
+    return -1;
+}
+static void ram_map_set(RamMap* m, const char* key, uint64_t val) {
+    int64_t i = ram_map_find(m, key);
+    if (i >= 0) { m->data[i].val = val; return; }
+    ram_map_reserve(m, m->len + 1);
+    m->data[m->len].key = key;
+    m->data[m->len].val = val;
+    m->len++;
+}
+static bool ram_map_lookup(RamMap* m, const char* key, uint64_t* out) {
+    int64_t i = ram_map_find(m, key);
+    if (i < 0) return false;
+    if (out) *out = m->data[i].val;
+    return true;
+}
+static bool ram_map_has(RamMap* m, const char* key) {
+    return ram_map_find(m, key) >= 0;
+}
+static bool ram_map_remove(RamMap* m, const char* key, uint64_t* out) {
+    int64_t i = ram_map_find(m, key);
+    if (i < 0) return false;
+    if (out) *out = m->data[i].val;
+    for (int64_t j = i; j + 1 < m->len; j++) m->data[j] = m->data[j + 1];
+    m->len--;
+    return true;
+}
+static void ram_map_clear(RamMap* m) {
+    if (m) m->len = 0;
+}
+
 static RamArr* ram_arr_new(int64_t cap) {
     RamArr* a = (RamArr*)malloc(sizeof(RamArr));
     if (!a) ram_fatal("out of memory");
@@ -1409,6 +1478,7 @@ fn store_u64(ty: CType, code: &str) -> String {
         | CType::ArrStruct(_)
         | CType::ArrEnum(_)
         | CType::ArrNested(_)
+        | CType::Map(_)
         | CType::Tuple(_) => format!("((uint64_t)(uintptr_t)({}))", code),
         _ => unreachable!("store_u64 called with non-element type"),
     }
@@ -1430,6 +1500,7 @@ fn decode_u64(ty: CType, raw: &str) -> String {
         | CType::ArrStruct(_)
         | CType::ArrEnum(_)
         | CType::ArrNested(_) => format!("((RamArr*)(uintptr_t)({}))", raw),
+        CType::Map(_) => format!("((RamMap*)(uintptr_t)({}))", raw),
         CType::Tuple(_) => format!("((RamTuple*)(uintptr_t)({}))", raw),
         _ => unreachable!("decode_u64 called with non-element type"),
     }
@@ -1445,7 +1516,7 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
     let mut raw_enums: HashMap<String, &EnumDef> = HashMap::new();
     for s in prog {
         if let Stmt::EnumDef(ed) = s {
-            if ed.name == "Option" || ed.name == "Result" {
+            if ed.name == "Option" || ed.name == "Result" || ed.name == "Map" {
                 return Err(format!(
                     "{}: `{}` is reserved for the built-in enum",
                     ed.line, ed.name
@@ -1459,7 +1530,7 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
     let mut raw: HashMap<String, &StructDef> = HashMap::new();
     for s in prog {
         if let Stmt::StructDef(sd) = s {
-            if sd.name == "Option" || sd.name == "Result" {
+            if sd.name == "Option" || sd.name == "Result" || sd.name == "Map" {
                 return Err(format!(
                     "{}: `{}` is reserved for the built-in type",
                     sd.line, sd.name
@@ -1707,7 +1778,7 @@ fn stmt_has_return(s: &Stmt) -> bool {
     match s {
         Stmt::Return(_) => true,
         Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => false,
-        Stmt::Let { value, .. } => expr_has_return(value),
+        Stmt::Let { value, .. } | Stmt::LetPat { value, .. } => expr_has_return(value),
         Stmt::Expr { expr, .. } => expr_has_return(expr),
         Stmt::While { cond, body, .. } => expr_has_return(cond) || stmts_have_return(body),
         Stmt::For { iter, body, .. } => {
@@ -2334,6 +2405,15 @@ impl Cg {
                 s.push_str("printf(\")\"); }");
                 s
             }
+            CType::Map(inner) => {
+                let mtmp = self.fresh("pm");
+                let itmp = self.fresh("pmi");
+                let etmp = self.fresh("pme");
+                let body = self.print_code(*inner, &decode_u64(*inner, &format!("{}.val", etmp)));
+                format!(
+                    "{{ RamMap* {mtmp} = {code}; printf(\"Map {{ \"); for (int64_t {itmp} = 0; {itmp} < {mtmp}->len; {itmp}++) {{ if ({itmp}) printf(\", \"); RamMapEntry {etmp} = {mtmp}->data[{itmp}]; printf(\"%s: \", {etmp}.key); {body} }} printf(\" }}\"); }}"
+                )
+            }
             _ if ty.is_array() => {
                 let inner = ty.elem().unwrap();
                 let atmp = self.fresh("pa");
@@ -2377,6 +2457,20 @@ impl Cg {
                 }
                 s.push_str(&format!("{}; }})", res));
                 s
+            }
+            CType::Map(inner) => {
+                let atmp = self.fresh("ma");
+                let btmp = self.fresh("mb");
+                let itmp = self.fresh("mi");
+                let jtmp = self.fresh("mj");
+                let res = self.fresh("me");
+                let etmp = self.fresh("mv");
+                let av = decode_u64(*inner, &format!("{}.val", etmp));
+                let bv = decode_u64(*inner, &format!("{}->data[{}].val", btmp, jtmp));
+                let cmp = self.eq_code(*inner, &av, &bv);
+                format!(
+                    "({{ bool {res} = true; RamMap* {atmp} = {a}; RamMap* {btmp} = {b}; if ({atmp}->len != {btmp}->len) {res} = false; else for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ RamMapEntry {etmp} = {atmp}->data[{itmp}]; int64_t {jtmp} = ram_map_find({btmp}, {etmp}.key); if ({jtmp} < 0) {{ {res} = false; break; }} if (!({cmp})) {{ {res} = false; break; }} }} {res}; }})"
+                )
             }
             _ if ty.is_array() => {
                 let elem = ty.elem().unwrap();
@@ -2426,6 +2520,117 @@ impl Cg {
     }
 
     // ---------------- statements ----------------
+
+    /// Emit local declarations for an irrefutable destructuring pattern.
+    /// `value_expr` is evaluated once (materialized in a temp for compound
+    /// patterns) before any binding is declared.
+    fn emit_bind_pattern(
+        &mut self,
+        pattern: &BindingPattern,
+        value_expr: String,
+        ty: CType,
+        mutable: bool,
+        line_no: usize,
+        buf: &mut String,
+        ind: usize,
+    ) -> Result<(), String> {
+        match pattern {
+            BindingPattern::Name(name) => {
+                if ty == CType::Unit {
+                    return Err(format!(
+                        "{}: cannot bind `{}` to a Unit value",
+                        line_no, name
+                    ));
+                }
+                self.declare_var(name, Var { ty, mutable }, line_no)?;
+                line(
+                    buf,
+                    ind,
+                    &format!("{} {} = {};", ty.c_name(), c_var(name), value_expr),
+                );
+                Ok(())
+            }
+            BindingPattern::Wildcard => Ok(()),
+            BindingPattern::Tuple(ps) => {
+                let elems = match ty {
+                    CType::Tuple(elems) => elems,
+                    other => {
+                        return Err(format!(
+                            "{}: tuple pattern cannot destructure value of type {}",
+                            line_no,
+                            other.name()
+                        ))
+                    }
+                };
+                if elems.len() != ps.len() {
+                    return Err(format!(
+                        "{}: tuple pattern has {} element(s) but value type {} has {}",
+                        line_no,
+                        ps.len(),
+                        ty.name(),
+                        elems.len()
+                    ));
+                }
+                let ttmp = self.fresh("let_t");
+                line(
+                    buf,
+                    ind,
+                    &format!("{} {} = {};", ty.c_name(), ttmp, value_expr),
+                );
+                for (i, pat) in ps.iter().enumerate() {
+                    let elem = elems[i];
+                    let raw = format!("ram_tuple_get({}, {})", ttmp, i);
+                    let val = decode_u64(elem, &raw);
+                    self.emit_bind_pattern(pat, val, elem, mutable, line_no, buf, ind)?;
+                }
+                Ok(())
+            }
+            BindingPattern::Struct { name, fields } => {
+                let sname = match ty {
+                    CType::Struct(n) => n,
+                    other => {
+                        return Err(format!(
+                            "{}: struct pattern `{}` cannot destructure value of type {}",
+                            line_no,
+                            name,
+                            other.name()
+                        ))
+                    }
+                };
+                if sname != name {
+                    return Err(format!(
+                        "{}: struct pattern `{}` cannot destructure value of type {}",
+                        line_no, name, sname
+                    ));
+                }
+                let info = self
+                    .structs
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("{}: unknown struct `{}`", line_no, name))?;
+                let stmp = self.fresh("let_s");
+                line(
+                    buf,
+                    ind,
+                    &format!("{} {} = {};", ty.c_name(), stmp, value_expr),
+                );
+                for (fname, pat) in fields {
+                    let fty = match info.fields.iter().find(|(n, _)| n == fname) {
+                        Some((_, t)) => *t,
+                        None => {
+                            return Err(format!(
+                                "{}: struct `{}` has no field `{}`",
+                                line_no, name, fname
+                            ))
+                        }
+                    };
+                    let fexpr = c_field(&stmp, fname);
+                    self.emit_bind_pattern(pat, fexpr, fty, mutable, line_no, buf, ind)?;
+                }
+                Ok(())
+            }
+        }
+    }
 
     fn emit_stmt(&mut self, stmt: &Stmt, buf: &mut String, ind: usize) -> Result<(), String> {
         match stmt {
@@ -2516,6 +2721,41 @@ impl Cg {
                     &format!("{} {} = {};", final_ty.c_name(), c_var(name), code),
                 );
                 Ok(())
+            }
+            Stmt::LetPat {
+                pattern,
+                mutable,
+                ty,
+                value,
+                line: line_no,
+                ..
+            } => {
+                let ann_ty = match ty {
+                    Some(t) => Some(self.ctype_of(t)?),
+                    None => None,
+                };
+                let (code, vt) = self.emit_expr_expected(value, ann_ty)?;
+                let final_ty = match ann_ty {
+                    Some(ct) => {
+                        if ct != vt {
+                            return Err(format!(
+                                "{}: pattern is annotated as {} but the value has type {}",
+                                line_no,
+                                ct.name(),
+                                vt.name()
+                            ));
+                        }
+                        ct
+                    }
+                    None => vt,
+                };
+                if final_ty == CType::Unit {
+                    return Err(format!(
+                        "{}: cannot destructure a Unit value",
+                        line_no
+                    ));
+                }
+                self.emit_bind_pattern(pattern, code, final_ty, *mutable, *line_no, buf, ind)
             }
             Stmt::Fn(f) => Err(format!(
                 "{}: nested function `{}` is not supported yet (define functions at the top level)",
@@ -2646,6 +2886,54 @@ impl Cg {
                 }
                 ForIter::Array(iter_expr) => {
                     let (ac, at) = self.emit_expr(iter_expr)?;
+                    if matches!(at, CType::Map(_)) {
+                        let mtmp = self.fresh("map");
+                        let itmp = self.fresh("i");
+                        line(buf, ind, &format!("RamMap* {} = {};", mtmp, ac));
+                        line(
+                            buf,
+                            ind,
+                            &format!(
+                                "for (int64_t {} = 0; {} < {}->len; {}++) {{",
+                                itmp, itmp, mtmp, itmp
+                            ),
+                        );
+                        let brk = self.fresh("brk");
+                        let cont = self.fresh("cont");
+                        self.loop_stack.push(LoopCtx {
+                            label: label.clone(),
+                            brk: brk.clone(),
+                            cont: cont.clone(),
+                        });
+                        self.scopes.push(HashMap::new());
+                        self.declare_var(
+                            var,
+                            Var {
+                                ty: CType::Str,
+                                mutable: false,
+                            },
+                            *line_no,
+                        )?;
+                        line(
+                            buf,
+                            ind + 1,
+                            &format!(
+                                "const char* {} = {}->data[{}].key;",
+                                c_var(var),
+                                mtmp,
+                                itmp
+                            ),
+                        );
+                        for body_stmt in body {
+                            self.emit_stmt(body_stmt, buf, ind + 1)?;
+                        }
+                        line(buf, ind + 1, &format!("{}: ;", cont));
+                        self.scopes.pop();
+                        self.loop_stack.pop();
+                        line(buf, ind, "}");
+                        line(buf, ind, &format!("{}: ;", brk));
+                        return Ok(());
+                    }
                     if at == CType::Str {
                         let stmp = self.fresh("s");
                         let itmp = self.fresh("i");
@@ -2696,7 +2984,7 @@ impl Cg {
                     }
                     let elem = at.elem().ok_or_else(|| {
                         format!(
-                            "{}: `for`/`prati` expects an array, a string or a range, found {}",
+                            "{}: `for`/`prati` expects an array, a string, a Map or a range, found {}",
                             line_no,
                             at.name()
                         )
@@ -2927,6 +3215,7 @@ impl Cg {
                 }
                 Type::Tuple(out)
             }
+            CType::Map(inner) => Type::Map(Box::new(self.ctype_to_ast(*inner)?)),
             _ if t.is_array() => Type::Array(Box::new(self.ctype_to_ast(t.elem().unwrap())?)),
             _ => return Err(format!("cannot map type {} back to source type", t.name())),
         })
@@ -3135,6 +3424,28 @@ impl Cg {
                 }
                 s.push_str(&format!("{}; }})", stmp));
                 Ok((s, struct_tag(name)))
+            }
+            Expr::MapNew {
+                value_ty,
+                line: line_no,
+            } => {
+                let inner = match value_ty {
+                    Some(t) => self.ctype_of(t)?,
+                    None => match expected {
+                        Some(CType::Map(inner)) => *inner,
+                        _ => {
+                            return Err(format!(
+                                "{}: cannot infer the Map value type; write `Map<Int>()` or add a type annotation",
+                                line_no
+                            ))
+                        }
+                    },
+                };
+                if inner == CType::Unit {
+                    return Err(format!("{}: Map value type cannot be Unit", line_no));
+                }
+                let ty = CType::Map(Box::leak(Box::new(inner)));
+                Ok(("ram_map_new()".to_string(), ty))
             }
             Expr::EnumInit {
                 enum_name,
@@ -4199,11 +4510,13 @@ impl Cg {
                 }
                 let base = match ret {
                     CType::Enum(n) => enum_base_name(n).to_string(),
-                    _ => return Err(format!(
+                    _ => {
+                        return Err(format!(
                         "{}: `?` can only be used in a function returning Option or Result, not {}",
                         line_no,
                         ret.name()
-                    )),
+                    ))
+                    }
                 };
                 if base != "Option" && base != "Result" {
                     return Err(format!(
@@ -4378,6 +4691,31 @@ impl Cg {
 
         // Arrays: equality is deep/structural; no ordering or arithmetic.
         if lt.is_array() || rt.is_array() {
+            if lt != rt {
+                return Err(format!(
+                    "{}: cannot apply `{}` to {} and {}",
+                    line_no,
+                    op.symbol(),
+                    lt.name(),
+                    rt.name()
+                ));
+            }
+            let eq = self.eq_code(lt, lc, rc);
+            return match op {
+                Eq => Ok((eq, CType::Bool)),
+                Ne => Ok((format!("(!({}))", eq), CType::Bool)),
+                _ => Err(format!(
+                    "{}: cannot apply `{}` to {} and {}",
+                    line_no,
+                    op.symbol(),
+                    lt.name(),
+                    rt.name()
+                )),
+            };
+        }
+
+        // Maps: equality is structural and order-insensitive; no ordering.
+        if matches!(lt, CType::Map(_)) || matches!(rt, CType::Map(_)) {
             if lt != rt {
                 return Err(format!(
                     "{}: cannot apply `{}` to {} and {}",
@@ -4723,6 +5061,46 @@ impl Cg {
         Ok((var_name, elem))
     }
 
+    /// Resolve the first argument of `map_set`/`map_remove`/`map_clear` to a
+    /// mutable Map variable and return its value type.
+    fn mutable_map_var(
+        &self,
+        arg: &Expr,
+        builtin: &str,
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        let var_name = match arg {
+            Expr::Ident { name, .. } => name.clone(),
+            _ => {
+                return Err(format!(
+                    "{}: argument to `{}` must be a mutable Map variable",
+                    line_no, builtin
+                ))
+            }
+        };
+        let var = self
+            .lookup_var(&var_name)
+            .ok_or_else(|| format!("{}: undefined variable `{}`", line_no, var_name))?;
+        if !var.mutable {
+            return Err(format!(
+                "{}: `{}` needs a mutable Map variable (declare it with `let mut`/`cara`)",
+                line_no, builtin
+            ));
+        }
+        let inner = match var.ty {
+            CType::Map(inner) => *inner,
+            other => {
+                return Err(format!(
+                    "{}: `{}` expects a Map, found {}",
+                    line_no,
+                    builtin,
+                    other.name()
+                ))
+            }
+        };
+        Ok((var_name, inner))
+    }
+
     fn emit_builtin(
         &mut self,
         canon: &str,
@@ -4761,9 +5139,15 @@ impl Cg {
                         format!("({{ RamArr* {} = {}; (int64_t)({}->len); }})", tmp, c, tmp),
                         CType::Int,
                     ))
+                } else if let CType::Map(_) = t {
+                    let tmp = self.fresh("len");
+                    Ok((
+                        format!("({{ RamMap* {} = {}; (int64_t)({}->len); }})", tmp, c, tmp),
+                        CType::Int,
+                    ))
                 } else {
                     Err(format!(
-                        "{}: `len`/`maap` expects a Str/vakya or an array, found {}",
+                        "{}: `len`/`maap` expects a Str/vakya, an array or a Map, found {}",
                         line_no,
                         t.name()
                     ))
@@ -5868,6 +6252,240 @@ impl Cg {
                 Ok((
                     format!("({{ const char* {} = {}; {}({}); }})", tmp, c, helper, tmp),
                     ret,
+                ))
+            }
+            "map_set" => {
+                if args.len() != 3 {
+                    return Err(format!(
+                        "{}: `map_set` expects 3 arguments (map, key, value), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (var, inner) = self.mutable_map_var(&args[0], "map_set", line_no)?;
+                let (kc, kt) = self.emit_expr(&args[1])?;
+                if kt != CType::Str {
+                    return Err(format!(
+                        "{}: `map_set` key must be Str, found {}",
+                        line_no,
+                        kt.name()
+                    ));
+                }
+                let (vc, vt) = self.emit_expr_expected(&args[2], Some(inner))?;
+                if vt != inner {
+                    return Err(format!(
+                        "{}: `map_set` expects a value of type {}, found {}",
+                        line_no,
+                        inner.name(),
+                        vt.name()
+                    ));
+                }
+                let mtmp = self.fresh("m");
+                let ktmp = self.fresh("k");
+                let vtmp = self.fresh("v");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; const char* {} = {}; {} {} = {}; ram_map_set({}, {}, {}); (void)0; }})",
+                        mtmp,
+                        c_var(&var),
+                        ktmp,
+                        kc,
+                        inner.c_name(),
+                        vtmp,
+                        vc,
+                        mtmp,
+                        ktmp,
+                        store_u64(inner, &vtmp)
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "map_get" | "map_remove" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `{}` expects 2 arguments (map, key), got {}",
+                        line_no,
+                        canon,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                let inner = match mt {
+                    CType::Map(inner) => *inner,
+                    other => {
+                        return Err(format!(
+                            "{}: `{}` expects a Map, found {}",
+                            line_no,
+                            canon,
+                            other.name()
+                        ))
+                    }
+                };
+                let (kc, kt) = self.emit_expr(&args[1])?;
+                if kt != CType::Str {
+                    return Err(format!(
+                        "{}: `{}` key must be Str, found {}",
+                        line_no,
+                        canon,
+                        kt.name()
+                    ));
+                }
+                let lookup = if canon == "map_remove" {
+                    let (var, _) = self.mutable_map_var(&args[0], "map_remove", line_no)?;
+                    let _ = mc;
+                    format!("ram_map_remove({}, {{K}}, &{{RAW}})", c_var(&var))
+                } else {
+                    format!("ram_map_lookup({{M}}, {{K}}, &{{RAW}})")
+                };
+                let et = self.builtin_enum_ct("Option", &[inner]);
+                let etn = et.c_name();
+                let mtmp = self.fresh("m");
+                let ktmp = self.fresh("k");
+                let otmp = self.fresh("opt");
+                let raw = self.fresh("raw");
+                let call = if canon == "map_remove" {
+                    lookup.replace("{K}", &ktmp).replace("{RAW}", &raw)
+                } else {
+                    lookup
+                        .replace("{M}", &mtmp)
+                        .replace("{K}", &ktmp)
+                        .replace("{RAW}", &raw)
+                };
+                let m_init = if canon == "map_remove" {
+                    String::new()
+                } else {
+                    format!("RamMap* {} = {}; ", mtmp, mc)
+                };
+                Ok((
+                    format!(
+                        "({{ {}const char* {} = {}; {} {} = {{0}}; uint64_t {} = 0; if ({}) {{ {}.tag = 0; {}.p0 = {}; }} else {{ {}.tag = 1; }} {}; }})",
+                        m_init, ktmp, kc, etn, otmp, raw, call, otmp, otmp, raw, otmp, otmp
+                    ),
+                    et,
+                ))
+            }
+            "map_has" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `map_has` expects 2 arguments (map, key), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                if !matches!(mt, CType::Map(_)) {
+                    return Err(format!(
+                        "{}: `map_has` expects a Map, found {}",
+                        line_no,
+                        mt.name()
+                    ));
+                }
+                let (kc, kt) = self.emit_expr(&args[1])?;
+                if kt != CType::Str {
+                    return Err(format!(
+                        "{}: `map_has` key must be Str, found {}",
+                        line_no,
+                        kt.name()
+                    ));
+                }
+                let mtmp = self.fresh("m");
+                let ktmp = self.fresh("k");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; const char* {} = {}; ram_map_has({}, {}); }})",
+                        mtmp, mc, ktmp, kc, mtmp, ktmp
+                    ),
+                    CType::Bool,
+                ))
+            }
+            "map_keys" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `map_keys` expects 1 argument (map), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                if !matches!(mt, CType::Map(_)) {
+                    return Err(format!(
+                        "{}: `map_keys` expects a Map, found {}",
+                        line_no,
+                        mt.name()
+                    ));
+                }
+                let mtmp = self.fresh("m");
+                let atmp = self.fresh("a");
+                let itmp = self.fresh("i");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; RamArr* {} = ram_arr_new({}->len); for (int64_t {} = 0; {} < {}->len; {}++) {{ ram_arr_push({}, {}); }} {}; }})",
+                        mtmp,
+                        mc,
+                        atmp,
+                        mtmp,
+                        itmp,
+                        itmp,
+                        mtmp,
+                        itmp,
+                        atmp,
+                        store_u64(CType::Str, &format!("{}->data[{}].key", mtmp, itmp)),
+                        atmp
+                    ),
+                    CType::ArrStr,
+                ))
+            }
+            "map_values" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `map_values` expects 1 argument (map), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                let inner = match mt {
+                    CType::Map(inner) => *inner,
+                    other => {
+                        return Err(format!(
+                            "{}: `map_values` expects a Map, found {}",
+                            line_no,
+                            other.name()
+                        ))
+                    }
+                };
+                let at = CType::from_elem(inner).ok_or_else(|| {
+                    format!("{}: arrays of {} are not supported", line_no, inner.name())
+                })?;
+                let mtmp = self.fresh("m");
+                let atmp = self.fresh("a");
+                let itmp = self.fresh("i");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; RamArr* {} = ram_arr_new({}->len); for (int64_t {} = 0; {} < {}->len; {}++) {{ ram_arr_push({}, {}->data[{}].val); }} {}; }})",
+                        mtmp, mc, atmp, mtmp, itmp, itmp, mtmp, itmp, atmp, mtmp, itmp, atmp
+                    ),
+                    at,
+                ))
+            }
+            "map_clear" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `map_clear` expects 1 argument (map), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (var, _) = self.mutable_map_var(&args[0], "map_clear", line_no)?;
+                let mtmp = self.fresh("m");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; ram_map_clear({}); (void)0; }})",
+                        mtmp,
+                        c_var(&var),
+                        mtmp
+                    ),
+                    CType::Unit,
                 ))
             }
             _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),

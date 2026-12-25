@@ -385,6 +385,62 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "लघु_अक्षर",
         meaning: "lowercase text: turn ASCII letters A-Z into a-z and leave every other character unchanged (laghu 'light, small' + akshara 'letter'; modern extension)",
     },
+    Builtin {
+        canonical: "map_set",
+        english: "map_set",
+        sanskrit_ascii: "kosh_nikshepay",
+        sanskrit_iast: "kośa_nikṣepay",
+        sanskrit_devanagari: "कोश_निक्षेपय",
+        meaning: "insert or replace a key in a Map (kosa 'storehouse, treasury' + niksip 'deposit'; ModernCoinage for a map operation)",
+    },
+    Builtin {
+        canonical: "map_get",
+        english: "map_get",
+        sanskrit_ascii: "kosh_praap",
+        sanskrit_iast: "kośa_prāp",
+        sanskrit_devanagari: "कोश_प्राप्",
+        meaning: "look up a key in a Map, returning Option<V> (kosa 'storehouse' + pra-ap 'reach, obtain'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "map_has",
+        english: "map_has",
+        sanskrit_ascii: "kosh_asti",
+        sanskrit_iast: "kośa_asti",
+        sanskrit_devanagari: "कोश_अस्ति",
+        meaning: "test whether a key is present in a Map (kosa 'storehouse' + asti 'is'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "map_remove",
+        english: "map_remove",
+        sanskrit_ascii: "kosh_apanay",
+        sanskrit_iast: "kośa_apanay",
+        sanskrit_devanagari: "कोश_अपनय",
+        meaning: "remove a key from a Map, returning Option<V> (kosa 'storehouse' + apa-ni 'take away'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "map_keys",
+        english: "map_keys",
+        sanskrit_ascii: "kosh_kunjikah",
+        sanskrit_iast: "kośa_kuñjikāḥ",
+        sanskrit_devanagari: "कोश_कुञ्जिकाः",
+        meaning: "all keys of a Map in insertion order as [Str] (kosa 'storehouse' + kunjika 'key'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "map_values",
+        english: "map_values",
+        sanskrit_ascii: "kosh_mulya",
+        sanskrit_iast: "kośa_mūlya",
+        sanskrit_devanagari: "कोश_मूल्य",
+        meaning: "all values of a Map in insertion order as [V] (kosa 'storehouse' + mulya 'value'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "map_clear",
+        english: "map_clear",
+        sanskrit_ascii: "kosh_rikt",
+        sanskrit_iast: "kośa_rikt",
+        sanskrit_devanagari: "कोश_रिक्त",
+        meaning: "remove every entry from a Map (kosa 'storehouse' + rikta 'empty'; ModernCoinage)",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -458,6 +514,18 @@ mod tests {
         assert_eq!(canonical("punarāvṛtti"), Some("repeat"));
         assert_eq!(canonical("mahā_akṣara"), Some("to_upper"));
         assert_eq!(canonical("laghu_akṣara"), Some("to_lower"));
+        assert_eq!(canonical("kosh_nikshepay"), Some("map_set"));
+        assert_eq!(canonical("kośa_nikṣepay"), Some("map_set"));
+        assert_eq!(canonical("कोश_निक्षेपय"), Some("map_set"));
+        assert_eq!(canonical("kosh_praap"), Some("map_get"));
+        assert_eq!(canonical("kośa_prāp"), Some("map_get"));
+        assert_eq!(canonical("kosh_asti"), Some("map_has"));
+        assert_eq!(canonical("kosh_apanay"), Some("map_remove"));
+        assert_eq!(canonical("kosh_kunjikah"), Some("map_keys"));
+        assert_eq!(canonical("kośa_kuñjikāḥ"), Some("map_keys"));
+        assert_eq!(canonical("kosh_mulya"), Some("map_values"));
+        assert_eq!(canonical("kośa_mūlya"), Some("map_values"));
+        assert_eq!(canonical("kosh_rikt"), Some("map_clear"));
         assert_eq!(canonical("nope"), None);
     }
 }

@@ -190,6 +190,26 @@ impl Parser {
                 let ok_ty = args.pop().unwrap();
                 return Ok(Type::Result(Box::new(ok_ty), Box::new(err_ty)));
             }
+            if name == "Map" {
+                let line = t.line;
+                let col = t.col;
+                self.advance();
+                if !self.eat(&Tok::Lt) {
+                    return Err(format!(
+                        "{}:{}: `Map` needs one type argument, e.g. `Map<Int>`",
+                        line, col
+                    ));
+                }
+                let inner = self.parse_type()?;
+                if self.eat(&Tok::Comma) {
+                    return Err(format!(
+                        "{}:{}: `Map` expects exactly 1 type argument (keys are always Str)",
+                        line, col
+                    ));
+                }
+                self.expect(&Tok::Gt, "`>`")?;
+                return Ok(Type::Map(Box::new(inner)));
+            }
             if self.type_params.iter().any(|p| p == name) {
                 let name = name.clone();
                 self.advance();
@@ -211,7 +231,7 @@ impl Parser {
             Tok::Ident(name) => Type::Struct(name),
             _ => {
                 return Err(format!(
-                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name, Option<T>, Result<T, E> or [T] / purnanka, dashamsha, tarka, vakya, shunya), found {}",
+                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name, Option<T>, Result<T, E>, Map<V> or [T] / purnanka, dashamsha, tarka, vakya, shunya), found {}",
                     t.line,
                     t.col,
                     describe(&t.kind)
@@ -485,6 +505,30 @@ impl Parser {
     }
 
     fn parse_let(&mut self, mutable: bool, line: usize) -> Result<Stmt, String> {
+        let is_pat = self.is(&Tok::LParen)
+            || (matches!(self.peek().kind, Tok::Ident(_))
+                && matches!(
+                    self.toks.get(self.pos + 1).map(|t| &t.kind),
+                    Some(Tok::LBrace)
+                ));
+        if is_pat {
+            let pattern = self.parse_binding_pattern()?;
+            let ty = if self.eat(&Tok::Colon) {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            self.expect(&Tok::Eq, "`=`")?;
+            let value = self.parse_expr()?;
+            self.stmt_end()?;
+            return Ok(Stmt::LetPat {
+                pattern,
+                mutable,
+                ty,
+                value,
+                line,
+            });
+        }
         let name = self.expect_ident("variable name")?;
         let ty = if self.eat(&Tok::Colon) {
             Some(self.parse_type()?)
@@ -501,6 +545,90 @@ impl Parser {
             value,
             line,
         })
+    }
+
+    fn parse_binding_pattern(&mut self) -> Result<BindingPattern, String> {
+        if self.eat(&Tok::LParen) {
+            if self.is(&Tok::RParen) {
+                return self.err("empty tuple pattern `()` is not supported");
+            }
+            let first = self.parse_binding_pattern()?;
+            if !self.eat(&Tok::Comma) {
+                self.expect(&Tok::RParen, "`)`")?;
+                return Ok(first);
+            }
+            let mut elems = vec![first];
+            while !self.is(&Tok::RParen) {
+                elems.push(self.parse_binding_pattern()?);
+                if self.eat(&Tok::Comma) {
+                    continue;
+                }
+                break;
+            }
+            self.expect(&Tok::RParen, "`)`")?;
+            return Ok(BindingPattern::Tuple(elems));
+        }
+        let t = self.peek().clone();
+        let name = match &t.kind {
+            Tok::Ident(s) => s.clone(),
+            _ => {
+                return Err(format!(
+                    "{}:{}: expected a binding pattern (name, `_`, tuple pattern or Struct {{ field }}), found {}",
+                    t.line,
+                    t.col,
+                    describe(&t.kind)
+                ))
+            }
+        };
+        self.advance();
+        if name == "_" {
+            return Ok(BindingPattern::Wildcard);
+        }
+        if self.eat(&Tok::LBrace) {
+            let mut fields = Vec::new();
+            let mut seen: Vec<String> = Vec::new();
+            while !self.is(&Tok::RBrace) {
+                if self.at_eof() {
+                    return self.err("unexpected end of file: missing `}` in struct pattern");
+                }
+                let fname = self.expect_ident("field name in struct pattern")?;
+                if fname == "_" {
+                    return self.err("`_` cannot be used as a struct field name");
+                }
+                if seen.iter().any(|x| x == &fname) {
+                    return Err(format!(
+                        "{}:{}: duplicate field `{}` in struct pattern",
+                        t.line, t.col, fname
+                    ));
+                }
+                seen.push(fname.clone());
+                let pat = if self.eat(&Tok::Colon) {
+                    self.parse_binding_pattern()?
+                } else {
+                    BindingPattern::Name(fname.clone())
+                };
+                fields.push((fname, pat));
+                if self.eat(&Tok::Comma) {
+                    continue;
+                }
+                if self.is(&Tok::RBrace) {
+                    break;
+                }
+                if self.at_line_end() {
+                    continue;
+                }
+                return self.err("expected `,`, a newline or `}` after struct pattern field");
+            }
+            self.expect(&Tok::RBrace, "`}`")?;
+            if fields.is_empty() {
+                return Err(format!(
+                    "{}:{}: struct pattern `{}` needs at least one field",
+                    t.line, t.col, name
+                ));
+            }
+            return Ok(BindingPattern::Struct { name, fields });
+        }
+        Ok(BindingPattern::Name(name))
     }
 
     fn parse_while(&mut self, label: Option<String>, line: usize) -> Result<Stmt, String> {
@@ -903,6 +1031,39 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.advance();
+                // `Map<Int>()` / `Map()`: empty map construction.
+                if name == "Map" {
+                    if matches!(self.peek().kind, Tok::Lt) {
+                        let lt = self.advance();
+                        let inner = self.parse_type()?;
+                        if self.eat(&Tok::Comma) {
+                            return Err(format!(
+                                "{}:{}: `Map` expects exactly 1 type argument (keys are always Str)",
+                                lt.line, lt.col
+                            ));
+                        }
+                        self.expect(&Tok::Gt, "`>`")?;
+                        self.expect(&Tok::LParen, "`(` after `Map<T>`")?;
+                        if !self.is(&Tok::RParen) {
+                            return self.err("`Map<T>()` takes no arguments");
+                        }
+                        self.expect(&Tok::RParen, "`)`")?;
+                        return Ok(Expr::MapNew {
+                            value_ty: Some(inner),
+                            line: t.line,
+                        });
+                    }
+                    if self.eat(&Tok::LParen) {
+                        if !self.is(&Tok::RParen) {
+                            return self.err("`Map()` takes no arguments");
+                        }
+                        self.expect(&Tok::RParen, "`)`")?;
+                        return Ok(Expr::MapNew {
+                            value_ty: None,
+                            line: t.line,
+                        });
+                    }
+                }
                 // `Option<Int>.None`, `Result<Int, Str>.Ok(1)`: explicit type
                 // arguments on a built-in enum constructor.
                 if (name == "Option" || name == "Result") && matches!(self.peek().kind, Tok::Lt) {

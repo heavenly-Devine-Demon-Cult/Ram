@@ -1,0 +1,25 @@
+// Destructuring let: tuples, structs, wildcards, nesting and mutability.
+rachana bindu {
+    x: purnanka
+    y: purnanka
+}
+
+dhruva bindu { x, y } = bindu { x: 3, y: 4 }
+likh_pankti(x + y)
+likh_pankti(x)
+
+dhruva (a, b) = (7, "ram")
+likh_pankti(fmt("{} {}", a, b))
+
+dhruva (m, s): (purnanka, vakya) = (5, "paanch")
+likh_pankti(fmt("{} {}", m, s))
+
+dhruva ((n1, n2), bindu { x: bx, y: by }) = ((1, 2), bindu { x: 5, y: 6 })
+likh_pankti(fmt("{} {} {} {}", n1, n2, bx, by))
+
+dhruva (first, _, last) = (10, "chhodo", 30)
+likh_pankti(first + last)
+
+cara (p, q) = (1, 2)
+p = p + 8
+likh_pankti(p + q)

@@ -117,6 +117,7 @@ fn check_stmt(s: &Stmt) -> Result<(), String> {
         Stmt::Fn(f) => check_body(&f.body),
         Stmt::StructDef(_)
         | Stmt::Let { .. }
+        | Stmt::LetPat { .. }
         | Stmt::Expr { .. }
         | Stmt::Return(_)
         | Stmt::Break(_)
