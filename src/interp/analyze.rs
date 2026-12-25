@@ -1,0 +1,335 @@
+use super::*;
+
+pub(crate) struct Analysis<'p> {
+    fns: HashMap<&'p str, &'p FnDef>,
+    structs: HashMap<String, &'p StructDef>,
+    enums: HashMap<String, &'p EnumDef>,
+    generic_structs: HashMap<String, StructDef>,
+    generic_enums: HashMap<String, EnumDef>,
+}
+
+/// Parse-time declaration and exhaustiveness validation shared by
+/// `ram run`, `ram check`, `ram emit-c` and `ram build`.
+pub fn static_validate(prog: &[Stmt]) -> Result<(), String> {
+    analyze(prog).map(|_| ())
+}
+
+pub(crate) fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
+    let mut fns: HashMap<&str, &FnDef> = HashMap::new();
+    let mut structs: HashMap<String, &StructDef> = HashMap::new();
+    let mut enums: HashMap<String, &EnumDef> = HashMap::new();
+    let mut generic_structs: HashMap<String, StructDef> = HashMap::new();
+    let mut generic_enums: HashMap<String, EnumDef> = HashMap::new();
+    for s in prog {
+        match s {
+            Stmt::Fn(f) => {
+                if fns.contains_key(f.name.as_str()) {
+                    return Err(format!("{}: duplicate function `{}`", f.line, f.name));
+                }
+                fns.insert(f.name.as_str(), f);
+            }
+            Stmt::StructDef(sd) => {
+                if sd.name == "Option" || sd.name == "Result" || sd.name == "Map" {
+                    return Err(format!(
+                        "{}: `{}` is reserved for the built-in type",
+                        sd.line,
+                        strip_module_prefixes(&sd.name)
+                    ));
+                }
+                if sd.type_params.is_empty() {
+                    if structs.insert(sd.name.clone(), sd).is_some() {
+                        return Err(format!(
+                            "{}: duplicate struct `{}`",
+                            sd.line,
+                            strip_module_prefixes(&sd.name)
+                        ));
+                    }
+                } else if generic_structs
+                    .insert(sd.name.clone(), sd.clone())
+                    .is_some()
+                {
+                    return Err(format!(
+                        "{}: duplicate struct `{}`",
+                        sd.line,
+                        strip_module_prefixes(&sd.name)
+                    ));
+                }
+            }
+            Stmt::EnumDef(ed) => {
+                if ed.name == "Option" || ed.name == "Result" || ed.name == "Map" {
+                    return Err(format!(
+                        "{}: `{}` is reserved for the built-in enum",
+                        ed.line,
+                        strip_module_prefixes(&ed.name)
+                    ));
+                }
+                if ed.type_params.is_empty() {
+                    if enums.insert(ed.name.clone(), ed).is_some() {
+                        return Err(format!(
+                            "{}: duplicate enum `{}`",
+                            ed.line,
+                            strip_module_prefixes(&ed.name)
+                        ));
+                    }
+                } else if generic_enums.insert(ed.name.clone(), ed.clone()).is_some() {
+                    return Err(format!(
+                        "{}: duplicate enum `{}`",
+                        ed.line,
+                        strip_module_prefixes(&ed.name)
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    for name in structs.keys() {
+        if enums.contains_key(name) || generic_enums.contains_key(name) {
+            return Err(format!(
+                "`{}` is defined as both a struct and an enum",
+                strip_module_prefixes(name)
+            ));
+        }
+    }
+    for name in enum_names_all(&enums, &generic_enums) {
+        if generic_structs.contains_key(&name) {
+            return Err(format!(
+                "`{}` is defined as both a struct and an enum",
+                strip_module_prefixes(&name)
+            ));
+        }
+    }
+    validate_structs(&structs, &enums)?;
+    validate_enums(&structs, &enums)?;
+    for ed in generic_enums.values() {
+        if ed.variants.is_empty() {
+            return Err(format!(
+                "{}: enum `{}` must have at least one variant",
+                ed.line,
+                strip_module_prefixes(&ed.name)
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for v in &ed.variants {
+            if !seen.insert(v.name.as_str()) {
+                return Err(format!(
+                    "{}: duplicate variant `{}` in enum `{}`",
+                    v.line,
+                    v.name,
+                    strip_module_prefixes(&ed.name)
+                ));
+            }
+            for fty in &v.fields {
+                if matches!(fty, Type::Unit) {
+                    return Err(format!(
+                        "{}: enum `{}`, variant `{}`: payload field cannot have type Unit",
+                        v.line,
+                        strip_module_prefixes(&ed.name),
+                        v.name
+                    ));
+                }
+            }
+        }
+    }
+    for sd in generic_structs.values() {
+        if sd.fields.is_empty() {
+            return Err(format!(
+                "{}: struct `{}` must have at least one field",
+                sd.line,
+                strip_module_prefixes(&sd.name)
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (fname, fty) in &sd.fields {
+            if !seen.insert(fname.as_str()) {
+                return Err(format!(
+                    "{}: duplicate field `{}` in struct `{}`",
+                    sd.line,
+                    fname,
+                    strip_module_prefixes(&sd.name)
+                ));
+            }
+            if matches!(fty, Type::Unit) {
+                return Err(format!(
+                    "{}: field `{}` of struct `{}` cannot have type Unit",
+                    sd.line,
+                    fname,
+                    strip_module_prefixes(&sd.name)
+                ));
+            }
+        }
+    }
+    check_struct_cycles(&structs, &enums, &generic_structs, &generic_enums)?;
+    validate_matches(prog, &fns, &structs, &enums, &generic_enums)?;
+    Ok(Analysis {
+        fns,
+        structs,
+        enums,
+        generic_structs,
+        generic_enums,
+    })
+}
+
+pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
+    let info = analyze(prog)?;
+    let concrete_structs: HashMap<String, Rc<StructDef>> = info
+        .structs
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let concrete_enums: HashMap<String, Rc<EnumDef>> = info
+        .enums
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let mut it = Interp {
+        fns: info.fns,
+        structs: concrete_structs,
+        enums: concrete_enums,
+        generic_structs: info.generic_structs,
+        generic_enums: info.generic_enums,
+        mono_structs: RefCell::new(HashMap::new()),
+        mono_enums: RefCell::new(HashMap::new()),
+        scopes: vec![Scope::new()],
+        depth: 0,
+        ret_stack: Vec::new(),
+        cli_args: cli_args.to_vec(),
+    };
+    for s in prog {
+        if matches!(s, Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_)) {
+            continue;
+        }
+        match it.exec_stmt(s) {
+            Ok(()) => {}
+            Err(EvalErr::Error(e)) => return Err(e),
+            Err(EvalErr::Return(_)) => return Err("return outside of a function".into()),
+            Err(EvalErr::Break(lbl)) => return Err(loop_control_error("break", &lbl)),
+            Err(EvalErr::Continue(lbl)) => return Err(loop_control_error("continue", &lbl)),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn pattern_collect_names(p: &BindingPattern, out: &mut Vec<String>) -> Result<(), String> {
+    match p {
+        BindingPattern::Name(n) => {
+            if out.contains(n) {
+                return Err(format!(
+                    "binding `{}` appears more than once in this pattern",
+                    n
+                ));
+            }
+            out.push(n.clone());
+            Ok(())
+        }
+        BindingPattern::Wildcard => Ok(()),
+        BindingPattern::Tuple(ps) => {
+            for q in ps {
+                pattern_collect_names(q, out)?;
+            }
+            Ok(())
+        }
+        BindingPattern::Struct { fields, .. } => {
+            for (_, q) in fields {
+                pattern_collect_names(q, out)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn validate_pattern_types(
+    p: &BindingPattern,
+    ty: Option<&Type>,
+    structs: &HashMap<String, &StructDef>,
+    out: &mut Vec<(String, Option<Type>)>,
+) -> Result<(), String> {
+    match p {
+        BindingPattern::Name(n) => {
+            out.push((n.clone(), ty.cloned()));
+            Ok(())
+        }
+        BindingPattern::Wildcard => Ok(()),
+        BindingPattern::Tuple(ps) => {
+            let elem_tys: Option<&[Type]> = match ty {
+                Some(Type::Tuple(ts)) => {
+                    if ts.len() != ps.len() {
+                        return Err(format!(
+                            "tuple pattern has {} element(s) but tuple type {} has {}",
+                            ps.len(),
+                            ty.unwrap().display(),
+                            ts.len()
+                        ));
+                    }
+                    Some(ts.as_slice())
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "tuple pattern cannot destructure value of type {}",
+                        other.display()
+                    ))
+                }
+                None => None,
+            };
+            for (i, q) in ps.iter().enumerate() {
+                validate_pattern_types(q, elem_tys.map(|ts| &ts[i]), structs, out)?;
+            }
+            Ok(())
+        }
+        BindingPattern::Struct { name, fields, .. } => {
+            if let Some(Type::Generic(n, _)) = ty {
+                if n != name {
+                    return Err(format!(
+                        "struct pattern `{}` cannot destructure value of type {}",
+                        display_source_name(name),
+                        ty.unwrap().display()
+                    ));
+                }
+                // Generic instantiations are validated at runtime when their
+                // concrete field types are available.
+                for (_, q) in fields {
+                    validate_pattern_types(q, None, structs, out)?;
+                }
+                return Ok(());
+            }
+            let sd = match structs.get(name.as_str()) {
+                Some(s) => *s,
+                None => {
+                    return Err(format!(
+                        "unknown struct `{}` in destructuring pattern",
+                        name
+                    ))
+                }
+            };
+            if let Some(t) = ty {
+                if t.display() != Type::Struct(name.clone()).display() {
+                    return Err(format!(
+                        "struct pattern `{}` cannot destructure value of type {}",
+                        name,
+                        t.display()
+                    ));
+                }
+            }
+            for (fname, q) in fields {
+                let fty = match sd.fields.iter().find(|(n, _)| n == fname) {
+                    Some((_, t)) => t,
+                    None => {
+                        return Err(format!(
+                            "struct `{}` has no field `{}` in destructuring pattern",
+                            name, fname
+                        ))
+                    }
+                };
+                validate_pattern_types(q, Some(fty), structs, out)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn mono_type_key(name: &str, args: &[Type]) -> String {
+    format!(
+        "{}<{}>",
+        name,
+        args.iter().map(|a| a.key()).collect::<Vec<_>>().join(", ")
+    )
+}

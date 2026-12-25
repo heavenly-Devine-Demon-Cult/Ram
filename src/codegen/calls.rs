@@ -1,0 +1,1825 @@
+use super::*;
+
+impl Cg {
+    pub(crate) fn emit_call(
+        &mut self,
+        name: &str,
+        type_args: &[Type],
+        args: &[Expr],
+        line_no: usize,
+        _expected: Option<CType>,
+    ) -> Result<(String, CType), String> {
+        if self.generic_fns.contains_key(name) {
+            return self.emit_generic_call(name, type_args, args, line_no);
+        }
+        if !type_args.is_empty() {
+            return Err(format!(
+                "{}: function `{}` is not generic and does not take type arguments",
+                line_no,
+                display_source_name(name)
+            ));
+        }
+        if self.fns.contains_key(name) {
+            let info = self.fns.get(name).unwrap().clone();
+            return self.emit_direct_call(name, &info, args, line_no);
+        }
+        if let Some(var) = self.lookup_var(name) {
+            let code = var.c_expr.unwrap_or_else(|| c_var(name));
+            let fty = match var.ty {
+                CType::Func(_, _) => var.ty,
+                other => {
+                    return Err(format!(
+                        "{}: `{}` has type {} and is not callable",
+                        line_no,
+                        name,
+                        other.name()
+                    ))
+                }
+            };
+            let params = match fty {
+                CType::Func(ps, _) => ps,
+                _ => unreachable!(),
+            };
+            if args.len() != params.len() {
+                return Err(format!(
+                    "{}: function value expects {} argument(s), got {}",
+                    line_no,
+                    params.len(),
+                    args.len()
+                ));
+            }
+            let mut acodes = Vec::with_capacity(args.len());
+            for (a, pt) in args.iter().zip(params.iter()) {
+                let (c, t) = self.emit_expr_expected(a, Some(*pt))?;
+                if t != *pt {
+                    return Err(format!(
+                        "{}: argument of type {} passed to function parameter of type {}",
+                        line_no,
+                        t.name(),
+                        pt.name()
+                    ));
+                }
+                acodes.push((c, t));
+            }
+            return self.emit_closure_invoke(&code, fty, acodes, line_no);
+        }
+        if let Some(canon) = builtins::canonical(name) {
+            return self.emit_builtin(canon, args, line_no);
+        }
+        Err(format!("{}: undefined function `{}`", line_no, name))
+    }
+
+    pub(crate) fn emit_direct_call(
+        &mut self,
+        name: &str,
+        info: &FnInfo,
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        if args.len() != info.params.len() {
+            return Err(format!(
+                "{}: function `{}` expects {} argument(s), got {}",
+                line_no,
+                name,
+                info.params.len(),
+                args.len()
+            ));
+        }
+        let mut codes = Vec::new();
+        for (a, (pname, pt)) in args.iter().zip(info.params.iter()) {
+            let (c, t) = self.emit_expr_expected(a, Some(*pt))?;
+            if t != *pt {
+                return Err(format!(
+                    "{}: argument of type {} passed to parameter `{}` of function `{}`, which expects {}",
+                    line_no,
+                    t.name(),
+                    pname,
+                    name,
+                    pt.name()
+                ));
+            }
+            codes.push(c);
+        }
+        Ok((format!("{}({})", c_fn(name), codes.join(", ")), info.ret))
+    }
+
+    pub(crate) fn emit_generic_call(
+        &mut self,
+        name: &str,
+        type_args: &[Type],
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        let f = match self.generic_fns.get(name) {
+            Some(f) => f.clone(),
+            None => {
+                return Err(format!(
+                    "{}: undefined generic function `{}`",
+                    line_no, name
+                ))
+            }
+        };
+        if args.len() != f.params.len() {
+            return Err(format!(
+                "{}: function `{}` expects {} argument(s), got {}",
+                line_no,
+                name,
+                f.params.len(),
+                args.len()
+            ));
+        }
+        let mut codes = Vec::new();
+        let mut ctypes = Vec::new();
+        for a in args {
+            let (c, t) = self.emit_expr(a)?;
+            codes.push(c);
+            ctypes.push(t);
+        }
+        let mut map: HashMap<String, Type> = HashMap::new();
+        if !type_args.is_empty() {
+            if type_args.len() != f.type_params.len() {
+                return Err(format!(
+                    "{}: generic function `{}` expects {} type argument(s), got {}",
+                    line_no,
+                    display_source_name(name),
+                    f.type_params.len(),
+                    type_args.len()
+                ));
+            }
+            for (tp, t) in f.type_params.iter().zip(type_args.iter()) {
+                let resolved = self.resolve_ast_type(t)?;
+                map.insert(tp.clone(), resolved);
+            }
+        }
+        for (p, ct) in f.params.iter().zip(ctypes.iter()) {
+            let pt =
+                p.ty.as_ref()
+                    .expect("generic parameter annotation validated");
+            let at = self.ctype_to_ast(*ct)?;
+            unify_type(pt, &at, &mut map).map_err(|e| {
+                format!(
+                    "{}: argument of type {} passed to parameter `{}` of function `{}`: {}",
+                    line_no,
+                    ct.name(),
+                    p.name,
+                    name,
+                    e
+                )
+            })?;
+        }
+        let missing: Vec<String> = f
+            .type_params
+            .iter()
+            .filter(|tp| !map.contains_key(*tp))
+            .map(|tp| format!("`{}`", tp))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "{}: cannot infer type parameter(s) {} for function `{}`; use a parameter whose type mentions them",
+                line_no,
+                missing.join(", "),
+                name
+            ));
+        }
+        let suffix: Vec<String> = f.type_params.iter().map(|tp| map[tp].display()).collect();
+        let key = format!("{}#{}", name, suffix.join("_"));
+        if !self.generated_instances.contains(&key) {
+            let concrete = subst_fn_def(&f, &map);
+            let mut params = Vec::new();
+            for p in &concrete.params {
+                let t = match &p.ty {
+                    Some(t) => self.ctype_of(t)?,
+                    None => unreachable!(),
+                };
+                params.push((p.name.clone(), t));
+            }
+            let ret = match &concrete.ret {
+                Some(t) => self.ctype_of(t)?,
+                None => CType::Unit,
+            };
+            self.generated_instances.insert(key.clone());
+            self.fns.insert(key.clone(), FnInfo { params, ret });
+            self.pending_instances.push((key.clone(), concrete));
+        }
+        let ret = self.fns[&key].ret;
+        Ok((format!("{}({})", c_fn(&key), codes.join(", ")), ret))
+    }
+
+    /// Resolve the first argument of `push`/`pop` to a mutable array variable.
+    pub(crate) fn mutable_array_var(
+        &self,
+        arg: &Expr,
+        builtin: &str,
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        let var_name = match arg {
+            Expr::Ident { name, .. } => name.clone(),
+            _ => {
+                return Err(format!(
+                    "{}: argument to `{}` must be a mutable array variable",
+                    line_no, builtin
+                ))
+            }
+        };
+        let var = self
+            .lookup_var(&var_name)
+            .ok_or_else(|| format!("{}: undefined variable `{}`", line_no, var_name))?;
+        if !var.mutable {
+            return Err(format!(
+                "{}: `{}` needs a mutable array variable (declare it with `let mut`/`cara`)",
+                line_no, builtin
+            ));
+        }
+        let elem = var.ty.elem().ok_or_else(|| {
+            format!(
+                "{}: `{}` expects an array, found {}",
+                line_no,
+                builtin,
+                var.ty.name()
+            )
+        })?;
+        Ok((var_name, elem))
+    }
+
+    /// Resolve the first argument of `map_set`/`map_remove`/`map_clear` to a
+    /// mutable Map variable and return its value type.
+    pub(crate) fn mutable_map_var(
+        &self,
+        arg: &Expr,
+        builtin: &str,
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        let var_name = match arg {
+            Expr::Ident { name, .. } => name.clone(),
+            _ => {
+                return Err(format!(
+                    "{}: argument to `{}` must be a mutable Map variable",
+                    line_no, builtin
+                ))
+            }
+        };
+        let var = self
+            .lookup_var(&var_name)
+            .ok_or_else(|| format!("{}: undefined variable `{}`", line_no, var_name))?;
+        if !var.mutable {
+            return Err(format!(
+                "{}: `{}` needs a mutable Map variable (declare it with `let mut`/`cara`)",
+                line_no, builtin
+            ));
+        }
+        let inner = match var.ty {
+            CType::Map(inner) => *inner,
+            other => {
+                return Err(format!(
+                    "{}: `{}` expects a Map, found {}",
+                    line_no,
+                    builtin,
+                    other.name()
+                ))
+            }
+        };
+        Ok((var_name, inner))
+    }
+
+    pub(crate) fn emit_builtin(
+        &mut self,
+        canon: &str,
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        match canon {
+            "map" | "filter" | "reduce" | "sort_by" => {
+                let label = match canon {
+                    "map" => "map/pratyek_parivartay",
+                    "filter" => "filter/pratyek_chayana",
+                    "reduce" => "reduce/sankalan",
+                    _ => "sort_by/kramay_anusar",
+                };
+                let need = if canon == "reduce" { 3 } else { 2 };
+                if args.len() != need {
+                    return Err(format!(
+                        "{}: `{}` expects {} arguments, got {}",
+                        line_no,
+                        label,
+                        need,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let elem = at.elem().ok_or_else(|| {
+                    format!(
+                        "{}: `{}` expects an array as its first argument, found {}",
+                        line_no,
+                        label,
+                        at.name()
+                    )
+                })?;
+                if canon == "sort_by" {
+                    let expected = func_ct(vec![elem, elem], CType::Int);
+                    let (fc, ft) = self.emit_expr(&args[1])?;
+                    if ft != expected {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type {}, found {}",
+                            line_no,
+                            label,
+                            expected.name(),
+                            ft.name()
+                        ));
+                    }
+                    let src = self.fresh("ssrc");
+                    let fvar = self.fresh("sfn");
+                    let out = self.fresh("sout");
+                    let i = self.fresh("si");
+                    let j = self.fresh("sj");
+                    let key = self.fresh("skey");
+                    let av = self.fresh("sav");
+                    let k = self.fresh("sk");
+                    let code = format!(
+                        "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; RamArr* {out} = ram_arr_new({src}->len); for (int64_t {k} = 0; {k} < {src}->len; {k}++) {{ ram_arr_push({out}, {src}->data[{k}]); }} for (int64_t {i} = 1; {i} < {out}->len; {i}++) {{ uint64_t {key} = {out}->data[{i}]; int64_t {j} = {i} - 1; while ({j} >= 0) {{ uint64_t {av}[2]; {av}[0] = {out}->data[{j}]; {av}[1] = {key}; uint64_t __ram_cmp = ram_closure_call({fvar}, 2, {av}); if ((int64_t)__ram_cmp <= 0) break; {out}->data[{j} + 1] = {out}->data[{j}]; {j}--; }} {out}->data[{j} + 1] = {key}; }} {out}; }})"
+                    );
+                    return Ok((code, at));
+                }
+                if canon == "reduce" {
+                    let (ic, it) = self.emit_expr(&args[1])?;
+                    if it == CType::Unit {
+                        return Err(format!(
+                            "{}: `{}` initial value cannot be Unit",
+                            line_no, label
+                        ));
+                    }
+                    let expected = func_ct(vec![it, elem], it);
+                    let (fc, ft) = self.emit_expr(&args[2])?;
+                    if ft != expected {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type {}, found {}",
+                            line_no,
+                            label,
+                            expected.name(),
+                            ft.name()
+                        ));
+                    }
+                    let src = self.fresh("rsrc");
+                    let fvar = self.fresh("rfn");
+                    let acc = self.fresh("racc");
+                    let i = self.fresh("ri");
+                    let av = self.fresh("rav");
+                    let rv = self.fresh("rrv");
+                    let code = format!(
+                        "({{ RamArr* {src} = {ac}; {} {acc} = {ic}; RamClosure* {fvar} = {fc}; for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[2]; {av}[0] = {}; {av}[1] = {src}->data[{i}]; uint64_t {rv} = ram_closure_call({fvar}, 2, {av}); {acc} = {}; }} {acc}; }})",
+                        it.c_name(),
+                        store_u64(it, &acc),
+                        decode_u64(it, &rv)
+                    );
+                    return Ok((code, it));
+                }
+                let (fc, ft) = self.emit_expr(&args[1])?;
+                if canon == "filter" {
+                    let expected = func_ct(vec![elem], CType::Bool);
+                    if ft != expected {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type {}, found {}",
+                            line_no,
+                            label,
+                            expected.name(),
+                            ft.name()
+                        ));
+                    }
+                    let src = self.fresh("fsrc");
+                    let fvar = self.fresh("ffn");
+                    let out = self.fresh("fout");
+                    let i = self.fresh("fi");
+                    let av = self.fresh("fav");
+                    let code = format!(
+                        "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; RamArr* {out} = ram_arr_new({src}->len); for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[1]; {av}[0] = {src}->data[{i}]; if (ram_closure_call({fvar}, 1, {av})) ram_arr_push({out}, {av}[0]); }} {out}; }})"
+                    );
+                    return Ok((code, at));
+                }
+                let (fps, fret) = match ft {
+                    CType::Func(ps, r) => (ps, *r),
+                    other => {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type fn({}) -> ?, found {}",
+                            line_no,
+                            label,
+                            elem.name(),
+                            other.name()
+                        ))
+                    }
+                };
+                if fps.len() != 1 || fps[0] != elem {
+                    return Err(format!(
+                        "{}: `{}` expects a callback of type fn({}) -> ?, found {}",
+                        line_no,
+                        label,
+                        elem.name(),
+                        ft.name()
+                    ));
+                }
+                if fret == CType::Unit {
+                    return Err(format!(
+                        "{}: `{}` callback cannot return Unit",
+                        line_no, label
+                    ));
+                }
+                let out_ty = CType::from_elem(fret).ok_or_else(|| {
+                    format!(
+                        "{}: `{}` callback return type {} cannot be stored in an array",
+                        line_no,
+                        label,
+                        fret.name()
+                    )
+                })?;
+                let src = self.fresh("msrc");
+                let fvar = self.fresh("mfn");
+                let out = self.fresh("mout");
+                let i = self.fresh("mi");
+                let av = self.fresh("mav");
+                let code = format!(
+                    "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; RamArr* {out} = ram_arr_new({src}->len); for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[1]; {av}[0] = {src}->data[{i}]; ram_arr_push({out}, ram_closure_call({fvar}, 1, {av})); }} {out}; }})"
+                );
+                Ok((code, out_ty))
+            }
+            "print" | "println" => {
+                let mut s = String::from("({ ");
+                for a in args {
+                    let (c, t) = self.emit_expr(a)?;
+                    let pc = self.print_code(t, &c);
+                    s.push_str(&pc);
+                    s.push(' ');
+                }
+                if canon == "println" {
+                    s.push_str("printf(\"\\n\"); ");
+                }
+                s.push_str("(void)0; })");
+                Ok((s, CType::Unit))
+            }
+            "len" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `len`/`maap` expects 1 argument, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t == CType::Str {
+                    Ok((format!("ram_str_len({})", c), CType::Int))
+                } else if t.elem().is_some() {
+                    let tmp = self.fresh("len");
+                    Ok((
+                        format!("({{ RamArr* {} = {}; (int64_t)({}->len); }})", tmp, c, tmp),
+                        CType::Int,
+                    ))
+                } else if let CType::Map(_) = t {
+                    let tmp = self.fresh("len");
+                    Ok((
+                        format!("({{ RamMap* {} = {}; (int64_t)({}->len); }})", tmp, c, tmp),
+                        CType::Int,
+                    ))
+                } else {
+                    Err(format!(
+                        "{}: `len`/`maap` expects a Str/vakya, an array or a Map, found {}",
+                        line_no,
+                        t.name()
+                    ))
+                }
+            }
+            "abs" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `abs`/`shuddha` expects 1 argument, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                match t {
+                    CType::Int | CType::Float => {
+                        let tmp = self.fresh("abs");
+                        Ok((
+                            format!(
+                                "({{ {} {} = {}; {} < 0 ? -{} : {}; }})",
+                                t.c_name(),
+                                tmp,
+                                c,
+                                tmp,
+                                tmp,
+                                tmp
+                            ),
+                            t,
+                        ))
+                    }
+                    other => Err(format!(
+                        "{}: `abs`/`shuddha` expects a number, found {}",
+                        line_no,
+                        other.name()
+                    )),
+                }
+            }
+            "sqrt" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `sqrt`/`vargamula` expects 1 argument, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                match t {
+                    CType::Int | CType::Float => {
+                        Ok((format!("sqrt((double)({}))", c), CType::Float))
+                    }
+                    other => Err(format!(
+                        "{}: `sqrt`/`vargamula` expects a number, found {}",
+                        line_no,
+                        other.name()
+                    )),
+                }
+            }
+            "push" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `push`/`yojay` expects 2 arguments (array, value), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (var_name, elem) = self.mutable_array_var(&args[0], "push/yojay", line_no)?;
+                let (vc, vt) = self.emit_expr(&args[1])?;
+                if vt != elem {
+                    return Err(format!(
+                        "{}: cannot push {} into array of {}",
+                        line_no,
+                        vt.name(),
+                        elem.name()
+                    ));
+                }
+                let atmp = self.fresh("arr");
+                let vtmp = self.fresh("val");
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; {} {} = {}; ram_arr_push({}, {}); (void)0; }})",
+                        atmp,
+                        c_var(&var_name),
+                        elem.c_name(),
+                        vtmp,
+                        vc,
+                        atmp,
+                        store_u64(elem, &vtmp)
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "pop" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `pop`/`apanay` expects 1 argument (array), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (var_name, elem) = self.mutable_array_var(&args[0], "pop/apanay", line_no)?;
+                let atmp = self.fresh("arr");
+                let vtmp = self.fresh("val");
+                let popped = format!("ram_arr_pop({})", atmp);
+                let convert = decode_u64(elem, &popped);
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; {} {} = {}; {}; }})",
+                        atmp,
+                        c_var(&var_name),
+                        elem.c_name(),
+                        vtmp,
+                        convert,
+                        vtmp
+                    ),
+                    elem,
+                ))
+            }
+            "args" => {
+                if !args.is_empty() {
+                    return Err(format!(
+                        "{}: `args`/`yukti` expects 0 arguments, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let atmp = self.fresh("args");
+                let itmp = self.fresh("ai");
+                let raw = format!("ram_argv[{}]", itmp);
+                let stored = store_u64(CType::Str, &raw);
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = ram_arr_new((int64_t)(ram_argc - 1)); for (int64_t {} = 1; {} < (int64_t)ram_argc; {}++) {{ ram_arr_push({}, {}); }} {}; }})",
+                        atmp, itmp, itmp, itmp, atmp, stored, atmp
+                    ),
+                    CType::ArrStr,
+                ))
+            }
+            "read_line" => {
+                if !args.is_empty() {
+                    return Err(format!(
+                        "{}: `read_line`/`patha_pankti` expects 0 arguments, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                Ok(("ram_read_line()".to_string(), CType::Str))
+            }
+            "read_file" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `read_file`/`patha_patra` expects 1 argument (path), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `read_file`/`patha_patra` expects a Str path, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                Ok((format!("ram_read_file({})", c), CType::Str))
+            }
+            "write_file" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `write_file`/`likh_patra` expects 2 arguments (path, text), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (pc, pt) = self.emit_expr(&args[0])?;
+                let (tc, tt) = self.emit_expr(&args[1])?;
+                if pt != CType::Str {
+                    return Err(format!(
+                        "{}: `write_file`/`likh_patra` expects a Str path, found {}",
+                        line_no,
+                        pt.name()
+                    ));
+                }
+                if tt != CType::Str {
+                    return Err(format!(
+                        "{}: `write_file`/`likh_patra` expects Str text, found {}",
+                        line_no,
+                        tt.name()
+                    ));
+                }
+                let ptmp = self.fresh("p");
+                let ttmp = self.fresh("t");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; ram_write_file({}, {}); (void)0; }})",
+                        ptmp, pc, ttmp, tc, ptmp, ttmp
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "to_str" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `to_str`/`vakya_kuru` expects 1 argument, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                match t {
+                    CType::Int => Ok((format!("ram_i2s({})", c), CType::Str)),
+                    CType::Float => Ok((format!("ram_d2s({})", c), CType::Str)),
+                    CType::Str => Ok((c, CType::Str)),
+                    CType::Bool => {
+                        let tmp = self.fresh("b");
+                        Ok((
+                            format!(
+                                "({{ bool {} = {}; {} ? \"true\" : \"false\"; }})",
+                                tmp, c, tmp
+                            ),
+                            CType::Str,
+                        ))
+                    }
+                    other => Err(format!(
+                        "{}: `to_str`/`vakya_kuru` expects Int, Float, Bool or Str, found {}",
+                        line_no,
+                        other.name()
+                    )),
+                }
+            }
+            "to_int" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `to_int`/`purnanka_kuru` expects 1 argument, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `to_int`/`purnanka_kuru` expects a Str, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                Ok((format!("ram_s2i({})", c), CType::Int))
+            }
+            "to_float" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `to_float`/`dashamsha_kuru` expects 1 argument, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `to_float`/`dashamsha_kuru` expects a Str, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                Ok((format!("ram_s2f({})", c), CType::Float))
+            }
+            "exit" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `exit`/`nirgama` expects 1 argument (code), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Int {
+                    return Err(format!(
+                        "{}: `exit`/`nirgama` expects an Int code, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("code");
+                Ok((
+                    format!(
+                        "({{ int64_t {} = {}; exit((int){}); (void)0; }})",
+                        tmp, c, tmp
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "split" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `split`/`vibhaj` expects 2 arguments (string, separator), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (sc, st) = self.emit_expr(&args[0])?;
+                let (pc, pt) = self.emit_expr(&args[1])?;
+                if st != CType::Str {
+                    return Err(format!(
+                        "{}: `split`/`vibhaj` expects a Str, found {}",
+                        line_no,
+                        st.name()
+                    ));
+                }
+                if pt != CType::Str {
+                    return Err(format!(
+                        "{}: `split`/`vibhaj` expects a Str separator, found {}",
+                        line_no,
+                        pt.name()
+                    ));
+                }
+                let stmp = self.fresh("s");
+                let septmp = self.fresh("sep");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; ram_str_split({}, {}); }})",
+                        stmp, sc, septmp, pc, stmp, septmp
+                    ),
+                    CType::ArrStr,
+                ))
+            }
+            "join" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `join`/`sanyojay` expects 2 arguments (array of Str, separator), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (sc, st) = self.emit_expr(&args[1])?;
+                if at != CType::ArrStr {
+                    return Err(format!(
+                        "{}: `join`/`sanyojay` expects an array of Str, found {}",
+                        line_no,
+                        at.name()
+                    ));
+                }
+                if st != CType::Str {
+                    return Err(format!(
+                        "{}: `join`/`sanyojay` expects a Str separator, found {}",
+                        line_no,
+                        st.name()
+                    ));
+                }
+                let atmp = self.fresh("arr");
+                let septmp = self.fresh("sep");
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; const char* {} = {}; ram_str_join({}, {}); }})",
+                        atmp, ac, septmp, sc, atmp, septmp
+                    ),
+                    CType::Str,
+                ))
+            }
+            "trim" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `trim`/`shodhay` expects 1 argument (string), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `trim`/`shodhay` expects a Str, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                Ok((format!("ram_str_trim({})", c), CType::Str))
+            }
+            "trim_start" | "trim_end" => {
+                let (label, helper) = if canon == "trim_start" {
+                    ("`trim_start`/`adi_shodhay`", "ram_str_trim_start")
+                } else {
+                    ("`trim_end`/`anta_shodhay`", "ram_str_trim_end")
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (string), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                Ok((format!("{}({})", helper, c), CType::Str))
+            }
+            "repeat" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `repeat`/`punaravritti` expects 2 arguments (string, count), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (sc, st) = self.emit_expr(&args[0])?;
+                let (nc, nt) = self.emit_expr(&args[1])?;
+                if st != CType::Str {
+                    return Err(format!(
+                        "{}: `repeat`/`punaravritti` expects a Str, found {}",
+                        line_no,
+                        st.name()
+                    ));
+                }
+                if nt != CType::Int {
+                    return Err(format!(
+                        "{}: `repeat`/`punaravritti` expects an Int count, found {}",
+                        line_no,
+                        nt.name()
+                    ));
+                }
+                let stmp = self.fresh("s");
+                let ntmp = self.fresh("n");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; int64_t {} = {}; ram_str_repeat({}, {}); }})",
+                        stmp, sc, ntmp, nc, stmp, ntmp
+                    ),
+                    CType::Str,
+                ))
+            }
+            "contains" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `contains`/`antargata` expects 2 arguments (string and substring, or array and element), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (bc, bt) = self.emit_expr(&args[1])?;
+                if at == CType::Str {
+                    if bt != CType::Str {
+                        return Err(format!(
+                            "{}: `contains`/`antargata` expects Str arguments, found {}",
+                            line_no,
+                            bt.name()
+                        ));
+                    }
+                    let atmp = self.fresh("a");
+                    let btmp = self.fresh("b");
+                    return Ok((
+                        format!(
+                            "({{ const char* {} = {}; const char* {} = {}; ram_str_contains({}, {}); }})",
+                            atmp, ac, btmp, bc, atmp, btmp
+                        ),
+                        CType::Bool,
+                    ));
+                }
+                if let Some(elem) = at.elem() {
+                    if bt != elem {
+                        return Err(format!(
+                            "{}: `contains`/`antargata` expects an element of type {} for this array, found {}",
+                            line_no,
+                            elem.name(),
+                            bt.name()
+                        ));
+                    }
+                    let atmp = self.fresh("a");
+                    let btmp = self.fresh("b");
+                    let itmp = self.fresh("i");
+                    let idx = self.fresh("idx");
+                    let vtmp = self.fresh("v");
+                    let load = load_from(elem, &atmp, &itmp);
+                    let cmp = self.eq_code(elem, &vtmp, &btmp);
+                    let search = format!(
+                        "({{ RamArr* {atmp} = {ac}; {} {btmp} = {bc}; int64_t {idx} = -1; for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ {} {vtmp} = {}; if ({cmp}) {{ {idx} = {itmp}; break; }} }} {idx}; }})",
+                        elem.c_name(),
+                        elem.c_name(),
+                        load
+                    );
+                    return Ok((format!("(({}) >= 0)", search), CType::Bool));
+                }
+                Err(format!(
+                    "{}: `contains`/`antargata` expects a Str or an array as its first argument, found {}",
+                    line_no,
+                    at.name()
+                ))
+            }
+            "replace" => {
+                if args.len() != 3 {
+                    return Err(format!(
+                        "{}: `replace`/`parivartay` expects 3 arguments (string, old, new), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (sc, st) = self.emit_expr(&args[0])?;
+                let (oc, ot) = self.emit_expr(&args[1])?;
+                let (nc, nt) = self.emit_expr(&args[2])?;
+                if st != CType::Str {
+                    return Err(format!(
+                        "{}: `replace`/`parivartay` expects a Str, found {}",
+                        line_no,
+                        st.name()
+                    ));
+                }
+                if ot != CType::Str {
+                    return Err(format!(
+                        "{}: `replace`/`parivartay` expects a Str to replace, found {}",
+                        line_no,
+                        ot.name()
+                    ));
+                }
+                if nt != CType::Str {
+                    return Err(format!(
+                        "{}: `replace`/`parivartay` expects a replacement Str, found {}",
+                        line_no,
+                        nt.name()
+                    ));
+                }
+                let stmp = self.fresh("s");
+                let otmp = self.fresh("old");
+                let ntmp = self.fresh("neu");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; const char* {} = {}; ram_str_replace({}, {}, {}); }})",
+                        stmp, sc, otmp, oc, ntmp, nc, stmp, otmp, ntmp
+                    ),
+                    CType::Str,
+                ))
+            }
+            "index_of" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `index_of`/`suchi` expects 2 arguments (string and substring, or array and element), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (bc, bt) = self.emit_expr(&args[1])?;
+                if at == CType::Str {
+                    if bt != CType::Str {
+                        return Err(format!(
+                            "{}: `index_of`/`suchi` expects Str arguments, found {}",
+                            line_no,
+                            bt.name()
+                        ));
+                    }
+                    let atmp = self.fresh("a");
+                    let btmp = self.fresh("b");
+                    return Ok((
+                        format!(
+                            "({{ const char* {} = {}; const char* {} = {}; ram_str_index_of({}, {}); }})",
+                            atmp, ac, btmp, bc, atmp, btmp
+                        ),
+                        CType::Int,
+                    ));
+                }
+                if let Some(elem) = at.elem() {
+                    if bt != elem {
+                        return Err(format!(
+                            "{}: `index_of`/`suchi` expects an element of type {} for this array, found {}",
+                            line_no,
+                            elem.name(),
+                            bt.name()
+                        ));
+                    }
+                    let atmp = self.fresh("a");
+                    let btmp = self.fresh("b");
+                    let itmp = self.fresh("i");
+                    let idx = self.fresh("idx");
+                    let vtmp = self.fresh("v");
+                    let load = load_from(elem, &atmp, &itmp);
+                    let cmp = self.eq_code(elem, &vtmp, &btmp);
+                    let search = format!(
+                        "({{ RamArr* {atmp} = {ac}; {} {btmp} = {bc}; int64_t {idx} = -1; for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ {} {vtmp} = {}; if ({cmp}) {{ {idx} = {itmp}; break; }} }} {idx}; }})",
+                        elem.c_name(),
+                        elem.c_name(),
+                        load
+                    );
+                    return Ok((search, CType::Int));
+                }
+                Err(format!(
+                    "{}: `index_of`/`suchi` expects a Str or an array as its first argument, found {}",
+                    line_no,
+                    at.name()
+                ))
+            }
+            "fmt" => {
+                if args.is_empty() {
+                    return Err(format!(
+                        "{}: `fmt`/`samskara` expects at least 1 argument (template), got 0",
+                        line_no
+                    ));
+                }
+                let (tc, tt) = self.emit_expr(&args[0])?;
+                if tt != CType::Str {
+                    return Err(format!(
+                        "{}: `fmt`/`samskara` expects a Str template, found {}",
+                        line_no,
+                        tt.name()
+                    ));
+                }
+                let ttmp = self.fresh("tmpl");
+                let mut setup = format!("const char* {} = {}; ", ttmp, tc);
+                let mut names = Vec::new();
+                for a in &args[1..] {
+                    let (c, t) = self.emit_expr(a)?;
+                    let p = self.fresh("fp");
+                    match t {
+                        CType::Int => {
+                            setup.push_str(&format!("const char* {} = ram_i2s({}); ", p, c))
+                        }
+                        CType::Float => {
+                            setup.push_str(&format!("const char* {} = ram_d2s({}); ", p, c))
+                        }
+                        CType::Str => setup.push_str(&format!("const char* {} = {}; ", p, c)),
+                        CType::Bool => {
+                            let bt = self.fresh("fb");
+                            setup.push_str(&format!(
+                                "bool {} = {}; const char* {} = {} ? \"true\" : \"false\"; ",
+                                bt, c, p, bt
+                            ));
+                        }
+                        other => {
+                            return Err(format!(
+                            "{}: `fmt`/`samskara` expects Int, Float, Bool or Str values, found {}",
+                            line_no,
+                            other.name()
+                        ))
+                        }
+                    }
+                    names.push(p);
+                }
+                let n = names.len();
+                let parts_expr = if n == 0 {
+                    "(const char**)0".to_string()
+                } else {
+                    format!("(const char*[]){{{}}}", names.join(", "))
+                };
+                Ok((
+                    format!("({{ {}ram_fmt({}, {}, {}); }})", setup, ttmp, n, parts_expr),
+                    CType::Str,
+                ))
+            }
+            "starts_with" | "ends_with" => {
+                let (label, helper) = if canon == "starts_with" {
+                    ("`starts_with`/`purvapada`", "ram_str_starts_with")
+                } else {
+                    ("`ends_with`/`uttarapada`", "ram_str_ends_with")
+                };
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: {} expects 2 arguments (string, {}), got {}",
+                        line_no,
+                        label,
+                        if canon == "starts_with" {
+                            "prefix"
+                        } else {
+                            "suffix"
+                        },
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (bc, bt) = self.emit_expr(&args[1])?;
+                if at != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects Str arguments, found {}",
+                        line_no,
+                        label,
+                        at.name()
+                    ));
+                }
+                if bt != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects Str arguments, found {}",
+                        line_no,
+                        label,
+                        bt.name()
+                    ));
+                }
+                let atmp = self.fresh("a");
+                let btmp = self.fresh("b");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; {}({}, {}); }})",
+                        atmp, ac, btmp, bc, helper, atmp, btmp
+                    ),
+                    CType::Bool,
+                ))
+            }
+            "file_exists" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `file_exists`/`patra_asti` expects 1 argument (path), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `file_exists`/`patra_asti` expects a Str path, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let p = self.fresh("p");
+                Ok((
+                    format!("({{ const char* {} = {}; ram_file_exists({}); }})", p, c, p),
+                    CType::Bool,
+                ))
+            }
+            "append_file" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `append_file`/`sanyojay_patra` expects 2 arguments (path, text), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (pc, pt) = self.emit_expr(&args[0])?;
+                let (tc, tt) = self.emit_expr(&args[1])?;
+                if pt != CType::Str {
+                    return Err(format!(
+                        "{}: `append_file`/`sanyojay_patra` expects a Str path, found {}",
+                        line_no,
+                        pt.name()
+                    ));
+                }
+                if tt != CType::Str {
+                    return Err(format!(
+                        "{}: `append_file`/`sanyojay_patra` expects Str text, found {}",
+                        line_no,
+                        tt.name()
+                    ));
+                }
+                let ptmp = self.fresh("p");
+                let ttmp = self.fresh("t");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; const char* {} = {}; ram_append_file({}, {}); (void)0; }})",
+                        ptmp, pc, ttmp, tc, ptmp, ttmp
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "remove_file" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `remove_file`/`apanay_patra` expects 1 argument (path), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `remove_file`/`apanay_patra` expects a Str path, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let p = self.fresh("p");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; ram_remove_file({}); (void)0; }})",
+                        p, c, p
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "floor" | "ceil" | "round" => {
+                let (label, helper) = match canon {
+                    "floor" => ("`floor`/`bhumi`", "floor"),
+                    "ceil" => ("`ceil`/`vitana`", "ceil"),
+                    _ => ("`round`/`vritta`", "round"),
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (Float), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Float {
+                    return Err(format!(
+                        "{}: {} expects a Float, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("x");
+                Ok((
+                    format!(
+                        "({{ double {} = {}; (int64_t){}({}); }})",
+                        tmp, c, helper, tmp
+                    ),
+                    CType::Int,
+                ))
+            }
+            "min" | "max" => {
+                let (label, is_min) = if canon == "min" {
+                    ("`min`/`nyunatama`", true)
+                } else {
+                    ("`max`/`adhikatama`", false)
+                };
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: {} expects 2 arguments (Int or Float), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let (bc, bt) = self.emit_expr(&args[1])?;
+                if !matches!(at, CType::Int | CType::Float) {
+                    return Err(format!(
+                        "{}: {} expects Int or Float values, found {}",
+                        line_no,
+                        label,
+                        at.name()
+                    ));
+                }
+                if !matches!(bt, CType::Int | CType::Float) {
+                    return Err(format!(
+                        "{}: {} expects Int or Float values, found {}",
+                        line_no,
+                        label,
+                        bt.name()
+                    ));
+                }
+                let atmp = self.fresh("a");
+                let btmp = self.fresh("b");
+                let cmp = if is_min { "<" } else { ">" };
+                if at == CType::Int && bt == CType::Int {
+                    Ok((
+                        format!(
+                            "({{ int64_t {} = {}; int64_t {} = {}; {} {} {} ? {} : {}; }})",
+                            atmp, ac, btmp, bc, atmp, cmp, btmp, atmp, btmp
+                        ),
+                        CType::Int,
+                    ))
+                } else {
+                    let conv_a = if at == CType::Int {
+                        format!("(double)({})", ac)
+                    } else {
+                        ac
+                    };
+                    let conv_b = if bt == CType::Int {
+                        format!("(double)({})", bc)
+                    } else {
+                        bc
+                    };
+                    Ok((
+                        format!(
+                            "({{ double {} = {}; double {} = {}; {} {} {} ? {} : {}; }})",
+                            atmp, conv_a, btmp, conv_b, atmp, cmp, btmp, atmp, btmp
+                        ),
+                        CType::Float,
+                    ))
+                }
+            }
+            "sort" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `sort`/`kramay` expects 1 argument (array), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                let kind = match t {
+                    CType::ArrInt => 0,
+                    CType::ArrFloat => 1,
+                    CType::ArrStr => 2,
+                    CType::ArrBool
+                    | CType::ArrStruct(_)
+                    | CType::ArrEnum(_)
+                    | CType::ArrNested(_) => {
+                        return Err(format!(
+                            "{}: `sort`/`kramay` expects an array of Int, Float or Str, found {}",
+                            line_no,
+                            t.name()
+                        ))
+                    }
+                    other => {
+                        return Err(format!(
+                            "{}: `sort`/`kramay` expects an array, found {}",
+                            line_no,
+                            other.name()
+                        ))
+                    }
+                };
+                let tmp = self.fresh("arr");
+                Ok((
+                    format!(
+                        "({{ RamArr* {} = {}; ram_arr_sort({}, {}); }})",
+                        tmp, c, tmp, kind
+                    ),
+                    t,
+                ))
+            }
+            "reverse" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `reverse`/`viparyay` expects 1 argument (array), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if !matches!(
+                    t,
+                    CType::ArrInt
+                        | CType::ArrFloat
+                        | CType::ArrBool
+                        | CType::ArrStr
+                        | CType::ArrStruct(_)
+                        | CType::ArrEnum(_)
+                        | CType::ArrNested(_)
+                ) {
+                    return Err(format!(
+                        "{}: `reverse`/`viparyay` expects an array, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("arr");
+                Ok((
+                    format!("({{ RamArr* {} = {}; ram_arr_reverse({}); }})", tmp, c, tmp),
+                    t,
+                ))
+            }
+            "is_int" | "is_float" => {
+                let (label, helper) = if canon == "is_int" {
+                    ("`is_int`/`purnanka_asti`", "ram_is_i")
+                } else {
+                    ("`is_float`/`dashamsha_asti`", "ram_is_f")
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (string), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("s");
+                Ok((
+                    format!("({{ const char* {} = {}; {}({}); }})", tmp, c, helper, tmp),
+                    CType::Bool,
+                ))
+            }
+            "read_all" => {
+                if !args.is_empty() {
+                    return Err(format!(
+                        "{}: `read_all`/`patha_sarvam` expects 0 arguments, got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                Ok(("ram_read_all()".to_string(), CType::Str))
+            }
+            "read_lines" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `read_lines`/`patha_panktayah` expects 1 argument (path), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: `read_lines`/`patha_panktayah` expects a Str path, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("p");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; ram_read_lines({}); }})",
+                        tmp, c, tmp
+                    ),
+                    CType::ArrStr,
+                ))
+            }
+            "write_lines" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `write_lines`/`likh_panktayah` expects 2 arguments (path, lines), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (pc, pt) = self.emit_expr(&args[0])?;
+                let (lc, lt) = self.emit_expr(&args[1])?;
+                if pt != CType::Str {
+                    return Err(format!(
+                        "{}: `write_lines`/`likh_panktayah` expects a Str path, found {}",
+                        line_no,
+                        pt.name()
+                    ));
+                }
+                if lt != CType::ArrStr {
+                    return Err(format!(
+                        "{}: `write_lines`/`likh_panktayah` expects a [Str] array of lines, found {}",
+                        line_no,
+                        lt.name()
+                    ));
+                }
+                let ptmp = self.fresh("p");
+                let ltmp = self.fresh("ls");
+                Ok((
+                    format!(
+                        "({{ const char* {} = {}; RamArr* {} = {}; ram_write_lines({}, {}); (void)0; }})",
+                        ptmp, pc, ltmp, lc, ptmp, ltmp
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "to_upper" | "to_lower" => {
+                let (label, helper) = if canon == "to_upper" {
+                    ("`to_upper`/`maha_akshara`", "ram_ascii_upper")
+                } else {
+                    ("`to_lower`/`laghu_akshara`", "ram_ascii_lower")
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (string), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("s");
+                Ok((
+                    format!("({{ const char* {} = {}; {}({}); }})", tmp, c, helper, tmp),
+                    CType::Str,
+                ))
+            }
+            "env" | "env_exists" => {
+                let (label, helper) = if canon == "env" {
+                    ("`env`/`paryavarana`", "ram_env")
+                } else {
+                    ("`env_exists`/`paryavarana_asti`", "ram_env_exists")
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (name), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str name, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("n");
+                let ret = if canon == "env" {
+                    CType::Str
+                } else {
+                    CType::Bool
+                };
+                Ok((
+                    format!("({{ const char* {} = {}; {}({}); }})", tmp, c, helper, tmp),
+                    ret,
+                ))
+            }
+            "map_set" => {
+                if args.len() != 3 {
+                    return Err(format!(
+                        "{}: `map_set` expects 3 arguments (map, key, value), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (var, inner) = self.mutable_map_var(&args[0], "map_set", line_no)?;
+                let (kc, kt) = self.emit_expr(&args[1])?;
+                if kt != CType::Str {
+                    return Err(format!(
+                        "{}: `map_set` key must be Str, found {}",
+                        line_no,
+                        kt.name()
+                    ));
+                }
+                let (vc, vt) = self.emit_expr_expected(&args[2], Some(inner))?;
+                if vt != inner {
+                    return Err(format!(
+                        "{}: `map_set` expects a value of type {}, found {}",
+                        line_no,
+                        inner.name(),
+                        vt.name()
+                    ));
+                }
+                let mtmp = self.fresh("m");
+                let ktmp = self.fresh("k");
+                let vtmp = self.fresh("v");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; const char* {} = {}; {} {} = {}; ram_map_set({}, {}, {}); (void)0; }})",
+                        mtmp,
+                        c_var(&var),
+                        ktmp,
+                        kc,
+                        inner.c_name(),
+                        vtmp,
+                        vc,
+                        mtmp,
+                        ktmp,
+                        store_u64(inner, &vtmp)
+                    ),
+                    CType::Unit,
+                ))
+            }
+            "map_get" | "map_remove" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `{}` expects 2 arguments (map, key), got {}",
+                        line_no,
+                        canon,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                let inner = match mt {
+                    CType::Map(inner) => *inner,
+                    other => {
+                        return Err(format!(
+                            "{}: `{}` expects a Map, found {}",
+                            line_no,
+                            canon,
+                            other.name()
+                        ))
+                    }
+                };
+                let (kc, kt) = self.emit_expr(&args[1])?;
+                if kt != CType::Str {
+                    return Err(format!(
+                        "{}: `{}` key must be Str, found {}",
+                        line_no,
+                        canon,
+                        kt.name()
+                    ));
+                }
+                let lookup = if canon == "map_remove" {
+                    let (var, _) = self.mutable_map_var(&args[0], "map_remove", line_no)?;
+                    let _ = mc;
+                    format!("ram_map_remove({}, {{K}}, &{{RAW}})", c_var(&var))
+                } else {
+                    format!("ram_map_lookup({{M}}, {{K}}, &{{RAW}})")
+                };
+                let et = self.builtin_enum_ct("Option", &[inner]);
+                let etn = et.c_name();
+                let mtmp = self.fresh("m");
+                let ktmp = self.fresh("k");
+                let otmp = self.fresh("opt");
+                let raw = self.fresh("raw");
+                let call = if canon == "map_remove" {
+                    lookup.replace("{K}", &ktmp).replace("{RAW}", &raw)
+                } else {
+                    lookup
+                        .replace("{M}", &mtmp)
+                        .replace("{K}", &ktmp)
+                        .replace("{RAW}", &raw)
+                };
+                let m_init = if canon == "map_remove" {
+                    String::new()
+                } else {
+                    format!("RamMap* {} = {}; ", mtmp, mc)
+                };
+                Ok((
+                    format!(
+                        "({{ {}const char* {} = {}; {} {} = {{0}}; uint64_t {} = 0; if ({}) {{ {}.tag = 0; {}.p0 = {}; }} else {{ {}.tag = 1; }} {}; }})",
+                        m_init, ktmp, kc, etn, otmp, raw, call, otmp, otmp, raw, otmp, otmp
+                    ),
+                    et,
+                ))
+            }
+            "map_has" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `map_has` expects 2 arguments (map, key), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                if !matches!(mt, CType::Map(_)) {
+                    return Err(format!(
+                        "{}: `map_has` expects a Map, found {}",
+                        line_no,
+                        mt.name()
+                    ));
+                }
+                let (kc, kt) = self.emit_expr(&args[1])?;
+                if kt != CType::Str {
+                    return Err(format!(
+                        "{}: `map_has` key must be Str, found {}",
+                        line_no,
+                        kt.name()
+                    ));
+                }
+                let mtmp = self.fresh("m");
+                let ktmp = self.fresh("k");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; const char* {} = {}; ram_map_has({}, {}); }})",
+                        mtmp, mc, ktmp, kc, mtmp, ktmp
+                    ),
+                    CType::Bool,
+                ))
+            }
+            "map_keys" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `map_keys` expects 1 argument (map), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                if !matches!(mt, CType::Map(_)) {
+                    return Err(format!(
+                        "{}: `map_keys` expects a Map, found {}",
+                        line_no,
+                        mt.name()
+                    ));
+                }
+                let mtmp = self.fresh("m");
+                let atmp = self.fresh("a");
+                let itmp = self.fresh("i");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; RamArr* {} = ram_arr_new({}->len); for (int64_t {} = 0; {} < {}->len; {}++) {{ ram_arr_push({}, {}); }} {}; }})",
+                        mtmp,
+                        mc,
+                        atmp,
+                        mtmp,
+                        itmp,
+                        itmp,
+                        mtmp,
+                        itmp,
+                        atmp,
+                        store_u64(CType::Str, &format!("{}->data[{}].key", mtmp, itmp)),
+                        atmp
+                    ),
+                    CType::ArrStr,
+                ))
+            }
+            "map_values" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `map_values` expects 1 argument (map), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                let inner = match mt {
+                    CType::Map(inner) => *inner,
+                    other => {
+                        return Err(format!(
+                            "{}: `map_values` expects a Map, found {}",
+                            line_no,
+                            other.name()
+                        ))
+                    }
+                };
+                let at = CType::from_elem(inner).ok_or_else(|| {
+                    format!("{}: arrays of {} are not supported", line_no, inner.name())
+                })?;
+                let mtmp = self.fresh("m");
+                let atmp = self.fresh("a");
+                let itmp = self.fresh("i");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; RamArr* {} = ram_arr_new({}->len); for (int64_t {} = 0; {} < {}->len; {}++) {{ ram_arr_push({}, {}->data[{}].val); }} {}; }})",
+                        mtmp, mc, atmp, mtmp, itmp, itmp, mtmp, itmp, atmp, mtmp, itmp, atmp
+                    ),
+                    at,
+                ))
+            }
+            "map_clear" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `map_clear` expects 1 argument (map), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (var, _) = self.mutable_map_var(&args[0], "map_clear", line_no)?;
+                let mtmp = self.fresh("m");
+                Ok((
+                    format!(
+                        "({{ RamMap* {} = {}; ram_map_clear({}); (void)0; }})",
+                        mtmp,
+                        c_var(&var),
+                        mtmp
+                    ),
+                    CType::Unit,
+                ))
+            }
+            _ => Err(format!("{}: unknown builtin `{}`", line_no, canon)),
+        }
+    }
+}
