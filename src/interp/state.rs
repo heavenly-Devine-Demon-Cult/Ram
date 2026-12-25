@@ -240,6 +240,7 @@ impl<'a> Interp<'a> {
             name: f.name.clone(),
             is_pub: false,
             type_params: Vec::new(),
+            bounds: Vec::new(),
             params,
             ret: Some(ret),
             body: f.body.clone(),
@@ -350,5 +351,4 @@ impl<'a> Interp<'a> {
         }
         err(format!("{}: undefined variable `{}`", line, name))
     }
-
 }

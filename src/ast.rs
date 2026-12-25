@@ -109,9 +109,41 @@ pub struct FnDef {
     /// Whether this declaration is exported to other modules (`pub`/`prakasha`).
     pub is_pub: bool,
     pub type_params: Vec<String>,
+    /// Trait bounds on type parameters, e.g. `T: Show + Debug`.
+    pub bounds: Vec<(String, Vec<String>)>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub body: Vec<Stmt>,
+    pub line: usize,
+}
+
+/// One required method in a trait declaration.
+#[derive(Debug, Clone)]
+pub struct TraitMethodSig {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret: Option<Type>,
+    pub line: usize,
+}
+
+/// A named behavioural interface: `trait Show { fn show(self) -> Str }`.
+#[derive(Debug, Clone)]
+pub struct TraitDef {
+    pub name: String,
+    pub is_pub: bool,
+    pub methods: Vec<TraitMethodSig>,
+    pub line: usize,
+}
+
+/// An implementation of a trait for a concrete or generic type:
+/// `impl Show for Point { fn show(self) -> Str { ... } }`.
+#[derive(Debug, Clone)]
+pub struct ImplDef {
+    pub trait_name: String,
+    pub type_params: Vec<String>,
+    pub bounds: Vec<(String, Vec<String>)>,
+    pub target: Type,
+    pub methods: Vec<FnDef>,
     pub line: usize,
 }
 
@@ -160,6 +192,8 @@ pub enum Stmt {
     Fn(FnDef),
     StructDef(StructDef),
     EnumDef(EnumDef),
+    TraitDef(TraitDef),
+    ImplDef(ImplDef),
     /// `import "path.ram"` / `agama "path.ram"`, optionally `as alias`.
     /// Resolved by the file loader; only valid at the top level.
     Import {
@@ -322,6 +356,21 @@ pub enum Expr {
     Call {
         name: String,
         type_args: Vec<Type>,
+        args: Vec<Expr>,
+        line: usize,
+    },
+    /// Method call `receiver.method(args...)`. The method may be a function
+    /// field or a statically dispatched trait implementation.
+    MethodCall {
+        receiver: Box<Expr>,
+        method: String,
+        args: Vec<Expr>,
+        line: usize,
+    },
+    /// Explicit trait-qualified call `Trait.method(receiver, args...)`.
+    TraitCall {
+        trait_name: String,
+        method: String,
         args: Vec<Expr>,
         line: usize,
     },
@@ -764,6 +813,28 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
             args: args.iter().map(|x| subst_expr(x, map)).collect(),
             line: *line,
         },
+        Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            line,
+        } => Expr::MethodCall {
+            receiver: Box::new(subst_expr(receiver, map)),
+            method: method.clone(),
+            args: args.iter().map(|x| subst_expr(x, map)).collect(),
+            line: *line,
+        },
+        Expr::TraitCall {
+            trait_name,
+            method,
+            args,
+            line,
+        } => Expr::TraitCall {
+            trait_name: trait_name.clone(),
+            method: method.clone(),
+            args: args.iter().map(|x| subst_expr(x, map)).collect(),
+            line: *line,
+        },
         Expr::CallValue { callee, args, line } => Expr::CallValue {
             callee: Box::new(subst_expr(callee, map)),
             args: args.iter().map(|x| subst_expr(x, map)).collect(),
@@ -949,6 +1020,7 @@ pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
         name: f.name.clone(),
         is_pub: f.is_pub,
         type_params: Vec::new(),
+        bounds: Vec::new(),
         params: f
             .params
             .iter()
@@ -960,5 +1032,230 @@ pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
         ret: f.ret.as_ref().map(|t| subst_type(t, map)),
         body: subst_stmts(&f.body, map),
         line: f.line,
+    }
+}
+
+/// Rewrite `receiver.method(...)` calls inside a generic function so that a
+/// receiver whose declared type is a bounded type parameter prefers the bound
+/// trait. This keeps method calls unambiguous when several traits declare the
+/// same method name.
+pub fn prefer_bound_method_calls(f: &FnDef, traits: &HashMap<String, TraitDef>) -> FnDef {
+    if f.bounds.is_empty() {
+        return f.clone();
+    }
+    let mut scopes: Vec<HashMap<String, Type>> = vec![HashMap::new()];
+    for p in &f.params {
+        if let Some(t) = &p.ty {
+            scopes.last_mut().unwrap().insert(p.name.clone(), t.clone());
+        }
+    }
+    let mut out = f.clone();
+    for st in &mut out.body {
+        rewrite_bound_stmt(st, &mut scopes, &f.bounds, traits);
+    }
+    out
+}
+
+fn bound_trait_for_method(
+    ty: &Type,
+    method: &str,
+    bounds: &[(String, Vec<String>)],
+    traits: &HashMap<String, TraitDef>,
+) -> Option<String> {
+    let Type::Param(param) = ty else { return None };
+    let mut found: Option<String> = None;
+    for (p, names) in bounds {
+        if p != param {
+            continue;
+        }
+        for n in names {
+            if let Some(td) = traits.get(n) {
+                if td.methods.iter().any(|m| m.name == method) {
+                    if let Some(prev) = &found {
+                        if prev != n {
+                            // Ambiguous bounds are left to normal resolution.
+                            return None;
+                        }
+                    } else {
+                        found = Some(n.clone());
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn rewrite_bound_expr(
+    e: &mut Expr,
+    scopes: &mut Vec<HashMap<String, Type>>,
+    bounds: &[(String, Vec<String>)],
+    traits: &HashMap<String, TraitDef>,
+) {
+    match e {
+        Expr::Array(xs) | Expr::Tuple(xs) => {
+            for x in xs {
+                rewrite_bound_expr(x, scopes, bounds, traits);
+            }
+        }
+        Expr::StructLit { fields, .. } => {
+            for (_, x) in fields {
+                rewrite_bound_expr(x, scopes, bounds, traits);
+            }
+        }
+        Expr::EnumInit { args, .. }
+        | Expr::Call { args, .. }
+        | Expr::TraitCall { args, .. }
+        | Expr::CallValue { args, .. } => {
+            for x in args {
+                rewrite_bound_expr(x, scopes, bounds, traits);
+            }
+        }
+        Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            line,
+        } => {
+            rewrite_bound_expr(receiver, scopes, bounds, traits);
+            for x in args.iter_mut() {
+                rewrite_bound_expr(x, scopes, bounds, traits);
+            }
+            let ty = if let Expr::Ident { name, .. } = receiver.as_ref() {
+                scopes.iter().rev().find_map(|s| s.get(name)).cloned()
+            } else {
+                None
+            };
+            if let Some(ty) = ty {
+                if let Some(trait_name) = bound_trait_for_method(&ty, method, bounds, traits) {
+                    let mut call_args = vec![(**receiver).clone()];
+                    call_args.append(args);
+                    *e = Expr::TraitCall {
+                        trait_name,
+                        method: method.clone(),
+                        args: call_args,
+                        line: *line,
+                    };
+                }
+            }
+        }
+        Expr::Field { target, .. } => {
+            rewrite_bound_expr(target, scopes, bounds, traits);
+        }
+        Expr::TupleIndex { target, .. } | Expr::FieldAssign { value: target, .. } => {
+            rewrite_bound_expr(target, scopes, bounds, traits);
+        }
+        Expr::Try { expr, .. } | Expr::Unary { expr, .. } => {
+            rewrite_bound_expr(expr, scopes, bounds, traits);
+        }
+        Expr::Binary { lhs, rhs, .. } => {
+            rewrite_bound_expr(lhs, scopes, bounds, traits);
+            rewrite_bound_expr(rhs, scopes, bounds, traits);
+        }
+        Expr::Lambda { body, .. } => {
+            scopes.push(HashMap::new());
+            for st in body {
+                rewrite_bound_stmt(st, scopes, bounds, traits);
+            }
+            scopes.pop();
+        }
+        Expr::Index { target, index, .. } => {
+            rewrite_bound_expr(target, scopes, bounds, traits);
+            rewrite_bound_expr(index, scopes, bounds, traits);
+        }
+        Expr::Slice {
+            target, start, end, ..
+        } => {
+            rewrite_bound_expr(target, scopes, bounds, traits);
+            rewrite_bound_expr(start, scopes, bounds, traits);
+            rewrite_bound_expr(end, scopes, bounds, traits);
+        }
+        Expr::Match {
+            scrutinee, arms, ..
+        } => {
+            rewrite_bound_expr(scrutinee, scopes, bounds, traits);
+            for arm in arms {
+                scopes.push(HashMap::new());
+                if let Some((g, _)) = &mut arm.guard {
+                    rewrite_bound_expr(g, scopes, bounds, traits);
+                }
+                rewrite_bound_expr(&mut arm.body, scopes, bounds, traits);
+                scopes.pop();
+            }
+        }
+        Expr::If {
+            cond,
+            then_body,
+            else_branch,
+        } => {
+            rewrite_bound_expr(cond, scopes, bounds, traits);
+            scopes.push(HashMap::new());
+            for st in then_body {
+                rewrite_bound_stmt(st, scopes, bounds, traits);
+            }
+            scopes.pop();
+            if let Some(inner) = else_branch {
+                rewrite_bound_expr(inner, scopes, bounds, traits);
+            }
+        }
+        Expr::Block(stmts) => {
+            scopes.push(HashMap::new());
+            for st in stmts {
+                rewrite_bound_stmt(st, scopes, bounds, traits);
+            }
+            scopes.pop();
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_bound_stmt(
+    st: &mut Stmt,
+    scopes: &mut Vec<HashMap<String, Type>>,
+    bounds: &[(String, Vec<String>)],
+    traits: &HashMap<String, TraitDef>,
+) {
+    match st {
+        Stmt::Let {
+            name, ty, value, ..
+        } => {
+            rewrite_bound_expr(value, scopes, bounds, traits);
+            if let Some(t) = ty {
+                scopes.last_mut().unwrap().insert(name.clone(), t.clone());
+            }
+        }
+        Stmt::LetPat { value, .. } => rewrite_bound_expr(value, scopes, bounds, traits),
+        Stmt::Expr { expr, .. } => rewrite_bound_expr(expr, scopes, bounds, traits),
+        Stmt::Return(Some(e)) => rewrite_bound_expr(e, scopes, bounds, traits),
+        Stmt::While { cond, body, .. } => {
+            rewrite_bound_expr(cond, scopes, bounds, traits);
+            scopes.push(HashMap::new());
+            for s in body {
+                rewrite_bound_stmt(s, scopes, bounds, traits);
+            }
+            scopes.pop();
+        }
+        Stmt::For { iter, body, .. } => {
+            match iter {
+                ForIter::Range { start, end } => {
+                    rewrite_bound_expr(start, scopes, bounds, traits);
+                    rewrite_bound_expr(end, scopes, bounds, traits);
+                }
+                ForIter::Array(e) => rewrite_bound_expr(e, scopes, bounds, traits),
+            }
+            scopes.push(HashMap::new());
+            for s in body {
+                rewrite_bound_stmt(s, scopes, bounds, traits);
+            }
+            scopes.pop();
+        }
+        Stmt::Block(body) => {
+            scopes.push(HashMap::new());
+            for s in body {
+                rewrite_bound_stmt(s, scopes, bounds, traits);
+            }
+            scopes.pop();
+        }
+        _ => {}
     }
 }

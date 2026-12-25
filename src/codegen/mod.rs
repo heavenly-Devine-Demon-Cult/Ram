@@ -8,17 +8,18 @@ use crate::ast::*;
 use crate::builtins;
 use crate::match_check::{check_match, pattern_line, FieldKind, VariantShape};
 
+mod calls;
 mod ctype;
-mod runtime;
+mod expr;
+mod functions;
 mod lower;
 mod program;
-mod functions;
+mod runtime;
 mod stmt;
-mod expr;
-mod calls;
+mod traits;
 
 pub(crate) use ctype::*;
-pub(crate) use runtime::*;
 pub(crate) use lower::*;
+pub(crate) use runtime::*;
 
 pub use lower::generate;

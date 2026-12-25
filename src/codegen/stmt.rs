@@ -143,7 +143,12 @@ impl Cg {
         }
     }
 
-    pub(crate) fn emit_stmt(&mut self, stmt: &Stmt, buf: &mut String, ind: usize) -> Result<(), String> {
+    pub(crate) fn emit_stmt(
+        &mut self,
+        stmt: &Stmt,
+        buf: &mut String,
+        ind: usize,
+    ) -> Result<(), String> {
         match stmt {
             Stmt::Let {
                 name,
@@ -262,6 +267,14 @@ impl Cg {
                 }
                 self.emit_bind_pattern(pattern, code, final_ty, *mutable, *line_no, buf, ind)
             }
+            Stmt::TraitDef(td) => Err(format!(
+                "{}: nested trait `{}` is not supported (define traits at the top level)",
+                td.line, td.name
+            )),
+            Stmt::ImplDef(im) => Err(format!(
+                "{}: impl blocks must be at the top level",
+                im.line
+            )),
             Stmt::Fn(f) => Err(format!(
                 "{}: nested function `{}` is not supported yet (define functions at the top level)",
                 f.line, f.name
@@ -732,5 +745,4 @@ impl Cg {
             _ => return Err(format!("cannot map type {} back to source type", t.name())),
         })
     }
-
 }

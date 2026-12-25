@@ -79,7 +79,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(())
             }
-            Stmt::Fn(_) => Ok(()), // hoisted already
+            Stmt::Fn(_) | Stmt::TraitDef(_) | Stmt::ImplDef(_) => Ok(()), // hoisted already
             Stmt::Import { line, .. } => err(format!(
                 "{}: import is only allowed at the top level",
                 line
@@ -1225,6 +1225,84 @@ impl<'a> Interp<'a> {
                 }
                 self.call(name, type_args, vals, *line)
             }
+            Expr::MethodCall {
+                receiver,
+                method,
+                args,
+                line,
+            } => {
+                let recv_val = self.eval(receiver)?;
+                // A function-valued struct field keeps priority over trait methods.
+                if let Value::Struct(sv) = &recv_val {
+                    if let Some((_, fv)) = sv.fields.iter().find(|(n, _)| n == method) {
+                        return match fv {
+                            Value::Closure(c) => {
+                                if args.len() != c.func.params.len() {
+                                    return err(format!(
+                                        "{}: function value expects {} argument(s), got {}",
+                                        line,
+                                        c.func.params.len(),
+                                        args.len()
+                                    ));
+                                }
+                                let expected_ps: Vec<Option<Type>> =
+                                    c.func.params.iter().map(|p| p.ty.clone()).collect();
+                                let mut vals = Vec::with_capacity(args.len());
+                                for (a, exp) in args.iter().zip(expected_ps.iter()) {
+                                    vals.push(self.eval_expected(a, exp.as_ref())?);
+                                }
+                                self.call_closure(c.clone(), vals, *line)
+                            }
+                            other => err(format!(
+                                "{}: field `{}` of struct `{}` has type {} and is not callable",
+                                line,
+                                method,
+                                display_source_name(&sv.name),
+                                other.ty_name()
+                            )),
+                        };
+                    }
+                }
+                let f = self
+                    .resolve_trait_method(None, method, &recv_val.type_of(), *line)
+                    .map_err(EvalErr::Error)?;
+                let expected_ps: Vec<Option<Type>> =
+                    f.params.iter().skip(1).map(|p| p.ty.clone()).collect();
+                let mut vals = Vec::with_capacity(args.len() + 1);
+                vals.push(recv_val);
+                for (a, exp) in args.iter().zip(expected_ps.iter()) {
+                    vals.push(self.eval_expected(a, exp.as_ref())?);
+                }
+                self.invoke_fn_with_captures(&f, &format!("method `{}`", method), vals, &[], *line)
+            }
+            Expr::TraitCall {
+                trait_name,
+                method,
+                args,
+                line,
+            } => {
+                if args.is_empty() {
+                    return err(format!(
+                        "{}: trait method call `{}.{}` needs a receiver argument",
+                        line,
+                        strip_module_prefixes(trait_name),
+                        method
+                    ));
+                }
+                let recv_val = self.eval(&args[0])?;
+                let f = self
+                    .resolve_trait_method(Some(trait_name), method, &recv_val.type_of(), *line)
+                    .map_err(EvalErr::Error)?;
+                let expected_ps: Vec<Option<Type>> =
+                    f.params.iter().skip(1).map(|p| p.ty.clone()).collect();
+                let mut vals = Vec::with_capacity(args.len());
+                vals.push(recv_val);
+                for (a, exp) in args[1..].iter().zip(expected_ps.iter()) {
+                    vals.push(self.eval_expected(a, exp.as_ref())?);
+                }
+                let label = format!("{}.{}", strip_module_prefixes(trait_name), method);
+                self.invoke_fn_with_captures(&f, &label, vals, &[], *line)
+            }
             Expr::CallValue { callee, args, line } => {
                 let callee_val = self.eval(callee)?;
                 let closure = match callee_val {
@@ -1307,6 +1385,7 @@ impl<'a> Interp<'a> {
                     name: "<lambda>".to_string(),
                     is_pub: false,
                     type_params: Vec::new(),
+                    bounds: Vec::new(),
                     params: ps,
                     ret: Some(ret_ty),
                     body: body.clone(),

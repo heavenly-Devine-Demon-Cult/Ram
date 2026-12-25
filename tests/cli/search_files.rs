@@ -366,4 +366,3 @@ fn bad_loop_jumps_are_rejected_in_both_modes() {
         );
     }
 }
-

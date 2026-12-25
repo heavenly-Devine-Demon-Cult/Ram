@@ -894,4 +894,3 @@ fn match_arm_type_mismatch_is_rejected_by_checker() {
         cerr
     );
 }
-

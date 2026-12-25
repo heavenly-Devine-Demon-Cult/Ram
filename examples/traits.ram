@@ -1,0 +1,69 @@
+// Traits, generic bounds and static dispatch (Romanized Sanskrit style).
+
+lakshana Pradarshaka {
+    kriya pradarshay(self) -> vakya
+}
+
+lakshana Kshetra {
+    kriya kshetraphala(self) -> dashamsha
+}
+
+rachana Bindu {
+    x: purnanka,
+    y: purnanka,
+}
+
+rachana Vritta {
+    r: dashamsha,
+}
+
+rachana Peti<T> {
+    mulya: T,
+}
+
+anushthana Pradarshaka for Bindu {
+    kriya pradarshay(self) -> vakya {
+        phala "Bindu(" + to_str(self.x) + ", " + to_str(self.y) + ")"
+    }
+}
+
+anushthana Kshetra for Bindu {
+    kriya kshetraphala(self) -> dashamsha {
+        phala 0.0
+    }
+}
+
+anushthana Pradarshaka for Vritta {
+    kriya pradarshay(self) -> vakya {
+        phala "Vritta(" + to_str(self.r) + ")"
+    }
+}
+
+anushthana Kshetra for Vritta {
+    kriya kshetraphala(self) -> dashamsha {
+        phala 3.14 * self.r * self.r
+    }
+}
+
+anushthana<T: Pradarshaka> Pradarshaka for Peti<T> {
+    kriya pradarshay(self) -> vakya {
+        phala "Peti(" + self.mulya.pradarshay() + ")"
+    }
+}
+
+kriya darshan<T: Pradarshaka>(vastu: T) -> vakya {
+    phala vastu.pradarshay()
+}
+
+kriya vivaran<T: Pradarshaka + Kshetra>(vastu: T) -> vakya {
+    phala vastu.pradarshay() + " kshetraphala=" + to_str(vastu.kshetraphala())
+}
+
+dhruva bindu = Bindu { x: 3, y: 4 }
+dhruva vritta = Vritta { r: 2.5 }
+dhruva peti = Peti<Bindu> { mulya: Bindu { x: 1, y: 2 } }
+
+likh_pankti(darshan(bindu))
+likh_pankti(vivaran(vritta))
+likh_pankti(darshan(peti))
+likh_pankti(Pradarshaka.pradarshay(bindu))

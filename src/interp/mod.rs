@@ -14,19 +14,21 @@ use crate::ast::*;
 use crate::builtins;
 use crate::match_check::{check_match, FieldKind, VariantShape};
 
-mod decl;
-mod match_validate;
 mod analyze;
-mod state;
-mod exec;
 mod call;
+mod decl;
+mod exec;
+mod match_validate;
+mod state;
+mod traits;
 mod values;
 
+pub(crate) use analyze::*;
+pub use analyze::{run, static_validate};
 pub(crate) use decl::*;
 pub(crate) use match_validate::*;
-pub(crate) use analyze::*;
+pub(crate) use traits::validate_traits;
 pub(crate) use values::*;
-pub use analyze::{run, static_validate};
 
 /// Heap array value. Arrays are reference values: assigning or passing an array
 /// shares the same underlying storage (like a handle), while the binding itself
@@ -327,6 +329,8 @@ pub(crate) const MAX_DEPTH: usize = 1024;
 
 pub struct Interp<'a> {
     pub(crate) fns: HashMap<&'a str, &'a FnDef>,
+    pub(crate) traits: HashMap<String, TraitDef>,
+    pub(crate) impls: Vec<ImplDef>,
     pub(crate) structs: HashMap<String, Rc<StructDef>>,
     pub(crate) enums: HashMap<String, Rc<EnumDef>>,
     pub(crate) generic_structs: HashMap<String, StructDef>,

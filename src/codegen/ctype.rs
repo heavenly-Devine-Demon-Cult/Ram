@@ -442,4 +442,3 @@ pub(crate) struct VariantInfo {
 pub(crate) struct EnumInfo {
     pub(crate) variants: Vec<VariantInfo>,
 }
-

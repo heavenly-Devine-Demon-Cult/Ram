@@ -12,6 +12,8 @@ pub enum Tok {
     Fn,       // fn / kriya
     Struct,   // struct / rachana
     Enum,     // enum / varga
+    Trait,    // trait / lakshana (trait declaration)
+    Impl,     // impl / anushthana (implementation block)
     Match,    // match / milana
     Import,   // import / agama
     Use,      // use / upayoga
@@ -98,6 +100,8 @@ pub fn describe(k: &Tok) -> String {
         Tok::Fn => "`fn`/`kriya`".into(),
         Tok::Struct => "`struct`/`rachana`".into(),
         Tok::Enum => "`enum`/`varga`".into(),
+        Tok::Trait => "`trait`/`lakshana`".into(),
+        Tok::Impl => "`impl`/`anushthana`".into(),
         Tok::Match => "`match`/`milana`".into(),
         Tok::Import => "`import`/`agama`".into(),
         Tok::Use => "`use`/`upayoga`".into(),

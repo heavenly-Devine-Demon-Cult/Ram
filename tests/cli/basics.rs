@@ -210,4 +210,3 @@ fn string_sandhi_and_unicode_length() {
     assert!(ok, "failed: {}", err);
     assert_eq!(out, "11\nनमस्ते जगत्\n");
 }
-

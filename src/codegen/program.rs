@@ -29,7 +29,14 @@ impl Cg {
         self.loop_stack.clear();
         self.fn_ret = None;
         for s in prog {
-            if !matches!(s, Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_)) {
+            if !matches!(
+                s,
+                Stmt::Fn(_)
+                    | Stmt::StructDef(_)
+                    | Stmt::EnumDef(_)
+                    | Stmt::TraitDef(_)
+                    | Stmt::ImplDef(_)
+            ) {
                 self.emit_stmt(s, &mut main_buf, 1)?;
             }
         }
@@ -462,5 +469,4 @@ impl Cg {
         };
         ctx.resolve(t)
     }
-
 }

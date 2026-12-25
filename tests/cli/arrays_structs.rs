@@ -732,4 +732,3 @@ fn slice_runtime_errors_are_reported_in_both_modes() {
         }
     }
 }
-

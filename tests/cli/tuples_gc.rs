@@ -445,4 +445,3 @@ fn generic_and_error_handling_mistakes_are_rejected_in_both_modes() {
         );
     }
 }
-

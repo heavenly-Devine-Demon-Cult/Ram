@@ -116,7 +116,15 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 Ok(())
             }
             Stmt::Fn(f) => self.validate_fn(f),
-            Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => Ok(()),
+            Stmt::ImplDef(im) => {
+                for m in &im.methods {
+                    self.validate_fn(m)?;
+                }
+                Ok(())
+            }
+            Stmt::TraitDef(_) | Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => {
+                Ok(())
+            }
             Stmt::Use { line, .. } => Err(format!(
                 "{}: `use`/`upayoga` is only allowed at the top level",
                 line
@@ -312,6 +320,19 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
             Expr::Call { args, .. } => {
                 for e in args {
                     self.validate_expr(e, env)?;
+                }
+                Ok(())
+            }
+            Expr::MethodCall { receiver, args, .. } => {
+                self.validate_expr(receiver, env)?;
+                for a in args {
+                    self.validate_expr(a, env)?;
+                }
+                Ok(())
+            }
+            Expr::TraitCall { args, .. } => {
+                for a in args {
+                    self.validate_expr(a, env)?;
                 }
                 Ok(())
             }
@@ -624,6 +645,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     _ => None,
                 }
             }
+            Expr::MethodCall { .. } | Expr::TraitCall { .. } => None,
             Expr::CallValue { callee, .. } => match self.infer_type(callee, env)? {
                 Type::Func(_, ret) => Some(*ret),
                 _ => None,
@@ -661,7 +683,11 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
         }
     }
 
-    pub(crate) fn infer_block(&self, stmts: &[Stmt], env: &[HashMap<String, Type>]) -> Option<Type> {
+    pub(crate) fn infer_block(
+        &self,
+        stmts: &[Stmt],
+        env: &[HashMap<String, Type>],
+    ) -> Option<Type> {
         match stmts.last()? {
             Stmt::Expr { expr, semi: false } => self.infer_type(expr, env),
             _ => None,

@@ -1624,7 +1624,24 @@ impl<'a> Interp<'a> {
                     name
                 ));
             }
-            let concrete = subst_fn_def(f, &map);
+            for (param, names) in &f.bounds {
+                if let Some(concrete_ty) = map.get(param) {
+                    for tr in names {
+                        if !self.type_implements(concrete_ty, tr, 0) {
+                            return err(format!(
+                                "{}: type {} does not implement trait `{}` required by type parameter `{}` of function `{}`",
+                                line,
+                                concrete_ty.display(),
+                                strip_module_prefixes(tr),
+                                param,
+                                display_source_name(name)
+                            ));
+                        }
+                    }
+                }
+            }
+            let preferred = prefer_bound_method_calls(f, &self.traits);
+            let concrete = subst_fn_def(&preferred, &map);
             return self.invoke_fn_with_captures(&concrete, name, args, &[], line);
         }
         self.invoke_fn_with_captures(f, name, args, &[], line)

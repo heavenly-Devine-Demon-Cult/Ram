@@ -34,6 +34,7 @@ enum SymKind {
     Fn,
     Struct,
     Enum,
+    Trait,
 }
 
 #[derive(Clone, Debug)]
@@ -296,6 +297,15 @@ impl Loader {
                             line: ed.line,
                         },
                     )),
+                    Stmt::TraitDef(td) => own.push((
+                        td.name.clone(),
+                        Symbol {
+                            kind: SymKind::Trait,
+                            canonical: canonical_name(id, &td.name),
+                            is_pub: td.is_pub,
+                            line: td.line,
+                        },
+                    )),
                     Stmt::Import { path, alias, line } => {
                         let target =
                             self.by_path.get(Path::new(path)).copied().ok_or_else(|| {
@@ -513,6 +523,41 @@ impl Loader {
                         line: ed.line,
                     }));
                 }
+                Stmt::TraitDef(td) => {
+                    let mut methods = Vec::new();
+                    for m in &td.methods {
+                        let params = m
+                            .params
+                            .iter()
+                            .map(|p| {
+                                Ok(Param {
+                                    name: p.name.clone(),
+                                    ty: match &p.ty {
+                                        Some(t) => Some(r.resolve_type(t, m.line)?),
+                                        None => None,
+                                    },
+                                })
+                            })
+                            .collect::<Result<Vec<_>, String>>()?;
+                        let ret = match &m.ret {
+                            Some(t) => Some(r.resolve_type(t, m.line)?),
+                            None => None,
+                        };
+                        methods.push(TraitMethodSig {
+                            name: m.name.clone(),
+                            params,
+                            ret,
+                            line: m.line,
+                        });
+                    }
+                    out.push(Stmt::TraitDef(TraitDef {
+                        name: canonical_name(id, &td.name),
+                        is_pub: td.is_pub,
+                        methods,
+                        line: td.line,
+                    }));
+                }
+                Stmt::ImplDef(im) => out.push(Stmt::ImplDef(r.resolve_impl(im)?)),
                 other => out.push(r.resolve_stmt(other)?),
             }
         }
@@ -524,7 +569,14 @@ impl Loader {
         // Declarations are hoisted by both backends, so place them all first.
         for module in resolved {
             for s in module {
-                if matches!(s, Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_)) {
+                if matches!(
+                    s,
+                    Stmt::Fn(_)
+                        | Stmt::StructDef(_)
+                        | Stmt::EnumDef(_)
+                        | Stmt::TraitDef(_)
+                        | Stmt::ImplDef(_)
+                ) {
                     out.push(s.clone());
                 }
             }
@@ -552,7 +604,12 @@ impl Loader {
         let mut chunk: Vec<Stmt> = Vec::new();
         for s in &resolved[id] {
             match s {
-                Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Use { .. } => {}
+                Stmt::Fn(_)
+                | Stmt::StructDef(_)
+                | Stmt::EnumDef(_)
+                | Stmt::TraitDef(_)
+                | Stmt::ImplDef(_)
+                | Stmt::Use { .. } => {}
                 Stmt::Import { path, .. } => {
                     if let Some(&target) = self.by_path.get(&PathBuf::from(path)) {
                         self.emit_runtime(resolved, target, root, visited, &mut chunk);
@@ -588,6 +645,7 @@ fn duplicate_symbol_error(
         SymKind::Fn => "function",
         SymKind::Struct => "struct",
         SymKind::Enum => "enum",
+        SymKind::Trait => "trait",
     };
     match other {
         Some((other_display, other_line)) => format!(
@@ -766,7 +824,7 @@ impl<'a> Resolver<'a> {
             return Ok(sym.canonical);
         }
         if let Some(sym) = self.visible.get(name) {
-            if sym.kind != SymKind::Fn {
+            if matches!(sym.kind, SymKind::Struct | SymKind::Enum) {
                 return Ok(sym.canonical.clone());
             }
         }
@@ -839,6 +897,84 @@ impl<'a> Resolver<'a> {
         Ok(q.to_string())
     }
 
+    fn resolve_trait_name(&self, name: &str, line: usize) -> Result<String, String> {
+        if let Some((first, rest)) = name.split_once('.') {
+            let target = match self.aliases.get(first) {
+                Some(t) => *t,
+                None => {
+                    return self.err(
+                        line,
+                        &format!("unknown module alias `{}` in trait `{}`", first, name),
+                    )
+                }
+            };
+            if rest.contains('.') {
+                return self.err(
+                    line,
+                    &format!("nested module path `{}` is not supported yet", name),
+                );
+            }
+            let sym = self.target_public(target, rest, first, line)?;
+            if sym.kind != SymKind::Trait {
+                return self.err(
+                    line,
+                    &format!("`{}` in module `{}` is not a trait", rest, first),
+                );
+            }
+            return Ok(sym.canonical);
+        }
+        if let Some(sym) = self.visible.get(name) {
+            if sym.kind == SymKind::Trait {
+                return Ok(sym.canonical.clone());
+            }
+        }
+        // Unknown trait names are reported by trait validation / the backends.
+        Ok(name.to_string())
+    }
+
+    fn resolve_bounds(
+        &self,
+        bounds: &[(String, Vec<String>)],
+        line: usize,
+    ) -> Result<Vec<(String, Vec<String>)>, String> {
+        let mut out = Vec::new();
+        for (param, names) in bounds {
+            let mut resolved = Vec::new();
+            for n in names {
+                resolved.push(self.resolve_trait_name(n, line)?);
+            }
+            out.push((param.clone(), resolved));
+        }
+        Ok(out)
+    }
+
+    fn resolve_impl(&mut self, im: &ImplDef) -> Result<ImplDef, String> {
+        let trait_name = self.resolve_trait_name(&im.trait_name, im.line)?;
+        let target = self.resolve_type(&im.target, im.line)?;
+        let bounds = self.resolve_bounds(&im.bounds, im.line)?;
+        let mut self_map = HashMap::new();
+        self_map.insert("Self".to_string(), target.clone());
+        let mut methods = Vec::new();
+        for m in &im.methods {
+            let mut rf = self.resolve_fn(m, false)?;
+            rf = subst_fn_def(&rf, &self_map);
+            if let Some(first) = rf.params.first_mut() {
+                if first.name == "self" && first.ty.is_none() {
+                    first.ty = Some(target.clone());
+                }
+            }
+            methods.push(rf);
+        }
+        Ok(ImplDef {
+            trait_name,
+            type_params: im.type_params.clone(),
+            bounds,
+            target,
+            methods,
+            line: im.line,
+        })
+    }
+
     fn resolve_fn(&mut self, f: &FnDef, top_level: bool) -> Result<FnDef, String> {
         let params = f
             .params
@@ -872,6 +1008,7 @@ impl<'a> Resolver<'a> {
             },
             is_pub: f.is_pub,
             type_params: f.type_params.clone(),
+            bounds: self.resolve_bounds(&f.bounds, f.line)?,
             params,
             ret,
             body,
@@ -972,6 +1109,8 @@ impl<'a> Resolver<'a> {
                     line: ed.line,
                 })
             }
+            Stmt::TraitDef(td) => Stmt::TraitDef(td.clone()),
+            Stmt::ImplDef(im) => Stmt::ImplDef(im.clone()),
             Stmt::Import { path, alias, line } => Stmt::Import {
                 path: path.clone(),
                 alias: alias.clone(),
@@ -1167,20 +1306,37 @@ impl<'a> Resolver<'a> {
                 // is parsed as a dotted call path. A local variable in the
                 // first position means field access, not a module or enum.
                 if !enum_name.contains('.') && self.is_local(enum_name) {
-                    let target = Expr::Ident {
+                    let receiver = Expr::Ident {
                         name: enum_name.clone(),
                         line: *line,
                     };
-                    let callee = Expr::Field {
-                        target: Box::new(target),
-                        field: variant.clone(),
-                        line: *line,
-                    };
-                    return Ok(Expr::CallValue {
-                        callee: Box::new(callee),
+                    return Ok(Expr::MethodCall {
+                        receiver: Box::new(receiver),
+                        method: variant.clone(),
                         args,
                         line: *line,
                     });
+                }
+                if let Some((first, rest)) = enum_name.split_once('.') {
+                    if self.is_local(first) {
+                        let mut receiver = Expr::Ident {
+                            name: first.to_string(),
+                            line: *line,
+                        };
+                        for field in rest.split('.') {
+                            receiver = Expr::Field {
+                                target: Box::new(receiver),
+                                field: field.to_string(),
+                                line: *line,
+                            };
+                        }
+                        return Ok(Expr::MethodCall {
+                            receiver: Box::new(receiver),
+                            method: variant.clone(),
+                            args,
+                            line: *line,
+                        });
+                    }
                 }
                 // `module.function(...)` was parsed as EnumInit with a one-part
                 // enum_name and the function in `variant`.
@@ -1203,6 +1359,18 @@ impl<'a> Resolver<'a> {
                         line: *line,
                     });
                 }
+                if !enum_name.contains('.') {
+                    if let Some(sym) = self.visible.get(enum_name) {
+                        if sym.kind == SymKind::Trait {
+                            return Ok(Expr::TraitCall {
+                                trait_name: sym.canonical.clone(),
+                                method: variant.clone(),
+                                args,
+                                line: *line,
+                            });
+                        }
+                    }
+                }
                 let canon_enum = if enum_name.contains('.') {
                     let (first, rest) = enum_name.split_once('.').unwrap();
                     let target = match self.aliases.get(first) {
@@ -1221,10 +1389,18 @@ impl<'a> Resolver<'a> {
                         );
                     }
                     let sym = self.target_public(target, rest, first, *line)?;
+                    if sym.kind == SymKind::Trait {
+                        return Ok(Expr::TraitCall {
+                            trait_name: sym.canonical,
+                            method: variant.clone(),
+                            args,
+                            line: *line,
+                        });
+                    }
                     if sym.kind != SymKind::Enum {
                         return self.err(
                             *line,
-                            &format!("`{}` in module `{}` is not an enum", rest, first),
+                            &format!("`{}` in module `{}` is not an enum or trait", rest, first),
                         );
                     }
                     sym.canonical
@@ -1410,12 +1586,60 @@ impl<'a> Resolver<'a> {
                     line: *line,
                 }
             }
-            Expr::CallValue { callee, args, line } => {
-                let callee = Box::new(self.resolve_expr(callee)?);
+            Expr::MethodCall {
+                receiver,
+                method,
+                args,
+                line,
+            } => {
+                let receiver = Box::new(self.resolve_expr(receiver)?);
                 let args = args
                     .iter()
                     .map(|x| self.resolve_expr(x))
                     .collect::<Result<Vec<_>, _>>()?;
+                Expr::MethodCall {
+                    receiver,
+                    method: method.clone(),
+                    args,
+                    line: *line,
+                }
+            }
+            Expr::TraitCall {
+                trait_name,
+                method,
+                args,
+                line,
+            } => {
+                let args = args
+                    .iter()
+                    .map(|x| self.resolve_expr(x))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Expr::TraitCall {
+                    trait_name: trait_name.clone(),
+                    method: method.clone(),
+                    args,
+                    line: *line,
+                }
+            }
+            Expr::CallValue { callee, args, line } => {
+                let args = args
+                    .iter()
+                    .map(|x| self.resolve_expr(x))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if let Expr::Field {
+                    target,
+                    field,
+                    line: fline,
+                } = callee.as_ref()
+                {
+                    return Ok(Expr::MethodCall {
+                        receiver: Box::new(self.resolve_expr(target)?),
+                        method: field.clone(),
+                        args,
+                        line: *fline,
+                    });
+                }
+                let callee = Box::new(self.resolve_expr(callee)?);
                 Expr::CallValue {
                     callee,
                     args,
@@ -1560,6 +1784,13 @@ impl<'a> Resolver<'a> {
                             alias, item
                         ),
                     ),
+                    SymKind::Trait => self.err(
+                        line,
+                        &format!(
+                            "`{}.{}` is a trait; call a method as `{}.{}.method(...)`",
+                            alias, item, alias, item
+                        ),
+                    ),
                 }
             }
             3 => {
@@ -1611,7 +1842,12 @@ fn check_top_level_only(stmts: &[Stmt], display: &str) -> Result<(), String> {
     for s in stmts {
         match s {
             Stmt::Fn(f) => check_body(&f.body, display)?,
-            Stmt::StructDef(_) | Stmt::EnumDef(_) => {}
+            Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::TraitDef(_) => {}
+            Stmt::ImplDef(im) => {
+                for m in &im.methods {
+                    check_body(&m.body, display)?;
+                }
+            }
             Stmt::Import { .. } | Stmt::Use { .. } => {}
             other => check_stmt(other, display)?,
         }
@@ -1663,6 +1899,14 @@ fn check_stmt(s: &Stmt, display: &str) -> Result<(), String> {
         Stmt::EnumDef(ed) => Err(format!(
             "{}:{}: nested enum definition `{}` is not supported (define enums at the top level)",
             display, ed.line, ed.name
+        )),
+        Stmt::TraitDef(td) => Err(format!(
+            "{}:{}: trait `{}` must be declared at the top level",
+            display, td.line, td.name
+        )),
+        Stmt::ImplDef(im) => Err(format!(
+            "{}:{}: impl blocks must be declared at the top level",
+            display, im.line
         )),
         Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Block(body) => {
             check_body(body, display)
@@ -1753,6 +1997,24 @@ fn shift_expr_lines(e: &mut Expr, base: usize) {
             shift_expr_lines(rhs, base);
         }
         Expr::Call { args, line, .. } => {
+            shift_line(line, base);
+            for a in args {
+                shift_expr_lines(a, base);
+            }
+        }
+        Expr::MethodCall {
+            receiver,
+            args,
+            line,
+            ..
+        } => {
+            shift_line(line, base);
+            shift_expr_lines(receiver, base);
+            for a in args {
+                shift_expr_lines(a, base);
+            }
+        }
+        Expr::TraitCall { args, line, .. } => {
             shift_line(line, base);
             for a in args {
                 shift_expr_lines(a, base);
@@ -1853,6 +2115,21 @@ fn shift_stmt_lines(s: &mut Stmt, base: usize) {
             shift_line(&mut ed.line, base);
             for v in &mut ed.variants {
                 shift_line(&mut v.line, base);
+            }
+        }
+        Stmt::TraitDef(td) => {
+            shift_line(&mut td.line, base);
+            for m in &mut td.methods {
+                shift_line(&mut m.line, base);
+            }
+        }
+        Stmt::ImplDef(im) => {
+            shift_line(&mut im.line, base);
+            for m in &mut im.methods {
+                shift_line(&mut m.line, base);
+                for st in &mut m.body {
+                    shift_stmt_lines(st, base);
+                }
             }
         }
         Stmt::Import { line, .. } | Stmt::Use { line, .. } => shift_line(line, base),

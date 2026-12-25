@@ -1,6 +1,5 @@
 use crate::common::*;
 
-
 #[test]
 fn generic_data_types_work_in_both_modes() {
     let dir = workdir("generic_data_types");
@@ -266,4 +265,3 @@ fn generic_examples_match_interpreter_and_native() {
         }
     }
 }
-

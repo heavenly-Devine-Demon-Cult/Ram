@@ -267,4 +267,3 @@ fn fmt_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
-

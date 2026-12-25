@@ -181,10 +181,27 @@ impl Cg {
                 name
             ));
         }
+        for (param, names) in &f.bounds {
+            if let Some(concrete_ty) = map.get(param) {
+                for tr in names {
+                    if !self.type_implements_cg(concrete_ty, tr, 0) {
+                        return Err(format!(
+                            "{}: type {} does not implement trait `{}` required by type parameter `{}` of function `{}`",
+                            line_no,
+                            concrete_ty.display(),
+                            strip_module_prefixes(tr),
+                            param,
+                            display_source_name(name)
+                        ));
+                    }
+                }
+            }
+        }
         let suffix: Vec<String> = f.type_params.iter().map(|tp| map[tp].display()).collect();
         let key = format!("{}#{}", name, suffix.join("_"));
         if !self.generated_instances.contains(&key) {
-            let concrete = subst_fn_def(&f, &map);
+            let preferred = prefer_bound_method_calls(&f, &self.traits);
+            let concrete = subst_fn_def(&preferred, &map);
             let mut params = Vec::new();
             for p in &concrete.params {
                 let t = match &p.ty {

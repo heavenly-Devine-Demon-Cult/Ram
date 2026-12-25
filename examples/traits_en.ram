@@ -1,0 +1,69 @@
+// Traits, generic bounds and static dispatch (English style).
+
+trait Show {
+    fn show(self) -> Str
+}
+
+trait Area {
+    fn area(self) -> Float
+}
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+struct Circle {
+    r: Float,
+}
+
+struct Box<T> {
+    value: T,
+}
+
+impl Show for Point {
+    fn show(self) -> Str {
+        return "Point(" + to_str(self.x) + ", " + to_str(self.y) + ")"
+    }
+}
+
+impl Area for Point {
+    fn area(self) -> Float {
+        return 0.0
+    }
+}
+
+impl Show for Circle {
+    fn show(self) -> Str {
+        return "Circle(" + to_str(self.r) + ")"
+    }
+}
+
+impl Area for Circle {
+    fn area(self) -> Float {
+        return 3.14 * self.r * self.r
+    }
+}
+
+impl<T: Show> Show for Box<T> {
+    fn show(self) -> Str {
+        return "Box(" + self.value.show() + ")"
+    }
+}
+
+fn describe<T: Show>(item: T) -> Str {
+    return item.show()
+}
+
+fn report<T: Show + Area>(item: T) -> Str {
+    return item.show() + " area=" + to_str(item.area())
+}
+
+let point = Point { x: 3, y: 4 }
+let circle = Circle { r: 2.5 }
+let box = Box<Point> { value: Point { x: 1, y: 2 } }
+
+println(describe(point))
+println(report(circle))
+println(describe(box))
+println(Show.show(point))

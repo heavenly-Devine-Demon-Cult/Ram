@@ -403,4 +403,3 @@ fn for_over_non_iterable_is_rejected_in_both_modes() {
     assert!(!cok, "checker unexpectedly accepted");
     assert!(cerr.contains(needle), "checker error was: {}", cerr);
 }
-

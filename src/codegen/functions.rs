@@ -6,11 +6,21 @@ impl Cg {
         self.emit_fn_with_key(f, &key, buf)
     }
 
-    pub(crate) fn emit_fn_instance(&mut self, f: &FnDef, key: &str, buf: &mut String) -> Result<(), String> {
+    pub(crate) fn emit_fn_instance(
+        &mut self,
+        f: &FnDef,
+        key: &str,
+        buf: &mut String,
+    ) -> Result<(), String> {
         self.emit_fn_with_key(f, key, buf)
     }
 
-    pub(crate) fn emit_fn_with_key(&mut self, f: &FnDef, key: &str, buf: &mut String) -> Result<(), String> {
+    pub(crate) fn emit_fn_with_key(
+        &mut self,
+        f: &FnDef,
+        key: &str,
+        buf: &mut String,
+    ) -> Result<(), String> {
         let info = self.fns.get(key).unwrap().clone();
         line(
             buf,
@@ -38,7 +48,12 @@ impl Cg {
         Ok(())
     }
 
-    pub(crate) fn emit_fn_body(&mut self, body: &[Stmt], ret: CType, buf: &mut String) -> Result<(), String> {
+    pub(crate) fn emit_fn_body(
+        &mut self,
+        body: &[Stmt],
+        ret: CType,
+        buf: &mut String,
+    ) -> Result<(), String> {
         let n = body.len();
         let mut tail_handled = false;
         let mut i = 0;
@@ -78,7 +93,12 @@ impl Cg {
         Ok(())
     }
 
-    pub(crate) fn declare_var(&mut self, name: &str, var: Var, line_no: usize) -> Result<(), String> {
+    pub(crate) fn declare_var(
+        &mut self,
+        name: &str,
+        var: Var,
+        line_no: usize,
+    ) -> Result<(), String> {
         let scope = self.scopes.last_mut().unwrap();
         if scope.contains_key(name) {
             return Err(format!(
@@ -223,5 +243,4 @@ impl Cg {
             _ => unreachable!("eq_code called with unsupported type"),
         }
     }
-
 }

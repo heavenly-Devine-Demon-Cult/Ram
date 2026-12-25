@@ -1178,6 +1178,28 @@ impl Cg {
                 args,
                 line: line_no,
             } => self.emit_call(name, type_args, args, *line_no, expected),
+            Expr::MethodCall {
+                receiver,
+                method,
+                args,
+                line: line_no,
+            } => self.emit_method_call(None, receiver, method, args, *line_no),
+            Expr::TraitCall {
+                trait_name,
+                method,
+                args,
+                line: line_no,
+            } => {
+                if args.is_empty() {
+                    return Err(format!(
+                        "{}: trait method call `{}.{}` needs a receiver argument",
+                        line_no,
+                        strip_module_prefixes(trait_name),
+                        method
+                    ));
+                }
+                self.emit_method_call(Some(trait_name), &args[0], method, &args[1..], *line_no)
+            }
             Expr::CallValue {
                 callee,
                 args,
@@ -2211,5 +2233,4 @@ impl Cg {
             Ok((code, fty))
         }
     }
-
 }

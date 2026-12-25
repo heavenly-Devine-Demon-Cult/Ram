@@ -114,7 +114,6 @@ pub(crate) fn build_and_run_src(name: &str, src: &str) -> Option<(bool, String, 
     build_and_run(name, &file)
 }
 
-
 pub(crate) fn run_io(mut cmd: Command, input: Option<&str>) -> (Option<i32>, String, String) {
     use std::io::Write;
     cmd.stdin(if input.is_some() {
@@ -166,4 +165,3 @@ pub(crate) fn build_exe(name: &str, file: &Path) -> Option<PathBuf> {
     );
     Some(exe)
 }
-

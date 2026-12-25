@@ -312,4 +312,3 @@ fn sorting_type_errors_are_rejected_in_both_modes() {
         );
     }
 }
-

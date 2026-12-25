@@ -273,6 +273,14 @@ pub(crate) fn generic_key(base: &str, args: &[Type]) -> String {
 
 pub fn generate(prog: &[Stmt]) -> Result<String, String> {
     // ---- collect top-level declarations ----
+    let fn_map: HashMap<&str, &FnDef> = prog
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::Fn(f) => Some((f.name.as_str(), f)),
+            _ => None,
+        })
+        .collect();
+    let (traits, impls) = crate::interp::validate_traits(prog, &fn_map)?;
     let mut raw_enums: HashMap<String, &EnumDef> = HashMap::new();
     let mut generic_enums: HashMap<String, EnumDef> = HashMap::new();
     let mut all_enum_names: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -640,6 +648,8 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
     let mut cg = Cg {
         fns,
         generic_fns,
+        traits,
+        impls,
         pending_instances: Vec::new(),
         pending_wrappers: Vec::new(),
         pending_lambdas: Vec::new(),
@@ -664,6 +674,8 @@ pub(crate) struct Cg {
     /// instances keyed by their unique C function key.
     pub(crate) fns: HashMap<String, FnInfo>,
     pub(crate) generic_fns: HashMap<String, FnDef>,
+    pub(crate) traits: HashMap<String, TraitDef>,
+    pub(crate) impls: Vec<ImplDef>,
     /// Generic instances discovered during emission and emitted afterwards.
     pub(crate) pending_instances: Vec<(String, FnDef)>,
     /// Uniform-ABI wrappers for named functions used as values.
@@ -718,6 +730,8 @@ pub(crate) fn stmt_has_return(s: &Stmt) -> bool {
         Stmt::Fn(_)
         | Stmt::StructDef(_)
         | Stmt::EnumDef(_)
+        | Stmt::TraitDef(_)
+        | Stmt::ImplDef(_)
         | Stmt::Import { .. }
         | Stmt::Use { .. } => false,
         Stmt::Let { value, .. } | Stmt::LetPat { value, .. } => expr_has_return(value),
@@ -740,6 +754,10 @@ pub(crate) fn expr_has_return(e: &Expr) -> bool {
         Expr::Try { expr, .. } | Expr::Unary { expr, .. } => expr_has_return(expr),
         Expr::Binary { lhs, rhs, .. } => expr_has_return(lhs) || expr_has_return(rhs),
         Expr::Call { args, .. } => args.iter().any(expr_has_return),
+        Expr::MethodCall { receiver, args, .. } => {
+            expr_has_return(receiver) || args.iter().any(expr_has_return)
+        }
+        Expr::TraitCall { args, .. } => args.iter().any(expr_has_return),
         Expr::CallValue { callee, args, .. } => {
             expr_has_return(callee) || args.iter().any(expr_has_return)
         }
@@ -835,4 +853,3 @@ pub(crate) fn c_escape(s: &str) -> String {
     out.push(b'"');
     String::from_utf8(out).unwrap_or_else(|_| "\"\"".to_string())
 }
-

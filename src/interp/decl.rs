@@ -463,4 +463,3 @@ pub(crate) fn resolve_builtin_init(
         _ => unreachable!("not a built-in enum"),
     }
 }
-

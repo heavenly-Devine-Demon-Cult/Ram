@@ -343,9 +343,9 @@ impl Parser {
         }
         let is_pub = self.eat(&Tok::Pub);
         let t = self.peek().clone();
-        if is_pub && !matches!(t.kind, Tok::Fn | Tok::Struct | Tok::Enum) {
+        if is_pub && !matches!(t.kind, Tok::Fn | Tok::Struct | Tok::Enum | Tok::Trait) {
             return Err(format!(
-                "{}:{}: `pub`/`prakasha` can only mark a function, struct or enum declaration",
+                "{}:{}: `pub`/`prakasha` can only mark a function, struct or enum declaration (traits are also allowed)",
                 t.line, t.col
             ));
         }
@@ -380,6 +380,14 @@ impl Parser {
             Tok::Enum => {
                 self.advance();
                 self.parse_enum_def(t.line, is_pub).map(Stmt::EnumDef)
+            }
+            Tok::Trait => {
+                self.advance();
+                self.parse_trait_def(t.line, is_pub).map(Stmt::TraitDef)
+            }
+            Tok::Impl => {
+                self.advance();
+                self.parse_impl_def(t.line).map(Stmt::ImplDef)
             }
             Tok::Import => {
                 self.advance();
@@ -495,25 +503,11 @@ impl Parser {
 
     fn parse_fn_def(&mut self, line: usize, is_pub: bool) -> Result<FnDef, String> {
         let name = self.expect_ident("function name")?;
-        let mut type_params = Vec::new();
-        if self.eat(&Tok::Lt) {
-            if self.is(&Tok::Gt) {
-                return self.err("generic function needs at least one type parameter");
-            }
-            loop {
-                let p = self.expect_ident("type parameter name")?;
-                if type_params.contains(&p) {
-                    return self.err(&format!("duplicate type parameter `{}`", p));
-                }
-                type_params.push(p);
-                if self.eat(&Tok::Comma) {
-                    continue;
-                }
-                break;
-            }
-            self.expect(&Tok::Gt, "`>`")?;
-        }
-        let saved_type_params = std::mem::replace(&mut self.type_params, type_params.clone());
+        let (type_params, bounds) = self.parse_bounded_type_params()?;
+        let outer = self.type_params.clone();
+        let mut all_params = outer;
+        all_params.extend(type_params.clone());
+        let saved_type_params = std::mem::replace(&mut self.type_params, all_params);
         let parsed = (|| -> Result<FnDef, String> {
             self.expect(&Tok::LParen, "`(`")?;
             let mut params = Vec::new();
@@ -543,6 +537,7 @@ impl Parser {
                 name,
                 is_pub,
                 type_params,
+                bounds,
                 params,
                 ret,
                 body,
@@ -550,6 +545,201 @@ impl Parser {
             })
         })();
         self.type_params = saved_type_params;
+        parsed
+    }
+
+    /// Parse `<T, U: Show + Debug>` for functions and impl blocks.
+    fn parse_bounded_type_params(
+        &mut self,
+    ) -> Result<(Vec<String>, Vec<(String, Vec<String>)>), String> {
+        let mut type_params = Vec::new();
+        let mut bounds = Vec::new();
+        if !self.eat(&Tok::Lt) {
+            return Ok((type_params, bounds));
+        }
+        if self.is(&Tok::Gt) {
+            return self.err("generic declaration needs at least one type parameter");
+        }
+        loop {
+            let p = self.expect_ident("type parameter name")?;
+            if type_params.contains(&p) {
+                return self.err(&format!("duplicate type parameter `{}`", p));
+            }
+            type_params.push(p.clone());
+            let mut p_bounds = Vec::new();
+            if self.eat(&Tok::Colon) {
+                loop {
+                    let mut b = self.expect_ident("trait name in type-parameter bound")?;
+                    while self.eat(&Tok::Dot) {
+                        let part = self.expect_ident("trait name after `.`")?;
+                        b.push('.');
+                        b.push_str(&part);
+                    }
+                    if !p_bounds.contains(&b) {
+                        p_bounds.push(b);
+                    }
+                    if self.eat(&Tok::Plus) {
+                        continue;
+                    }
+                    break;
+                }
+            }
+            if !p_bounds.is_empty() {
+                bounds.push((p, p_bounds));
+            }
+            if self.eat(&Tok::Comma) {
+                if self.is(&Tok::Gt) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        self.expect(&Tok::Gt, "`>`")?;
+        Ok((type_params, bounds))
+    }
+
+    fn parse_trait_def(&mut self, line: usize, is_pub: bool) -> Result<TraitDef, String> {
+        let name = self.expect_ident("trait name")?;
+        if self.is(&Tok::Lt) {
+            return self.err("generic traits are not supported yet");
+        }
+        let saved = std::mem::replace(&mut self.type_params, vec!["Self".to_string()]);
+        let parsed = (|| -> Result<Vec<TraitMethodSig>, String> {
+            self.expect(&Tok::LBrace, "`{` after trait name")?;
+            let mut methods = Vec::new();
+            while !self.is(&Tok::RBrace) {
+                if self.at_eof() {
+                    return self.err("unexpected end of file: missing `}` after trait declaration");
+                }
+                if !self.eat(&Tok::Fn) {
+                    let t = self.peek().clone();
+                    return Err(format!(
+                        "{}:{}: expected a trait method signature starting with `fn`/`kriya`, found {}",
+                        t.line,
+                        t.col,
+                        describe(&t.kind)
+                    ));
+                }
+                let mline = self.peek().line;
+                let mname = self.expect_ident("trait method name")?;
+                if self.is(&Tok::Lt) {
+                    return self.err("generic trait methods are not supported yet");
+                }
+                self.expect(&Tok::LParen, "`(` after trait method name")?;
+                let mut params = Vec::new();
+                if !self.is(&Tok::RParen) {
+                    loop {
+                        let pname = self.expect_ident("parameter name")?;
+                        let ty = if self.eat(&Tok::Colon) {
+                            Some(self.parse_type()?)
+                        } else {
+                            None
+                        };
+                        params.push(Param { name: pname, ty });
+                        if self.eat(&Tok::Comma) {
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect(&Tok::RParen, "`)`")?;
+                let ret = if self.eat(&Tok::Arrow) {
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                if self.is(&Tok::LBrace) {
+                    return self.err("trait method bodies/default methods are not supported yet; write only a signature");
+                }
+                if params.first().map(|p| p.name.as_str()) != Some("self") || params[0].ty.is_some()
+                {
+                    return self.err(
+                        "first trait method parameter must be `self` with no type annotation",
+                    );
+                }
+                let had_semi = self.eat(&Tok::Semi);
+                methods.push(TraitMethodSig {
+                    name: mname,
+                    params,
+                    ret,
+                    line: mline,
+                });
+                if !self.is(&Tok::RBrace) && !had_semi && !self.at_line_end() {
+                    if self.eat(&Tok::Comma) {
+                        continue;
+                    }
+                    return self.err("expected a newline or `}` after trait method signature");
+                }
+            }
+            self.expect(&Tok::RBrace, "`}`")?;
+            Ok(methods)
+        })();
+        self.type_params = saved;
+        Ok(TraitDef {
+            name,
+            is_pub,
+            methods: parsed?,
+            line,
+        })
+    }
+
+    fn parse_impl_def(&mut self, line: usize) -> Result<ImplDef, String> {
+        let (type_params, bounds) = self.parse_bounded_type_params()?;
+        let mut outer = self.type_params.clone();
+        outer.extend(type_params.clone());
+        outer.push("Self".to_string());
+        let saved = std::mem::replace(&mut self.type_params, outer);
+        let parsed = (|| -> Result<ImplDef, String> {
+            let mut trait_name = self.expect_ident("trait name after `impl`")?;
+            while self.eat(&Tok::Dot) {
+                let part = self.expect_ident("trait name after `.`")?;
+                trait_name.push('.');
+                trait_name.push_str(&part);
+            }
+            if !self.eat(&Tok::For) {
+                let t = self.peek().clone();
+                return Err(format!(
+                    "{}:{}: expected `for` after trait name in impl block, found {}",
+                    t.line,
+                    t.col,
+                    describe(&t.kind)
+                ));
+            }
+            let target = self.parse_type()?;
+            self.expect(&Tok::LBrace, "`{` after impl target type")?;
+            let mut methods = Vec::new();
+            while !self.is(&Tok::RBrace) {
+                if self.at_eof() {
+                    return self.err("unexpected end of file: missing `}` after impl block");
+                }
+                if !self.eat(&Tok::Fn) {
+                    let t = self.peek().clone();
+                    return Err(format!(
+                        "{}:{}: expected a method declaration starting with `fn`/`kriya`, found {}",
+                        t.line,
+                        t.col,
+                        describe(&t.kind)
+                    ));
+                }
+                let mline = self.peek().line;
+                let method = self.parse_fn_def(mline, false)?;
+                if !method.type_params.is_empty() {
+                    return self.err("generic methods inside impl blocks are not supported yet");
+                }
+                methods.push(method);
+            }
+            self.expect(&Tok::RBrace, "`}`")?;
+            Ok(ImplDef {
+                trait_name,
+                type_params,
+                bounds,
+                target,
+                methods,
+                line,
+            })
+        })();
+        self.type_params = saved;
         parsed
     }
 

@@ -2,6 +2,8 @@ use super::*;
 
 pub(crate) struct Analysis<'p> {
     fns: HashMap<&'p str, &'p FnDef>,
+    traits: HashMap<String, TraitDef>,
+    impls: Vec<ImplDef>,
     structs: HashMap<String, &'p StructDef>,
     enums: HashMap<String, &'p EnumDef>,
     generic_structs: HashMap<String, StructDef>,
@@ -160,8 +162,11 @@ pub(crate) fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
     }
     check_struct_cycles(&structs, &enums, &generic_structs, &generic_enums)?;
     validate_matches(prog, &fns, &structs, &enums, &generic_enums)?;
+    let (traits, impls) = validate_traits(prog, &fns)?;
     Ok(Analysis {
         fns,
+        traits,
+        impls,
         structs,
         enums,
         generic_structs,
@@ -183,6 +188,8 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
         .collect();
     let mut it = Interp {
         fns: info.fns,
+        traits: info.traits,
+        impls: info.impls,
         structs: concrete_structs,
         enums: concrete_enums,
         generic_structs: info.generic_structs,
@@ -195,7 +202,14 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
         cli_args: cli_args.to_vec(),
     };
     for s in prog {
-        if matches!(s, Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_)) {
+        if matches!(
+            s,
+            Stmt::Fn(_)
+                | Stmt::StructDef(_)
+                | Stmt::EnumDef(_)
+                | Stmt::TraitDef(_)
+                | Stmt::ImplDef(_)
+        ) {
             continue;
         }
         match it.exec_stmt(s) {
@@ -209,7 +223,10 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn pattern_collect_names(p: &BindingPattern, out: &mut Vec<String>) -> Result<(), String> {
+pub(crate) fn pattern_collect_names(
+    p: &BindingPattern,
+    out: &mut Vec<String>,
+) -> Result<(), String> {
     match p {
         BindingPattern::Name(n) => {
             if out.contains(n) {
