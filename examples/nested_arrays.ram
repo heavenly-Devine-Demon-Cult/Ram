@@ -1,0 +1,28 @@
+// Nested arrays, deep equality, and struct/array search.
+rachana bindu {
+    x: purnanka
+    naam: vakya
+}
+
+rachana peti {
+    grid: [[purnanka]]
+    b: [bindu]
+}
+
+dhruva grid: [[purnanka]] = [[1, 2], [3, 4], [5]]
+likh_pankti(grid)
+likh_pankti(len(grid), " ", grid[1][0])
+likh_pankti(grid == [[1, 2], [3, 4], [5]], " ", grid[0] == [1, 3])
+likh_pankti(contains(grid, [3, 4]), " ", index_of(grid, [5]))
+
+dhruva b = bindu { x: 1, naam: "ram" }
+dhruva same = bindu { x: 1, naam: "ram" }
+dhruva other = bindu { x: 2, naam: "ram" }
+likh_pankti(b == same, " ", b != other)
+dhruva bs: [bindu] = [b, other]
+likh_pankti(contains(bs, same), " ", index_of(bs, same))
+
+dhruva p1 = peti { grid: grid, b: bs }
+dhruva p2 = peti { grid: [[1, 2], [3, 4], [5]], b: [b, other] }
+likh_pankti(p1 == p2)
+likh_pankti(p1)

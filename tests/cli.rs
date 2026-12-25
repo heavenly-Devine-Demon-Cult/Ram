@@ -486,17 +486,13 @@ fn array_static_errors_are_rejected() {
         err
     );
 
-    // Nested arrays are rejected in compiled mode (check uses the C backend).
+    // Nested array literals still have to agree on their element type.
     let (ok, _, err) = check_src(
-        "arr_nested",
-        "dhruva a = [[1, 2], [3, 4]]\nlikh_pankti(a)\n",
+        "arr_nested_mismatch",
+        "dhruva a = [[1, 2], [\"x\"]]\nlikh_pankti(a)\n",
     );
     assert!(!ok);
-    assert!(
-        err.contains("not supported in compiled mode"),
-        "unexpected error: {}",
-        err
-    );
+    assert!(err.contains("same type"), "unexpected error: {}", err);
 }
 
 const STRUCTS_OUT: &str = "a = Bindu { x: 3, y: 4 }\ndurnam(a) = 5\na (unchanged) = Bindu { x: 3, y: 4 }\nb (copy) = Bindu { x: 12, y: 5 }\nc = Bindu { x: 12, y: 5 }\ns = Vidyarthi { nama: Sita, ayu: 20, sthana: Bindu { x: 1.5, y: 2.5 }, sakriya: true }\ns.nama = Sita, s.sthana.x = 1.5\ns updated = Vidyarthi { nama: Sita, ayu: 21, sthana: Bindu { x: 3, y: 5 }, sakriya: true }\nactive? true\ny = Yatra { naam: yatra, padani: [1, 2, 3, 4] }\nfirst step = 1, steps = 4\nstep 1 step 2 step 3 step 4 \n";
@@ -2484,7 +2480,7 @@ likh_pankti(suchi("नमस्ते", ""), " ", suchi("abc", "z"), " ", antarg
 
 #[test]
 fn array_search_type_errors_are_rejected_in_both_modes() {
-    let struct_case = "rachana Bindu {\n    x: purnanka\n}\ndhruva bs = [Bindu { x: 1 }]\nlikh_pankti(antargata(bs, Bindu { x: 1 }))\n";
+    let struct_case = "rachana Bindu {\n    x: purnanka\n}\ndhruva bs = [Bindu { x: 1 }]\nlikh_pankti(antargata(bs, 1))\n";
     let cases: [(&str, &str, &str); 6] = [
         (
             "contains_elem_type",
@@ -2509,7 +2505,7 @@ fn array_search_type_errors_are_rejected_in_both_modes() {
         (
             "contains_structs",
             struct_case,
-            "`contains`/`antargata` expects an array of Int, Float, Bool, Str or an enum, found [Bindu]",
+            "`contains`/`antargata` expects an element of type Bindu for this array, found Int",
         ),
         (
             "contains_arity",
@@ -2954,6 +2950,31 @@ fn literal_pattern_examples_match_in_both_modes() {
         assert!(ok, "{} failed: {}", name, err);
         assert_eq!(out, expected, "interpreter output for {}", name);
         if let Some(exe) = build_exe(&format!("literals_{}", name), &path) {
+            let (code, nout, nerr) = run_io(Command::new(&exe), None);
+            assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
+            assert_eq!(nout, expected, "native output for {}", name);
+        }
+    }
+}
+
+#[test]
+fn nested_array_examples_match_in_both_modes() {
+    let cases = [
+        (
+            "nested_arrays.ram",
+            "[[1, 2], [3, 4], [5]]\n3 3\ntrue false\ntrue 2\ntrue true\ntrue 0\ntrue\npeti { grid: [[1, 2], [3, 4], [5]], b: [bindu { x: 1, naam: ram }, bindu { x: 2, naam: ram }] }\n",
+        ),
+        (
+            "nested_arrays_en.ram",
+            "[[1, 2], [3, 4], [5]]\n3 3\ntrue false\ntrue 2\ntrue true\ntrue 0\ntrue\nBox { grid: [[1, 2], [3, 4], [5]], points: [Point { x: 1, name: ram }, Point { x: 2, name: ram }] }\n",
+        ),
+    ];
+    for (name, expected) in cases {
+        let path = example(name);
+        let (ok, out, err) = run_file(&path);
+        assert!(ok, "{} failed: {}", name, err);
+        assert_eq!(out, expected, "interpreter output for {}", name);
+        if let Some(exe) = build_exe(&format!("nested_arrays_{}", name), &path) {
             let (code, nout, nerr) = run_io(Command::new(&exe), None);
             assert_eq!(code, Some(0), "native {} stderr: {}", name, nerr);
             assert_eq!(nout, expected, "native output for {}", name);
@@ -3648,6 +3669,116 @@ fn enum_array_type_errors_are_rejected_in_both_modes() {
             err
         );
         let (cok, _, cerr) = check_src(&format!("enum_arr_c_{}", name), src);
+        assert!(!cok, "checker accepted `{}`", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for `{}` was: {}",
+            name,
+            cerr
+        );
+    }
+}
+
+#[test]
+fn nested_arrays_work_in_both_modes() {
+    let src = r#"dhruva grid: [[purnanka]] = [[1, 2], [3, 4], [5]]
+likh_pankti(grid)
+likh_pankti(len(grid), " ", len(grid[0]), " ", grid[1][0])
+likh_pankti(grid == [[1, 2], [3, 4], [5]], " ", grid != [[1, 2], [3, 4]], " ", grid[0] == [1, 2], " ", grid[0] == [1, 3])
+likh_pankti(contains(grid, [3, 4]), " ", index_of(grid, [5]), " ", index_of(grid, [9]))
+cara g2: [[purnanka]] = []
+push(g2, [7, 8])
+push(g2, [9])
+likh_pankti(g2, " ", reverse(g2), " ", g2[0][1])
+prati row madhye g2 { prati n madhye row { likh_pankti(n); } }
+cara poprow: [purnanka] = pop(g2)
+likh_pankti(poprow, " ", g2)
+cara slice: [[purnanka]] = grid[0..2]
+likh_pankti(slice)
+cara nested: [[[vakya]]] = [[["a", "b"]], [["c"]]]
+likh_pankti(nested, " ", nested[0][0][1], " ", contains(nested, [["c"]]))
+"#;
+    let expected = "[[1, 2], [3, 4], [5]]\n3 2 3\ntrue true true false\ntrue 2 -1\n[[7, 8], [9]] [[9], [7, 8]] 8\n7\n8\n9\n[9] [[7, 8]]\n[[1, 2], [3, 4]]\n[[[a, b]], [[c]]] b true\n";
+    let (ok, out, err) = run_src("nested_arrays", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("nested_arrays", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn struct_and_array_equality_and_search_work_in_both_modes() {
+    let src = r#"varga rang { lal(purnanka), nil }
+rachana bindu { x: purnanka, naam: vakya }
+rachana peti { b: [bindu], grid: [[purnanka]], rang: rang }
+
+dhruva b1 = bindu { x: 1, naam: "ram" }
+dhruva b2 = bindu { x: 1, naam: "ram" }
+dhruva b3 = bindu { x: 2, naam: "ram" }
+likh_pankti(b1 == b2, " ", b1 != b3, " ", b1 == b3)
+dhruva bs: [bindu] = [b1, b3]
+likh_pankti(contains(bs, b2), " ", contains(bs, bindu { x: 2, naam: "ram" }), " ", index_of(bs, bindu { x: 2, naam: "ram" }), " ", index_of(bs, bindu { x: 9, naam: "x" }))
+cara bs2 = [b1]
+push(bs2, b2)
+likh_pankti(bs2 == [b2, b1], " ", bs2 == [b1, b2])
+dhruva p1 = peti { b: [b1, b3], grid: [[1, 2]], rang: rang.lal(7) }
+dhruva p2 = peti { b: [b1, b3], grid: [[1, 2]], rang: rang.lal(7) }
+dhruva p3 = peti { b: [b1, b3], grid: [[1, 3]], rang: rang.lal(7) }
+dhruva p4 = peti { b: [b1, b3], grid: [[1, 2]], rang: rang.nil }
+likh_pankti(p1 == p2, " ", p1 == p3, " ", p1 == p4)
+likh_pankti(p1)
+"#;
+    let expected = "true true false\ntrue true 1 -1\ntrue true\ntrue false false\npeti { b: [bindu { x: 1, naam: ram }, bindu { x: 2, naam: ram }], grid: [[1, 2]], rang: rang.lal(7) }\n";
+    let (ok, out, err) = run_src("struct_array_eq", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("struct_array_eq", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn equality_and_search_type_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 5] = [
+        (
+            "array_eq_mismatch",
+            "dhruva a = [1, 2]\ndhruva b = [\"x\"]\nlikh_pankti(a == b)\n",
+            "cannot apply `==` to [Int] and [Str]",
+        ),
+        (
+            "array_ordering",
+            "dhruva a = [1, 2]\nlikh_pankti(a < a)\n",
+            "cannot apply `<` to [Int] and [Int]",
+        ),
+        (
+            "struct_eq_mismatch",
+            "rachana A { x: purnanka }\nrachana B { x: purnanka }\ndhruva a = A { x: 1 }\ndhruva b = B { x: 1 }\nlikh_pankti(a == b)\n",
+            "cannot apply `==` to A and B",
+        ),
+        (
+            "struct_ordering",
+            "rachana A { x: purnanka }\ndhruva a = A { x: 1 }\nlikh_pankti(a < a)\n",
+            "cannot apply `<` to A and A",
+        ),
+        (
+            "search_nested_mismatch",
+            "dhruva a: [[purnanka]] = [[1]]\nlikh_pankti(contains(a, 1))\n",
+            "`contains`/`antargata` expects an element of type [Int] for this array, found Int",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("eq_err_i_{}", name), src);
+        assert!(!ok, "interpreter accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for `{}` was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("eq_err_c_{}", name), src);
         assert!(!cok, "checker accepted `{}`", name);
         assert!(
             cerr.contains(needle),

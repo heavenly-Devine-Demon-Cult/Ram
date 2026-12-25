@@ -114,72 +114,26 @@ pub fn type_name(t: &Type) -> String {
     }
 }
 
-/// Index of `needle` in a scalar array, or -1. Rejects mismatched element
-/// types and arrays of structs/nested arrays the same way both backends do.
+/// Index of `needle` in an array, or -1. Elements are compared structurally
+/// the same way the native backend compares them (enums, structs and nested
+/// arrays included).
 fn array_search_index(
     arr: &Rc<RefCell<ArrVal>>,
     needle: &Value,
-    enums: &HashMap<String, &EnumDef>,
     line: usize,
     label: &str,
 ) -> Result<i64, EvalErr> {
     let b = arr.borrow();
-    let pos = match (&b.elem, needle) {
-        (Type::Int, Value::Int(n)) => b
-            .items
-            .iter()
-            .position(|v| matches!(v, Value::Int(x) if x == n)),
-        (Type::Float, Value::Float(n)) => b
-            .items
-            .iter()
-            .position(|v| matches!(v, Value::Float(x) if x == n)),
-        (Type::Bool, Value::Bool(n)) => b
-            .items
-            .iter()
-            .position(|v| matches!(v, Value::Bool(x) if x == n)),
-        (Type::Str, Value::Str(n)) => b
-            .items
-            .iter()
-            .position(|v| matches!(v, Value::Str(x) if x == n)),
-        (Type::Struct(ename), Value::Enum(n)) if enums.contains_key(ename) => {
-            if &n.name != ename {
-                return err(format!(
-                    "{}: {} expects an element of type {} for this array, found {}",
-                    line, label, ename, n.name
-                ));
-            }
-            b.items
-                .iter()
-                .position(|v| matches!(v, Value::Enum(e) if enum_values_equal(e, n)))
-        }
-        (Type::Int | Type::Float | Type::Bool | Type::Str, other) => {
-            return err(format!(
-                "{}: {} expects an element of type {} for this array, found {}",
-                line,
-                label,
-                type_name(&b.elem),
-                other.ty_name()
-            ));
-        }
-        (Type::Struct(ename), other) if enums.contains_key(ename) => {
-            return err(format!(
-                "{}: {} expects an element of type {} for this array, found {}",
-                line,
-                label,
-                ename,
-                other.ty_name()
-            ));
-        }
-        (other, _) => {
-            return err(format!(
-                "{}: {} expects an array of Int, Float, Bool, Str or an enum, found [{}]",
-                line,
-                label,
-                type_name(other)
-            ));
-        }
-    };
-    Ok(match pos {
+    if needle.type_of() != b.elem {
+        return err(format!(
+            "{}: {} expects an element of type {} for this array, found {}",
+            line,
+            label,
+            type_name(&b.elem),
+            needle.ty_name()
+        ));
+    }
+    Ok(match b.items.iter().position(|v| values_equal(v, needle)) {
         Some(i) => i as i64,
         None => -1,
     })
@@ -2354,7 +2308,7 @@ impl<'a> Interp<'a> {
                         }
                         (Value::Array(a), needle) => {
                             let idx =
-                                array_search_index(a, needle, &self.enums, line, "`contains`/`antargata`")?;
+                                array_search_index(a, needle, line, "`contains`/`antargata`")?;
                             Ok(Value::Bool(idx >= 0))
                         }
                         (Value::Str(_), b) => err(format!(
@@ -2425,7 +2379,7 @@ impl<'a> Interp<'a> {
                             }))
                         }
                         (Value::Array(a), needle) => {
-                            let idx = array_search_index(a, needle, &self.enums, line, "`index_of`/`suchi`")?;
+                            let idx = array_search_index(a, needle, line, "`index_of`/`suchi`")?;
                             Ok(Value::Int(idx))
                         }
                         (Value::Str(_), b) => err(format!(
@@ -3190,6 +3144,37 @@ fn match_enum_pattern(
     }
 }
 
+fn values_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Unit, Value::Unit) => true,
+        (Value::Enum(x), Value::Enum(y)) => enum_values_equal(x, y),
+        (Value::Struct(x), Value::Struct(y)) => {
+            x.name == y.name
+                && x.fields.len() == y.fields.len()
+                && x.fields
+                    .iter()
+                    .zip(y.fields.iter())
+                    .all(|((xn, xv), (yn, yv))| xn == yn && values_equal(xv, yv))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            let xb = x.borrow();
+            let yb = y.borrow();
+            xb.elem == yb.elem
+                && xb.items.len() == yb.items.len()
+                && xb
+                    .items
+                    .iter()
+                    .zip(yb.items.iter())
+                    .all(|(u, v)| values_equal(u, v))
+        }
+        _ => false,
+    }
+}
+
 fn enum_values_equal(a: &EnumVal, b: &EnumVal) -> bool {
     if a.name != b.name || a.variant != b.variant || a.fields.len() != b.fields.len() {
         return false;
@@ -3197,13 +3182,7 @@ fn enum_values_equal(a: &EnumVal, b: &EnumVal) -> bool {
     a.fields
         .iter()
         .zip(b.fields.iter())
-        .all(|(x, y)| match (x, y) {
-            (Value::Int(x), Value::Int(y)) => x == y,
-            (Value::Float(x), Value::Float(y)) => x == y,
-            (Value::Bool(x), Value::Bool(y)) => x == y,
-            (Value::Str(x), Value::Str(y)) => x == y,
-            _ => false,
-        })
+        .all(|(x, y)| values_equal(x, y))
 }
 
 fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
@@ -3281,6 +3260,28 @@ fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
                 return type_error(op, &l, &r, line);
             }
             let equal = enum_values_equal(a, b);
+            return match op {
+                Eq => Ok(Bool(equal)),
+                Ne => Ok(Bool(!equal)),
+                _ => type_error(op, &l, &r, line),
+            };
+        }
+        (Struct(a), Struct(b)) => {
+            if a.name != b.name {
+                return type_error(op, &l, &r, line);
+            }
+            let equal = values_equal(&l, &r);
+            return match op {
+                Eq => Ok(Bool(equal)),
+                Ne => Ok(Bool(!equal)),
+                _ => type_error(op, &l, &r, line),
+            };
+        }
+        (Array(_), Array(_)) => {
+            if l.type_of() != r.type_of() {
+                return type_error(op, &l, &r, line);
+            }
+            let equal = values_equal(&l, &r);
             return match op {
                 Eq => Ok(Bool(equal)),
                 Ne => Ok(Bool(!equal)),

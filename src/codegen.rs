@@ -26,6 +26,9 @@ enum CType {
     ArrStr,
     ArrStruct(&'static str),
     ArrEnum(&'static str),
+    /// Array whose element is itself an array. The inner type is leaked so
+    /// `CType` can stay `Copy`; recursive array types like `[[[Int]]]` work.
+    ArrNested(&'static CType),
     /// User-defined struct type; carries the source name (interned for the
     /// lifetime of the compiler process).
     Struct(&'static str),
@@ -39,6 +42,10 @@ fn struct_tag(name: &str) -> CType {
 
 fn struct_print_fn(name: &str) -> String {
     format!("ram_print_s_{}", mangle(name))
+}
+
+fn struct_eq_fn(name: &str) -> String {
+    format!("ram_eq_s_{}", mangle(name))
 }
 
 fn enum_tag(name: &str) -> CType {
@@ -132,7 +139,8 @@ impl CType {
             | CType::ArrBool
             | CType::ArrStr
             | CType::ArrStruct(_)
-            | CType::ArrEnum(_) => "RamArr*".to_string(),
+            | CType::ArrEnum(_)
+            | CType::ArrNested(_) => "RamArr*".to_string(),
             CType::Struct(n) => format!("RamS_{}", mangle(n)),
             CType::Enum(n) => format!("RamE_{}", mangle(n)),
         }
@@ -151,6 +159,7 @@ impl CType {
             CType::ArrStr => "[Str]".to_string(),
             CType::ArrStruct(n) => format!("[{}]", n),
             CType::ArrEnum(n) => format!("[{}]", n),
+            CType::ArrNested(inner) => format!("[{}]", inner.name()),
             CType::Struct(n) => n.to_string(),
             CType::Enum(n) => n.to_string(),
         }
@@ -158,6 +167,19 @@ impl CType {
 
     fn is_num(self) -> bool {
         matches!(self, CType::Int | CType::Float)
+    }
+
+    fn is_array(self) -> bool {
+        matches!(
+            self,
+            CType::ArrInt
+                | CType::ArrFloat
+                | CType::ArrBool
+                | CType::ArrStr
+                | CType::ArrStruct(_)
+                | CType::ArrEnum(_)
+                | CType::ArrNested(_)
+        )
     }
 
     /// Element type for array types.
@@ -169,6 +191,7 @@ impl CType {
             CType::ArrStr => Some(CType::Str),
             CType::ArrStruct(n) => Some(CType::Struct(n)),
             CType::ArrEnum(n) => Some(CType::Enum(n)),
+            CType::ArrNested(inner) => Some(*inner),
             _ => None,
         }
     }
@@ -181,19 +204,13 @@ impl CType {
             CType::Str => Some(CType::ArrStr),
             CType::Struct(n) => Some(CType::ArrStruct(n)),
             CType::Enum(n) => Some(CType::ArrEnum(n)),
-            _ => None,
-        }
-    }
-
-    /// Name of the C print helper for an array type (if this is an array).
-    fn arr_print_helper(self) -> Option<String> {
-        match self {
-            CType::ArrInt => Some("ram_print_arr_i".to_string()),
-            CType::ArrFloat => Some("ram_print_arr_f".to_string()),
-            CType::ArrBool => Some("ram_print_arr_b".to_string()),
-            CType::ArrStr => Some("ram_print_arr_s".to_string()),
-            CType::ArrStruct(n) => Some(format!("ram_print_arr_s_{}", mangle(n))),
-            CType::ArrEnum(n) => Some(format!("ram_print_arr_e_{}", mangle(n))),
+            CType::ArrNested(_) => Some(CType::ArrNested(Box::leak(Box::new(e)))),
+            CType::ArrInt
+            | CType::ArrFloat
+            | CType::ArrBool
+            | CType::ArrStr
+            | CType::ArrStruct(_)
+            | CType::ArrEnum(_) => Some(CType::ArrNested(Box::leak(Box::new(e)))),
             _ => None,
         }
     }
@@ -210,7 +227,8 @@ impl CType {
             | CType::ArrBool
             | CType::ArrStr
             | CType::ArrStruct(_)
-            | CType::ArrEnum(_) => "((RamArr*)0)".to_string(),
+            | CType::ArrEnum(_)
+            | CType::ArrNested(_) => "((RamArr*)0)".to_string(),
             CType::Struct(_) | CType::Enum(_) => format!("({}){{0}}", self.c_name()),
         }
     }
@@ -1124,6 +1142,13 @@ fn store_u64(ty: CType, code: &str) -> String {
                 tag, tag, tag, code
             )
         }
+        CType::ArrInt
+        | CType::ArrFloat
+        | CType::ArrBool
+        | CType::ArrStr
+        | CType::ArrStruct(_)
+        | CType::ArrEnum(_)
+        | CType::ArrNested(_) => format!("((uint64_t)(uintptr_t)({}))", code),
         _ => unreachable!("store_u64 called with non-element type"),
     }
 }
@@ -1137,6 +1162,13 @@ fn decode_u64(ty: CType, raw: &str) -> String {
         CType::Str => format!("((const char*)(uintptr_t)({}))", raw),
         CType::Struct(n) => format!("(*(({}*)(uintptr_t)({})))", struct_tag(n).c_name(), raw),
         CType::Enum(n) => format!("(*(({}*)(uintptr_t)({})))", enum_tag(n).c_name(), raw),
+        CType::ArrInt
+        | CType::ArrFloat
+        | CType::ArrBool
+        | CType::ArrStr
+        | CType::ArrStruct(_)
+        | CType::ArrEnum(_)
+        | CType::ArrNested(_) => format!("((RamArr*)(uintptr_t)({}))", raw),
         _ => unreachable!("decode_u64 called with non-element type"),
     }
 }
@@ -1696,6 +1728,16 @@ impl Cg {
                     0,
                     &format!("static void ram_print_arr_s_{}(RamArr* a);", mangle(name)),
                 );
+                line(
+                    &mut out,
+                    0,
+                    &format!(
+                        "static bool {}({} a, {} b);",
+                        struct_eq_fn(name),
+                        struct_tag(name).c_name(),
+                        struct_tag(name).c_name()
+                    ),
+                );
             }
             out.push('\n');
             for name in self.struct_order.clone() {
@@ -1725,40 +1767,8 @@ impl Cg {
                         &format!("printf(\"%s\", {});", c_escape(&format!("{}: ", fname))),
                     );
                     let fe = c_field("v", fname);
-                    match ft {
-                        CType::Int => line(
-                            &mut out,
-                            1,
-                            &format!("printf(\"%lld\", (long long)({}));", fe),
-                        ),
-                        CType::Float => line(
-                            &mut out,
-                            1,
-                            &format!("printf(\"%.15g\", (double)({}));", fe),
-                        ),
-                        CType::Bool => line(
-                            &mut out,
-                            1,
-                            &format!("printf(\"%s\", ({}) ? \"true\" : \"false\");", fe),
-                        ),
-                        CType::Str => line(&mut out, 1, &format!("printf(\"%s\", {});", fe)),
-                        CType::ArrInt
-                        | CType::ArrFloat
-                        | CType::ArrBool
-                        | CType::ArrStr
-                        | CType::ArrStruct(_)
-                        | CType::ArrEnum(_) => {
-                            let helper = ft.arr_print_helper().unwrap();
-                            line(&mut out, 1, &format!("{}({});", helper, fe));
-                        }
-                        CType::Struct(n) => {
-                            line(&mut out, 1, &format!("{}({});", struct_print_fn(n), fe))
-                        }
-                        CType::Enum(n) => {
-                            line(&mut out, 1, &format!("{}({});", enum_print_fn(n), fe))
-                        }
-                        CType::Unit => {}
-                    }
+                    let pc = self.print_code(*ft, &fe);
+                    line(&mut out, 1, &pc);
                 }
                 line(&mut out, 1, "printf(\" }\");");
                 line(&mut out, 0, "}");
@@ -1789,6 +1799,36 @@ impl Cg {
                 );
                 line(&mut out, 1, "}");
                 line(&mut out, 1, "printf(\"]\");");
+                line(&mut out, 0, "}");
+                out.push('\n');
+            }
+            // Struct equality helpers (deep equality for fields, including
+            // nested structs, enums and arrays).
+            for name in self.struct_order.clone() {
+                let info = self.structs.get(&name).unwrap().clone();
+                let tag = struct_tag(&name).c_name();
+                line(
+                    &mut out,
+                    0,
+                    &format!(
+                        "static bool {}({} a, {} b) {{",
+                        struct_eq_fn(&name),
+                        tag,
+                        tag
+                    ),
+                );
+                let mut conds: Vec<String> = Vec::new();
+                for (fname, ft) in &info.fields {
+                    let a = c_field("a", fname);
+                    let b = c_field("b", fname);
+                    conds.push(self.eq_code(*ft, &a, &b));
+                }
+                let cond = if conds.is_empty() {
+                    "true".to_string()
+                } else {
+                    conds.join(" && ")
+                };
+                line(&mut out, 1, &format!("return {};", cond));
                 line(&mut out, 0, "}");
                 out.push('\n');
             }
@@ -1938,6 +1978,65 @@ impl Cg {
         let n = self.tmp;
         self.tmp += 1;
         format!("__ram_{}_{}", hint, n)
+    }
+
+    /// C statements that print one value of `ty`. Arrays (including nested
+    /// arrays) are printed with an inline loop so every element type works
+    /// without needing a helper function per nested array shape.
+    fn print_code(&mut self, ty: CType, code: &str) -> String {
+        match ty {
+            CType::Int => format!("printf(\"%lld\", (long long)({}));", code),
+            CType::Float => format!("printf(\"%.15g\", (double)({}));", code),
+            CType::Bool => format!("printf(\"%s\", ({}) ? \"true\" : \"false\");", code),
+            CType::Str => format!("printf(\"%s\", {});", code),
+            CType::Unit => "(void)0;".to_string(),
+            CType::Struct(n) => format!("{}({});", struct_print_fn(n), code),
+            CType::Enum(n) => format!("{}({});", enum_print_fn(n), code),
+            _ if ty.is_array() => {
+                let inner = ty.elem().unwrap();
+                let atmp = self.fresh("pa");
+                let itmp = self.fresh("pi");
+                let vtmp = self.fresh("pv");
+                let load = load_from(inner, &atmp, &itmp);
+                let body = self.print_code(inner, &vtmp);
+                format!(
+                    "{{ RamArr* {atmp} = {code}; printf(\"[\"); for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ if ({itmp}) printf(\", \"); {} {vtmp} = {}; {} }} printf(\"]\"); }}",
+                    inner.c_name(),
+                    load,
+                    body
+                )
+            }
+            _ => unreachable!("print_code called with unsupported type"),
+        }
+    }
+
+    /// C boolean expression comparing two values of the same type. Arrays
+    /// compare deeply and structurally; structs and enums use their helpers.
+    fn eq_code(&mut self, ty: CType, a: &str, b: &str) -> String {
+        match ty {
+            CType::Int | CType::Float | CType::Bool => format!("(({}) == ({}))", a, b),
+            CType::Str => format!("(strcmp({}, {}) == 0)", a, b),
+            CType::Unit => "true".to_string(),
+            CType::Struct(n) => format!("{}({}, {})", struct_eq_fn(n), a, b),
+            CType::Enum(n) => format!("{}({}, {})", enum_eq_fn(n), a, b),
+            _ if ty.is_array() => {
+                let elem = ty.elem().unwrap();
+                let atmp = self.fresh("ea");
+                let btmp = self.fresh("eb");
+                let itmp = self.fresh("ei");
+                let res = self.fresh("ee");
+                let vtmp = self.fresh("ev");
+                let av = load_from(elem, &atmp, &itmp);
+                let bv = load_from(elem, &btmp, &itmp);
+                let cmp = self.eq_code(elem, &vtmp, &bv);
+                format!(
+                    "({{ bool {res} = true; RamArr* {atmp} = {a}; RamArr* {btmp} = {b}; if ({atmp}->len != {btmp}->len) {res} = false; else for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ {} {vtmp} = {}; if (!({cmp})) {{ {res} = false; break; }} }} {res}; }})",
+                    elem.c_name(),
+                    av
+                )
+            }
+            _ => unreachable!("eq_code called with unsupported type"),
+        }
     }
 
     /// Finds the C label for `break`/`continue`, honouring an optional RAM loop label.
@@ -3469,7 +3568,7 @@ impl Cg {
     }
 
     fn binop_code(
-        &self,
+        &mut self,
         op: BinOp,
         lt: CType,
         lc: &str,
@@ -3478,6 +3577,31 @@ impl Cg {
         line_no: usize,
     ) -> Result<(String, CType), String> {
         use BinOp::*;
+
+        // Arrays: equality is deep/structural; no ordering or arithmetic.
+        if lt.is_array() || rt.is_array() {
+            if lt != rt {
+                return Err(format!(
+                    "{}: cannot apply `{}` to {} and {}",
+                    line_no,
+                    op.symbol(),
+                    lt.name(),
+                    rt.name()
+                ));
+            }
+            let eq = self.eq_code(lt, lc, rc);
+            return match op {
+                Eq => Ok((eq, CType::Bool)),
+                Ne => Ok((format!("(!({}))", eq), CType::Bool)),
+                _ => Err(format!(
+                    "{}: cannot apply `{}` to {} and {}",
+                    line_no,
+                    op.symbol(),
+                    lt.name(),
+                    rt.name()
+                )),
+            };
+        }
 
         // Strings: + is sandhi (concatenation), comparisons are lexicographic.
         if lt == CType::Str || rt == CType::Str {
@@ -3521,6 +3645,33 @@ impl Cg {
                 Eq => Ok((format!("{}({}, {})", enum_eq_fn(ln), lc, rc), CType::Bool)),
                 Ne => Ok((
                     format!("(!{}({}, {}))", enum_eq_fn(ln), lc, rc),
+                    CType::Bool,
+                )),
+                _ => Err(format!(
+                    "{}: cannot apply `{}` to {} and {}",
+                    line_no,
+                    op.symbol(),
+                    lt.name(),
+                    rt.name()
+                )),
+            };
+        }
+
+        // Structs: equality compares every field structurally.
+        if let (CType::Struct(ln), CType::Struct(rn)) = (lt, rt) {
+            if ln != rn {
+                return Err(format!(
+                    "{}: cannot apply `{}` to {} and {}",
+                    line_no,
+                    op.symbol(),
+                    lt.name(),
+                    rt.name()
+                ));
+            }
+            return match op {
+                Eq => Ok((format!("{}({}, {})", struct_eq_fn(ln), lc, rc), CType::Bool)),
+                Ne => Ok((
+                    format!("(!{}({}, {}))", struct_eq_fn(ln), lc, rc),
                     CType::Bool,
                 )),
                 _ => Err(format!(
@@ -3694,38 +3845,9 @@ impl Cg {
                 let mut s = String::from("({ ");
                 for a in args {
                     let (c, t) = self.emit_expr(a)?;
-                    match t {
-                        CType::Int => {
-                            s.push_str(&format!("printf(\"%lld\", (long long)({})); ", c))
-                        }
-                        CType::Float => {
-                            s.push_str(&format!("printf(\"%.15g\", (double)({})); ", c))
-                        }
-                        CType::Bool => {
-                            s.push_str(&format!("printf(\"%s\", ({}) ? \"true\" : \"false\"); ", c))
-                        }
-                        CType::Str => s.push_str(&format!("printf(\"%s\", {}); ", c)),
-                        CType::Unit => s.push_str("(void)0; "),
-                        CType::ArrInt
-                        | CType::ArrFloat
-                        | CType::ArrBool
-                        | CType::ArrStr
-                        | CType::ArrStruct(_)
-                        | CType::ArrEnum(_) => {
-                            let helper = t.arr_print_helper().unwrap();
-                            let tmp = self.fresh("parr");
-                            s.push_str(&format!(
-                                "{{ RamArr* {} = {}; {}({}); }} ",
-                                tmp, c, helper, tmp
-                            ));
-                        }
-                        CType::Struct(n) => {
-                            s.push_str(&format!("{}({}); ", struct_print_fn(n), c));
-                        }
-                        CType::Enum(n) => {
-                            s.push_str(&format!("{}({}); ", enum_print_fn(n), c));
-                        }
-                    }
+                    let pc = self.print_code(t, &c);
+                    s.push_str(&pc);
+                    s.push(' ');
                 }
                 if canon == "println" {
                     s.push_str("printf(\"\\n\"); ");
@@ -4217,20 +4339,6 @@ impl Cg {
                     ));
                 }
                 if let Some(elem) = at.elem() {
-                    let helper: String = match elem {
-                        CType::Int => "ram_arr_index_i".to_string(),
-                        CType::Float => "ram_arr_index_d".to_string(),
-                        CType::Bool => "ram_arr_index_b".to_string(),
-                        CType::Str => "ram_arr_index_s".to_string(),
-                        CType::Enum(n) => enum_arr_index_fn(n),
-                        _ => {
-                            return Err(format!(
-                                "{}: `contains`/`antargata` expects an array of Int, Float, Bool, Str or an enum, found {}",
-                                line_no,
-                                at.name()
-                            ))
-                        }
-                    };
                     if bt != elem {
                         return Err(format!(
                             "{}: `contains`/`antargata` expects an element of type {} for this array, found {}",
@@ -4241,18 +4349,18 @@ impl Cg {
                     }
                     let atmp = self.fresh("a");
                     let btmp = self.fresh("b");
-                    let decl = if elem == CType::Str {
-                        format!("const char* {} = {};", btmp, bc)
-                    } else {
-                        format!("{} {} = {};", elem.c_name(), btmp, bc)
-                    };
-                    return Ok((
-                        format!(
-                            "({{ RamArr* {} = {}; {} {}({}, {}) >= 0; }})",
-                            atmp, ac, decl, helper, atmp, btmp
-                        ),
-                        CType::Bool,
-                    ));
+                    let itmp = self.fresh("i");
+                    let idx = self.fresh("idx");
+                    let vtmp = self.fresh("v");
+                    let load = load_from(elem, &atmp, &itmp);
+                    let cmp = self.eq_code(elem, &vtmp, &btmp);
+                    let search = format!(
+                        "({{ RamArr* {atmp} = {ac}; {} {btmp} = {bc}; int64_t {idx} = -1; for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ {} {vtmp} = {}; if ({cmp}) {{ {idx} = {itmp}; break; }} }} {idx}; }})",
+                        elem.c_name(),
+                        elem.c_name(),
+                        load
+                    );
+                    return Ok((format!("(({}) >= 0)", search), CType::Bool));
                 }
                 Err(format!(
                     "{}: `contains`/`antargata` expects a Str or an array as its first argument, found {}",
@@ -4332,20 +4440,6 @@ impl Cg {
                     ));
                 }
                 if let Some(elem) = at.elem() {
-                    let helper: String = match elem {
-                        CType::Int => "ram_arr_index_i".to_string(),
-                        CType::Float => "ram_arr_index_d".to_string(),
-                        CType::Bool => "ram_arr_index_b".to_string(),
-                        CType::Str => "ram_arr_index_s".to_string(),
-                        CType::Enum(n) => enum_arr_index_fn(n),
-                        _ => {
-                            return Err(format!(
-                                "{}: `index_of`/`suchi` expects an array of Int, Float, Bool, Str or an enum, found {}",
-                                line_no,
-                                at.name()
-                            ))
-                        }
-                    };
                     if bt != elem {
                         return Err(format!(
                             "{}: `index_of`/`suchi` expects an element of type {} for this array, found {}",
@@ -4356,18 +4450,18 @@ impl Cg {
                     }
                     let atmp = self.fresh("a");
                     let btmp = self.fresh("b");
-                    let decl = if elem == CType::Str {
-                        format!("const char* {} = {};", btmp, bc)
-                    } else {
-                        format!("{} {} = {};", elem.c_name(), btmp, bc)
-                    };
-                    return Ok((
-                        format!(
-                            "({{ RamArr* {} = {}; {} {}({}, {}); }})",
-                            atmp, ac, decl, helper, atmp, btmp
-                        ),
-                        CType::Int,
-                    ));
+                    let itmp = self.fresh("i");
+                    let idx = self.fresh("idx");
+                    let vtmp = self.fresh("v");
+                    let load = load_from(elem, &atmp, &itmp);
+                    let cmp = self.eq_code(elem, &vtmp, &btmp);
+                    let search = format!(
+                        "({{ RamArr* {atmp} = {ac}; {} {btmp} = {bc}; int64_t {idx} = -1; for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ {} {vtmp} = {}; if ({cmp}) {{ {idx} = {itmp}; break; }} }} {idx}; }})",
+                        elem.c_name(),
+                        elem.c_name(),
+                        load
+                    );
+                    return Ok((search, CType::Int));
                 }
                 Err(format!(
                     "{}: `index_of`/`suchi` expects a Str or an array as its first argument, found {}",
@@ -4668,7 +4762,10 @@ impl Cg {
                     CType::ArrInt => 0,
                     CType::ArrFloat => 1,
                     CType::ArrStr => 2,
-                    CType::ArrBool | CType::ArrStruct(_) | CType::ArrEnum(_) => {
+                    CType::ArrBool
+                    | CType::ArrStruct(_)
+                    | CType::ArrEnum(_)
+                    | CType::ArrNested(_) => {
                         return Err(format!(
                             "{}: `sort`/`kramay` expects an array of Int, Float or Str, found {}",
                             line_no,
@@ -4709,6 +4806,7 @@ impl Cg {
                         | CType::ArrStr
                         | CType::ArrStruct(_)
                         | CType::ArrEnum(_)
+                        | CType::ArrNested(_)
                 ) {
                     return Err(format!(
                         "{}: `reverse`/`viparyay` expects an array, found {}",

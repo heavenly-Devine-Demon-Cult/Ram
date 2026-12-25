@@ -1,0 +1,28 @@
+// Nested arrays, deep equality, and struct/array search.
+struct Point {
+    x: Int
+    name: Str
+}
+
+struct Box {
+    grid: [[Int]]
+    points: [Point]
+}
+
+let grid: [[Int]] = [[1, 2], [3, 4], [5]]
+println(grid)
+println(len(grid), " ", grid[1][0])
+println(grid == [[1, 2], [3, 4], [5]], " ", grid[0] == [1, 3])
+println(contains(grid, [3, 4]), " ", index_of(grid, [5]))
+
+let p = Point { x: 1, name: "ram" }
+let same = Point { x: 1, name: "ram" }
+let other = Point { x: 2, name: "ram" }
+println(p == same, " ", p != other)
+let ps: [Point] = [p, other]
+println(contains(ps, same), " ", index_of(ps, same))
+
+let b1 = Box { grid: grid, points: ps }
+let b2 = Box { grid: [[1, 2], [3, 4], [5]], points: [p, other] }
+println(b1 == b2)
+println(b1)
