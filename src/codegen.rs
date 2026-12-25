@@ -38,6 +38,16 @@ enum CType {
     /// Immutable tuple value. Elements are stored in a GC-managed RamTuple;
     /// the slice is leaked so CType can stay Copy.
     Tuple(&'static [CType]),
+    /// First-class function value: parameters and return type, both leaked so
+    /// CType can stay Copy. At runtime this is a GC-managed RamClosure pointer.
+    Func(&'static [CType], &'static CType),
+}
+
+fn func_ct(params: Vec<CType>, ret: CType) -> CType {
+    CType::Func(
+        Box::leak(params.into_boxed_slice()),
+        Box::leak(Box::new(ret)),
+    )
 }
 
 fn struct_tag(name: &str) -> CType {
@@ -149,6 +159,7 @@ impl CType {
             CType::Struct(n) => format!("RamS_{}", mangle(n)),
             CType::Enum(n) => format!("RamE_{}", mangle(n)),
             CType::Tuple(_) => "RamTuple*".to_string(),
+            CType::Func(_, _) => "RamClosure*".to_string(),
         }
     }
 
@@ -175,6 +186,18 @@ impl CType {
                     format!("({},)", parts[0])
                 } else {
                     format!("({})", parts.join(", "))
+                }
+            }
+            CType::Func(params, ret) => {
+                let ps = params
+                    .iter()
+                    .map(|t| t.name())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if *ret == CType::Unit {
+                    format!("fn({})", ps)
+                } else {
+                    format!("fn({}) -> {}", ps, ret.name())
                 }
             }
         }
@@ -227,7 +250,8 @@ impl CType {
             | CType::ArrStruct(_)
             | CType::ArrEnum(_)
             | CType::Map(_)
-            | CType::Tuple(_) => Some(CType::ArrNested(Box::leak(Box::new(e)))),
+            | CType::Tuple(_)
+            | CType::Func(_, _) => Some(CType::ArrNested(Box::leak(Box::new(e)))),
             _ => None,
         }
     }
@@ -249,6 +273,7 @@ impl CType {
             CType::Map(_) => "((RamMap*)0)".to_string(),
             CType::Struct(_) | CType::Enum(_) => format!("({}){{0}}", self.c_name()),
             CType::Tuple(_) => "((RamTuple*)0)".to_string(),
+            CType::Func(_, _) => "((RamClosure*)0)".to_string(),
         }
     }
 }
@@ -313,6 +338,18 @@ fn to_ctype<K>(
             } else {
                 Err(format!("unknown generic type `{}`", t.display()))
             }
+        }
+        Type::Func(params, ret) => {
+            let mut cps = Vec::with_capacity(params.len());
+            for p in params {
+                let cp = to_ctype(p, structs, enums)?;
+                if cp == CType::Unit {
+                    return Err("function parameter cannot have type Unit".to_string());
+                }
+                cps.push(cp);
+            }
+            let cr = to_ctype(ret, structs, enums)?;
+            Ok(func_ct(cps, cr))
         }
         Type::Param(name) => Err(format!("unresolved generic type parameter `{}`", name)),
         Type::Option(inner) => {
@@ -382,6 +419,19 @@ fn to_ctype<K>(
 struct Var {
     ty: CType,
     mutable: bool,
+    /// For captured variables, a direct C expression reading the closure
+    /// environment slot instead of a C local variable.
+    c_expr: Option<String>,
+}
+
+impl Var {
+    fn local(ty: CType, mutable: bool) -> Var {
+        Var {
+            ty,
+            mutable,
+            c_expr: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1240,6 +1290,33 @@ static void ram_arr_push(RamArr* a, uint64_t v) {
     a->data[a->len++] = v;
 }
 
+/* ---- first-class functions (closures) ----
+ * A closure is a GC-managed object holding a uniform code pointer, an arity
+ * and an optional GC-managed environment array. Each environment slot is a
+ * uint64_t-encoded RAM value; conservative GC scans the array payload, so
+ * captured strings, arrays, maps, structs and closures stay alive. */
+typedef uint64_t (*RamClosureCode)(void* env, int64_t argc, uint64_t* argv);
+typedef struct RamClosure {
+    RamClosureCode code;
+    uint64_t* env;
+    int64_t arity;
+} RamClosure;
+
+static RamClosure* ram_closure_new(RamClosureCode code, uint64_t* env, int64_t arity) {
+    RamClosure* c = (RamClosure*)malloc(sizeof(RamClosure));
+    if (!c) ram_fatal("out of memory");
+    c->code = code;
+    c->env = env;
+    c->arity = arity;
+    return c;
+}
+
+static uint64_t ram_closure_call(RamClosure* c, int64_t argc, uint64_t* argv) {
+    if (!c || !c->code) ram_fatal("called a null function value");
+    if (argc != c->arity) ram_fatal("function value called with the wrong number of arguments");
+    return c->code((void*)c->env, argc, argv);
+}
+
 /* ---- string helpers over arrays: split, join ---- */
 static RamArr* ram_str_split(const char* s, const char* sep) {
     RamArr* out = ram_arr_new(4);
@@ -1494,7 +1571,8 @@ fn store_u64(ty: CType, code: &str) -> String {
         | CType::ArrEnum(_)
         | CType::ArrNested(_)
         | CType::Map(_)
-        | CType::Tuple(_) => format!("((uint64_t)(uintptr_t)({}))", code),
+        | CType::Tuple(_)
+        | CType::Func(_, _) => format!("((uint64_t)(uintptr_t)({}))", code),
         _ => unreachable!("store_u64 called with non-element type"),
     }
 }
@@ -1517,6 +1595,7 @@ fn decode_u64(ty: CType, raw: &str) -> String {
         | CType::ArrNested(_) => format!("((RamArr*)(uintptr_t)({}))", raw),
         CType::Map(_) => format!("((RamMap*)(uintptr_t)({}))", raw),
         CType::Tuple(_) => format!("((RamTuple*)(uintptr_t)({}))", raw),
+        CType::Func(_, _) => format!("((RamClosure*)(uintptr_t)({}))", raw),
         _ => unreachable!("decode_u64 called with non-element type"),
     }
 }
@@ -1557,6 +1636,13 @@ impl<'a> TypeCtx<'a> {
                 Type::Result(Box::new(self.resolve(ok)?), Box::new(self.resolve(err)?))
             }
             Type::Map(inner) => Type::Map(Box::new(self.resolve(inner)?)),
+            Type::Func(params, ret) => Type::Func(
+                params
+                    .iter()
+                    .map(|p| self.resolve(p))
+                    .collect::<Result<Vec<_>, _>>()?,
+                Box::new(self.resolve(ret)?),
+            ),
             Type::Generic(base, args) => {
                 let mut resolved = Vec::with_capacity(args.len());
                 for a in args {
@@ -2096,6 +2182,9 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
         fns,
         generic_fns,
         pending_instances: Vec::new(),
+        pending_wrappers: Vec::new(),
+        pending_lambdas: Vec::new(),
+        named_wrappers: std::collections::HashSet::new(),
         generated_instances: std::collections::HashSet::new(),
         structs,
         struct_order,
@@ -2118,6 +2207,11 @@ struct Cg {
     generic_fns: HashMap<String, FnDef>,
     /// Generic instances discovered during emission and emitted afterwards.
     pending_instances: Vec<(String, FnDef)>,
+    /// Uniform-ABI wrappers for named functions used as values.
+    pending_wrappers: Vec<String>,
+    /// Anonymous function implementations and their uniform-ABI wrappers.
+    pending_lambdas: Vec<String>,
+    named_wrappers: std::collections::HashSet<String>,
     generated_instances: std::collections::HashSet<String>,
     structs: HashMap<String, StructInfo>,
     struct_order: Vec<String>,
@@ -2187,6 +2281,11 @@ fn expr_has_return(e: &Expr) -> bool {
         Expr::Try { expr, .. } | Expr::Unary { expr, .. } => expr_has_return(expr),
         Expr::Binary { lhs, rhs, .. } => expr_has_return(lhs) || expr_has_return(rhs),
         Expr::Call { args, .. } => args.iter().any(expr_has_return),
+        Expr::CallValue { callee, args, .. } => {
+            expr_has_return(callee) || args.iter().any(expr_has_return)
+        }
+        // A return inside a lambda belongs to the lambda, not the enclosing fn.
+        Expr::Lambda { .. } => false,
         Expr::Array(elems) | Expr::Tuple(elems) => elems.iter().any(expr_has_return),
         Expr::Index { target, index, .. } => expr_has_return(target) || expr_has_return(index),
         Expr::Slice {
@@ -2324,6 +2423,15 @@ impl Cg {
             self.emit_fn_instance(&f, &key, &mut body)?;
             body.push('\n');
         }
+        let mut pending_code = String::new();
+        for w in &self.pending_wrappers {
+            pending_code.push_str(w);
+            pending_code.push('\n');
+        }
+        for l in &self.pending_lambdas {
+            pending_code.push_str(l);
+            pending_code.push('\n');
+        }
 
         let mut out = String::new();
         out.push_str(HEADER);
@@ -2350,6 +2458,7 @@ impl Cg {
             );
         }
         out.push('\n');
+        out.push_str(&pending_code);
         out.push_str(&body);
         out.push_str(&main_buf);
         Ok(out)
@@ -2754,14 +2863,7 @@ impl Cg {
         );
         self.scopes.push(HashMap::new());
         for (n, t) in &info.params {
-            self.declare_var(
-                n,
-                Var {
-                    ty: *t,
-                    mutable: false,
-                },
-                f.line,
-            )?;
+            self.declare_var(n, Var::local(*t, false), f.line)?;
         }
         let saved_ret = self.fn_ret;
         let saved_loop = std::mem::take(&mut self.loop_stack);
@@ -2881,6 +2983,7 @@ impl Cg {
                     "{{ RamMap* {mtmp} = {code}; printf(\"Map {{ \"); for (int64_t {itmp} = 0; {itmp} < {mtmp}->len; {itmp}++) {{ if ({itmp}) printf(\", \"); RamMapEntry {etmp} = {mtmp}->data[{itmp}]; printf(\"%s: \", {etmp}.key); {body} }} printf(\" }}\"); }}"
                 )
             }
+            CType::Func(_, _) => format!("printf(\"<fn>\"); (void)({});", code),
             _ if ty.is_array() => {
                 let inner = ty.elem().unwrap();
                 let atmp = self.fresh("pa");
@@ -2939,6 +3042,7 @@ impl Cg {
                     "({{ bool {res} = true; RamMap* {atmp} = {a}; RamMap* {btmp} = {b}; if ({atmp}->len != {btmp}->len) {res} = false; else for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ RamMapEntry {etmp} = {atmp}->data[{itmp}]; int64_t {jtmp} = ram_map_find({btmp}, {etmp}.key); if ({jtmp} < 0) {{ {res} = false; break; }} if (!({cmp})) {{ {res} = false; break; }} }} {res}; }})"
                 )
             }
+            CType::Func(_, _) => format!("(({}) == ({}))", a, b),
             _ if ty.is_array() => {
                 let elem = ty.elem().unwrap();
                 let atmp = self.fresh("ea");
@@ -3009,7 +3113,7 @@ impl Cg {
                         line_no, name
                     ));
                 }
-                self.declare_var(name, Var { ty, mutable }, line_no)?;
+                self.declare_var(name, Var::local(ty, mutable), line_no)?;
                 line(
                     buf,
                     ind,
@@ -3136,10 +3240,7 @@ impl Cg {
                         };
                         self.declare_var(
                             name,
-                            Var {
-                                ty: ct,
-                                mutable: *mutable,
-                            },
+                            Var::local(ct, *mutable),
                             *line_no,
                         )?;
                         line(
@@ -3178,10 +3279,7 @@ impl Cg {
                 }
                 self.declare_var(
                     name,
-                    Var {
-                        ty: final_ty,
-                        mutable: *mutable,
-                    },
+                    Var::local(final_ty, *mutable),
                     *line_no,
                 )?;
                 line(
@@ -3341,10 +3439,7 @@ impl Cg {
                     self.scopes.push(HashMap::new());
                     self.declare_var(
                         var,
-                        Var {
-                            ty: CType::Int,
-                            mutable: false,
-                        },
+                        Var::local(CType::Int, false),
                         *line_no,
                     )?;
                     for body_stmt in body {
@@ -3381,10 +3476,7 @@ impl Cg {
                         self.scopes.push(HashMap::new());
                         self.declare_var(
                             var,
-                            Var {
-                                ty: CType::Str,
-                                mutable: false,
-                            },
+                            Var::local(CType::Str, false),
                             *line_no,
                         )?;
                         line(
@@ -3429,10 +3521,7 @@ impl Cg {
                         self.scopes.push(HashMap::new());
                         self.declare_var(
                             var,
-                            Var {
-                                ty: CType::Str,
-                                mutable: false,
-                            },
+                            Var::local(CType::Str, false),
                             *line_no,
                         )?;
                         line(
@@ -3483,10 +3572,7 @@ impl Cg {
                     self.scopes.push(HashMap::new());
                     self.declare_var(
                         var,
-                        Var {
-                            ty: elem,
-                            mutable: false,
-                        },
+                        Var::local(elem, false),
                         *line_no,
                     )?;
                     line(
@@ -3697,6 +3783,13 @@ impl Cg {
                 Type::Tuple(out)
             }
             CType::Map(inner) => Type::Map(Box::new(self.ctype_to_ast(*inner)?)),
+            CType::Func(params, ret) => {
+                let mut ps = Vec::with_capacity(params.len());
+                for p in params {
+                    ps.push(self.ctype_to_ast(*p)?);
+                }
+                Type::Func(ps, Box::new(self.ctype_to_ast(*ret)?))
+            }
             _ if t.is_array() => Type::Array(Box::new(self.ctype_to_ast(t.elem().unwrap())?)),
             _ => return Err(format!("cannot map type {} back to source type", t.name())),
         })
@@ -4306,14 +4399,9 @@ impl Cg {
                                 match fp {
                                     PayloadPattern::Wildcard => {}
                                     PayloadPattern::Binding(name) => {
-                                        if let Err(e) = self.declare_var(
-                                            name,
-                                            Var {
-                                                ty: ft,
-                                                mutable: false,
-                                            },
-                                            pat_line,
-                                        ) {
+                                        if let Err(e) =
+                                            self.declare_var(name, Var::local(ft, false), pat_line)
+                                        {
                                             res = Err(e);
                                             break;
                                         }
@@ -4805,10 +4893,21 @@ impl Cg {
                 name,
                 line: line_no,
             } => {
-                let v = self
-                    .lookup_var(name)
-                    .ok_or_else(|| format!("{}: undefined variable `{}`", line_no, name))?;
-                Ok((c_var(name), v.ty))
+                if let Some(v) = self.lookup_var(name) {
+                    let code = v.c_expr.unwrap_or_else(|| c_var(name));
+                    return Ok((code, v.ty));
+                }
+                if self.fns.contains_key(name) {
+                    return self.emit_named_function_value(name, *line_no);
+                }
+                if self.generic_fns.contains_key(name) {
+                    return Err(format!(
+                        "{}: generic function `{}` cannot be used as a value; wrap it in a lambda or call it with explicit type arguments",
+                        line_no,
+                        display_source_name(name)
+                    ));
+                }
+                Err(format!("{}: undefined variable `{}`", line_no, name))
             }
             Expr::Unary {
                 op,
@@ -4873,6 +4972,55 @@ impl Cg {
                 args,
                 line: line_no,
             } => self.emit_call(name, type_args, args, *line_no, expected),
+            Expr::CallValue {
+                callee,
+                args,
+                line: line_no,
+            } => {
+                let (cc, ct) = self.emit_expr(callee)?;
+                let fty = match ct {
+                    CType::Func(_, _) => ct,
+                    other => {
+                        return Err(format!(
+                            "{}: this expression has type {} and is not callable",
+                            line_no,
+                            other.name()
+                        ))
+                    }
+                };
+                let params = match fty {
+                    CType::Func(ps, _) => ps,
+                    _ => unreachable!(),
+                };
+                if args.len() != params.len() {
+                    return Err(format!(
+                        "{}: function value expects {} argument(s), got {}",
+                        line_no,
+                        params.len(),
+                        args.len()
+                    ));
+                }
+                let mut acodes = Vec::with_capacity(args.len());
+                for (a, pt) in args.iter().zip(params.iter()) {
+                    let (c, t) = self.emit_expr_expected(a, Some(*pt))?;
+                    if t != *pt {
+                        return Err(format!(
+                            "{}: argument of type {} passed to function parameter of type {}",
+                            line_no,
+                            t.name(),
+                            pt.name()
+                        ));
+                    }
+                    acodes.push((c, t));
+                }
+                self.emit_closure_invoke(&cc, fty, acodes, *line_no)
+            }
+            Expr::Lambda {
+                params,
+                ret,
+                body,
+                line: line_no,
+            } => self.emit_lambda(params, ret, body, *line_no, expected),
             Expr::Index {
                 target,
                 index,
@@ -5432,6 +5580,30 @@ impl Cg {
             };
         }
 
+        // Function values: only identity equality.
+        if matches!(lt, CType::Func(_, _)) || matches!(rt, CType::Func(_, _)) {
+            if lt != rt {
+                return Err(format!(
+                    "{}: cannot apply `{}` to {} and {}",
+                    line_no,
+                    op.symbol(),
+                    lt.name(),
+                    rt.name()
+                ));
+            }
+            return match op {
+                Eq => Ok((format!("(({}) == ({}))", lc, rc), CType::Bool)),
+                Ne => Ok((format!("(({}) != ({}))", lc, rc), CType::Bool)),
+                _ => Err(format!(
+                    "{}: cannot apply `{}` to {} and {}",
+                    line_no,
+                    op.symbol(),
+                    lt.name(),
+                    rt.name()
+                )),
+            };
+        }
+
         // Bools: only equality.
         if lt == CType::Bool || rt == CType::Bool {
             if lt != CType::Bool || rt != CType::Bool {
@@ -5505,6 +5677,335 @@ impl Cg {
         }
     }
 
+    fn emit_named_function_value(
+        &mut self,
+        name: &str,
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        if self.generic_fns.contains_key(name) {
+            return Err(format!(
+                "{}: generic function `{}` cannot be used as a value; wrap it in a lambda or call it with explicit type arguments",
+                line_no,
+                display_source_name(name)
+            ));
+        }
+        let info = self
+            .fns
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("{}: undefined function `{}`", line_no, name))?;
+        let wrap = format!("ram_wrap_{}", mangle(name));
+        if self.named_wrappers.insert(name.to_string()) {
+            let mut w = String::new();
+            line(
+                &mut w,
+                0,
+                &format!(
+                    "static uint64_t {}(void* __raw_env, int64_t __argc, uint64_t* __argv) {{",
+                    wrap
+                ),
+            );
+            line(&mut w, 1, "(void)__raw_env;");
+            line(
+                &mut w,
+                1,
+                &format!(
+                    "if (__argc != {}) ram_fatal(\"function value called with the wrong number of arguments\");",
+                    info.params.len()
+                ),
+            );
+            let mut arg_names = Vec::new();
+            for (i, (_, pt)) in info.params.iter().enumerate() {
+                let tmp = format!("__p{}", i);
+                line(
+                    &mut w,
+                    1,
+                    &format!(
+                        "{} {} = {};",
+                        pt.c_name(),
+                        tmp,
+                        decode_u64(*pt, &format!("__argv[{}]", i))
+                    ),
+                );
+                arg_names.push(tmp);
+            }
+            if info.ret == CType::Unit {
+                line(
+                    &mut w,
+                    1,
+                    &format!("{}({});", c_fn(name), arg_names.join(", ")),
+                );
+                line(&mut w, 1, "return 0;");
+            } else {
+                let rtmp = self.fresh("wrapret");
+                line(
+                    &mut w,
+                    1,
+                    &format!(
+                        "{} {} = {}({});",
+                        info.ret.c_name(),
+                        rtmp,
+                        c_fn(name),
+                        arg_names.join(", ")
+                    ),
+                );
+                line(
+                    &mut w,
+                    1,
+                    &format!("return {};", store_u64(info.ret, &rtmp)),
+                );
+            }
+            line(&mut w, 0, "}");
+            self.pending_wrappers.push(w);
+        }
+        let pts: Vec<CType> = info.params.iter().map(|(_, t)| *t).collect();
+        let fty = func_ct(pts, info.ret);
+        Ok((
+            format!("ram_closure_new({}, 0, {})", wrap, info.params.len()),
+            fty,
+        ))
+    }
+
+    fn emit_closure_invoke(
+        &mut self,
+        closure_code: &str,
+        fty: CType,
+        arg_codes: Vec<(String, CType)>,
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        let (params, ret) = match fty {
+            CType::Func(ps, r) => (ps, *r),
+            _ => return Err(format!("{}: value is not a function", line_no)),
+        };
+        if arg_codes.len() != params.len() {
+            return Err(format!(
+                "{}: function value expects {} argument(s), got {}",
+                line_no,
+                params.len(),
+                arg_codes.len()
+            ));
+        }
+        let ctmp = self.fresh("cl");
+        let atmp = self.fresh("av");
+        let mut out = format!(
+            "({{ RamClosure* {} = {}; uint64_t {}[{}]; ",
+            ctmp,
+            closure_code,
+            atmp,
+            arg_codes.len().max(1)
+        );
+        for (i, (code, ty)) in arg_codes.iter().enumerate() {
+            out.push_str(&format!("{}[{}] = {}; ", atmp, i, store_u64(*ty, code)));
+        }
+        if ret == CType::Unit {
+            out.push_str(&format!(
+                "ram_closure_call({}, {}, {}); (void)0; }})",
+                ctmp,
+                arg_codes.len(),
+                atmp
+            ));
+            return Ok((out, CType::Unit));
+        }
+        let rtmp = self.fresh("cr");
+        let dtmp = self.fresh("cd");
+        out.push_str(&format!(
+            "uint64_t {} = ram_closure_call({}, {}, {}); {} {} = {}; {}; }})",
+            rtmp,
+            ctmp,
+            arg_codes.len(),
+            atmp,
+            ret.c_name(),
+            dtmp,
+            decode_u64(ret, &rtmp),
+            dtmp
+        ));
+        Ok((out, ret))
+    }
+
+    fn emit_lambda(
+        &mut self,
+        params: &[Param],
+        ret_ann: &Option<Type>,
+        body: &[Stmt],
+        line_no: usize,
+        expected: Option<CType>,
+    ) -> Result<(String, CType), String> {
+        let mut ps: Vec<(String, CType)> = Vec::with_capacity(params.len());
+        let mut seen = std::collections::HashSet::new();
+        for p in params {
+            if !seen.insert(p.name.clone()) {
+                return Err(format!(
+                    "{}: duplicate parameter `{}` in anonymous function",
+                    line_no, p.name
+                ));
+            }
+            let ty = match &p.ty {
+                Some(t) => self
+                    .ctype_of(t)
+                    .map_err(|e| format!("{}: {}", line_no, e))?,
+                None => {
+                    return Err(format!(
+                        "{}: lambda parameter `{}` needs a type annotation, e.g. `{}: Int`",
+                        line_no, p.name, p.name
+                    ))
+                }
+            };
+            if ty == CType::Unit {
+                return Err(format!(
+                    "{}: lambda parameter `{}` cannot have type Unit",
+                    line_no, p.name
+                ));
+            }
+            ps.push((p.name.clone(), ty));
+        }
+        let ret = match ret_ann {
+            Some(t) => self
+                .ctype_of(t)
+                .map_err(|e| format!("{}: {}", line_no, e))?,
+            None => CType::Unit,
+        };
+        let fty = func_ct(ps.iter().map(|(_, t)| *t).collect(), ret);
+        if let Some(exp) = expected {
+            if exp != fty {
+                return Err(format!(
+                    "{}: anonymous function has type {} but {} was expected",
+                    line_no,
+                    fty.name(),
+                    exp.name()
+                ));
+            }
+        }
+
+        // Snapshot every visible local (innermost binding wins). Arrays and
+        // maps are still reference values; scalar/struct captures are copies.
+        let mut names = std::collections::HashSet::new();
+        let mut captures: Vec<(String, CType, String)> = Vec::new();
+        for scope in self.scopes.iter().rev() {
+            for (name, var) in scope.iter() {
+                if names.insert(name.clone()) {
+                    let expr = var.c_expr.clone().unwrap_or_else(|| c_var(name));
+                    captures.push((name.clone(), var.ty, expr));
+                }
+            }
+        }
+
+        let typed_name = self.fresh("lambda_fn");
+        let code_name = self.fresh("lambda_code");
+        let mut lbuf = String::new();
+
+        let mut sig = String::from("uint64_t* __env");
+        for (n, t) in &ps {
+            sig.push_str(&format!(", {} {}", t.c_name(), c_var(n)));
+        }
+        line(
+            &mut lbuf,
+            0,
+            &format!("static {} {}({}) {{", ret.c_name(), typed_name, sig),
+        );
+        line(&mut lbuf, 1, "(void)__env;");
+        self.scopes.push(HashMap::new());
+        for (i, (name, ty, _)) in captures.iter().enumerate() {
+            let expr = format!("({})", decode_u64(*ty, &format!("__env[{}]", i)));
+            self.scopes.last_mut().unwrap().insert(
+                name.clone(),
+                Var {
+                    ty: *ty,
+                    mutable: false,
+                    c_expr: Some(expr),
+                },
+            );
+        }
+        self.scopes.push(HashMap::new());
+        for (n, t) in &ps {
+            self.declare_var(n, Var::local(*t, false), line_no)?;
+        }
+        let saved_ret = self.fn_ret;
+        let saved_loop = std::mem::take(&mut self.loop_stack);
+        self.fn_ret = Some(ret);
+        let emit_res = self.emit_fn_body(body, ret, &mut lbuf);
+        self.fn_ret = saved_ret;
+        self.loop_stack = saved_loop;
+        self.scopes.pop();
+        self.scopes.pop();
+        emit_res?;
+        line(&mut lbuf, 0, "}");
+
+        line(
+            &mut lbuf,
+            0,
+            &format!(
+                "static uint64_t {}(void* __raw_env, int64_t __argc, uint64_t* __argv) {{",
+                code_name
+            ),
+        );
+        line(
+            &mut lbuf,
+            1,
+            &format!(
+                "if (__argc != {}) ram_fatal(\"function value called with the wrong number of arguments\");",
+                ps.len()
+            ),
+        );
+        let mut arg_names = Vec::new();
+        for (i, (_, pt)) in ps.iter().enumerate() {
+            let tmp = format!("__a{}", i);
+            line(
+                &mut lbuf,
+                1,
+                &format!(
+                    "{} {} = {};",
+                    pt.c_name(),
+                    tmp,
+                    decode_u64(*pt, &format!("__argv[{}]", i))
+                ),
+            );
+            arg_names.push(tmp);
+        }
+        let mut call_args = String::from("(uint64_t*)__raw_env");
+        for a in &arg_names {
+            call_args.push_str(", ");
+            call_args.push_str(a);
+        }
+        if ret == CType::Unit {
+            line(&mut lbuf, 1, &format!("{}({});", typed_name, call_args));
+            line(&mut lbuf, 1, "return 0;");
+        } else {
+            let rtmp = self.fresh("lret");
+            line(
+                &mut lbuf,
+                1,
+                &format!("{} {} = {}({});", ret.c_name(), rtmp, typed_name, call_args),
+            );
+            line(&mut lbuf, 1, &format!("return {};", store_u64(ret, &rtmp)));
+        }
+        line(&mut lbuf, 0, "}");
+        self.pending_lambdas.push(lbuf);
+
+        if captures.is_empty() {
+            Ok((
+                format!("ram_closure_new({}, 0, {})", code_name, ps.len()),
+                fty,
+            ))
+        } else {
+            let ename = self.fresh("env");
+            let mut code = format!(
+                "({{ uint64_t* {} = (uint64_t*)calloc({}, sizeof(uint64_t)); ",
+                ename,
+                captures.len()
+            );
+            for (i, (_, ty, expr)) in captures.iter().enumerate() {
+                code.push_str(&format!("{}[{}] = {}; ", ename, i, store_u64(*ty, expr)));
+            }
+            code.push_str(&format!(
+                "ram_closure_new({}, {}, {}); }})",
+                code_name,
+                ename,
+                ps.len()
+            ));
+            Ok((code, fty))
+        }
+    }
+
     fn emit_call(
         &mut self,
         name: &str,
@@ -5523,15 +6024,63 @@ impl Cg {
                 display_source_name(name)
             ));
         }
-        if !self.fns.contains_key(name) {
-            if let Some(canon) = builtins::canonical(name) {
-                return self.emit_builtin(canon, args, line_no);
-            }
+        if self.fns.contains_key(name) {
+            let info = self.fns.get(name).unwrap().clone();
+            return self.emit_direct_call(name, &info, args, line_no);
         }
-        let info = match self.fns.get(name) {
-            Some(i) => i.clone(),
-            None => return Err(format!("{}: undefined function `{}`", line_no, name)),
-        };
+        if let Some(var) = self.lookup_var(name) {
+            let code = var.c_expr.unwrap_or_else(|| c_var(name));
+            let fty = match var.ty {
+                CType::Func(_, _) => var.ty,
+                other => {
+                    return Err(format!(
+                        "{}: `{}` has type {} and is not callable",
+                        line_no,
+                        name,
+                        other.name()
+                    ))
+                }
+            };
+            let params = match fty {
+                CType::Func(ps, _) => ps,
+                _ => unreachable!(),
+            };
+            if args.len() != params.len() {
+                return Err(format!(
+                    "{}: function value expects {} argument(s), got {}",
+                    line_no,
+                    params.len(),
+                    args.len()
+                ));
+            }
+            let mut acodes = Vec::with_capacity(args.len());
+            for (a, pt) in args.iter().zip(params.iter()) {
+                let (c, t) = self.emit_expr_expected(a, Some(*pt))?;
+                if t != *pt {
+                    return Err(format!(
+                        "{}: argument of type {} passed to function parameter of type {}",
+                        line_no,
+                        t.name(),
+                        pt.name()
+                    ));
+                }
+                acodes.push((c, t));
+            }
+            return self.emit_closure_invoke(&code, fty, acodes, line_no);
+        }
+        if let Some(canon) = builtins::canonical(name) {
+            return self.emit_builtin(canon, args, line_no);
+        }
+        Err(format!("{}: undefined function `{}`", line_no, name))
+    }
+
+    fn emit_direct_call(
+        &mut self,
+        name: &str,
+        info: &FnInfo,
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
         if args.len() != info.params.len() {
             return Err(format!(
                 "{}: function `{}` expects {} argument(s), got {}",
@@ -5744,6 +6293,157 @@ impl Cg {
         line_no: usize,
     ) -> Result<(String, CType), String> {
         match canon {
+            "map" | "filter" | "reduce" | "sort_by" => {
+                let label = match canon {
+                    "map" => "map/pratyek_parivartay",
+                    "filter" => "filter/pratyek_chayana",
+                    "reduce" => "reduce/sankalan",
+                    _ => "sort_by/kramay_anusar",
+                };
+                let need = if canon == "reduce" { 3 } else { 2 };
+                if args.len() != need {
+                    return Err(format!(
+                        "{}: `{}` expects {} arguments, got {}",
+                        line_no,
+                        label,
+                        need,
+                        args.len()
+                    ));
+                }
+                let (ac, at) = self.emit_expr(&args[0])?;
+                let elem = at.elem().ok_or_else(|| {
+                    format!(
+                        "{}: `{}` expects an array as its first argument, found {}",
+                        line_no,
+                        label,
+                        at.name()
+                    )
+                })?;
+                if canon == "sort_by" {
+                    let expected = func_ct(vec![elem, elem], CType::Int);
+                    let (fc, ft) = self.emit_expr(&args[1])?;
+                    if ft != expected {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type {}, found {}",
+                            line_no,
+                            label,
+                            expected.name(),
+                            ft.name()
+                        ));
+                    }
+                    let src = self.fresh("ssrc");
+                    let fvar = self.fresh("sfn");
+                    let out = self.fresh("sout");
+                    let i = self.fresh("si");
+                    let j = self.fresh("sj");
+                    let key = self.fresh("skey");
+                    let av = self.fresh("sav");
+                    let k = self.fresh("sk");
+                    let code = format!(
+                        "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; RamArr* {out} = ram_arr_new({src}->len); for (int64_t {k} = 0; {k} < {src}->len; {k}++) {{ ram_arr_push({out}, {src}->data[{k}]); }} for (int64_t {i} = 1; {i} < {out}->len; {i}++) {{ uint64_t {key} = {out}->data[{i}]; int64_t {j} = {i} - 1; while ({j} >= 0) {{ uint64_t {av}[2]; {av}[0] = {out}->data[{j}]; {av}[1] = {key}; uint64_t __ram_cmp = ram_closure_call({fvar}, 2, {av}); if ((int64_t)__ram_cmp <= 0) break; {out}->data[{j} + 1] = {out}->data[{j}]; {j}--; }} {out}->data[{j} + 1] = {key}; }} {out}; }})"
+                    );
+                    return Ok((code, at));
+                }
+                if canon == "reduce" {
+                    let (ic, it) = self.emit_expr(&args[1])?;
+                    if it == CType::Unit {
+                        return Err(format!(
+                            "{}: `{}` initial value cannot be Unit",
+                            line_no, label
+                        ));
+                    }
+                    let expected = func_ct(vec![it, elem], it);
+                    let (fc, ft) = self.emit_expr(&args[2])?;
+                    if ft != expected {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type {}, found {}",
+                            line_no,
+                            label,
+                            expected.name(),
+                            ft.name()
+                        ));
+                    }
+                    let src = self.fresh("rsrc");
+                    let fvar = self.fresh("rfn");
+                    let acc = self.fresh("racc");
+                    let i = self.fresh("ri");
+                    let av = self.fresh("rav");
+                    let rv = self.fresh("rrv");
+                    let code = format!(
+                        "({{ RamArr* {src} = {ac}; {} {acc} = {ic}; RamClosure* {fvar} = {fc}; for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[2]; {av}[0] = {}; {av}[1] = {src}->data[{i}]; uint64_t {rv} = ram_closure_call({fvar}, 2, {av}); {acc} = {}; }} {acc}; }})",
+                        it.c_name(),
+                        store_u64(it, &acc),
+                        decode_u64(it, &rv)
+                    );
+                    return Ok((code, it));
+                }
+                let (fc, ft) = self.emit_expr(&args[1])?;
+                if canon == "filter" {
+                    let expected = func_ct(vec![elem], CType::Bool);
+                    if ft != expected {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type {}, found {}",
+                            line_no,
+                            label,
+                            expected.name(),
+                            ft.name()
+                        ));
+                    }
+                    let src = self.fresh("fsrc");
+                    let fvar = self.fresh("ffn");
+                    let out = self.fresh("fout");
+                    let i = self.fresh("fi");
+                    let av = self.fresh("fav");
+                    let code = format!(
+                        "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; RamArr* {out} = ram_arr_new({src}->len); for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[1]; {av}[0] = {src}->data[{i}]; if (ram_closure_call({fvar}, 1, {av})) ram_arr_push({out}, {av}[0]); }} {out}; }})"
+                    );
+                    return Ok((code, at));
+                }
+                let (fps, fret) = match ft {
+                    CType::Func(ps, r) => (ps, *r),
+                    other => {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type fn({}) -> ?, found {}",
+                            line_no,
+                            label,
+                            elem.name(),
+                            other.name()
+                        ))
+                    }
+                };
+                if fps.len() != 1 || fps[0] != elem {
+                    return Err(format!(
+                        "{}: `{}` expects a callback of type fn({}) -> ?, found {}",
+                        line_no,
+                        label,
+                        elem.name(),
+                        ft.name()
+                    ));
+                }
+                if fret == CType::Unit {
+                    return Err(format!(
+                        "{}: `{}` callback cannot return Unit",
+                        line_no, label
+                    ));
+                }
+                let out_ty = CType::from_elem(fret).ok_or_else(|| {
+                    format!(
+                        "{}: `{}` callback return type {} cannot be stored in an array",
+                        line_no,
+                        label,
+                        fret.name()
+                    )
+                })?;
+                let src = self.fresh("msrc");
+                let fvar = self.fresh("mfn");
+                let out = self.fresh("mout");
+                let i = self.fresh("mi");
+                let av = self.fresh("mav");
+                let code = format!(
+                    "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; RamArr* {out} = ram_arr_new({src}->len); for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[1]; {av}[0] = {src}->data[{i}]; ram_arr_push({out}, ram_closure_call({fvar}, 1, {av})); }} {out}; }})"
+                );
+                Ok((code, out_ty))
+            }
             "print" | "println" => {
                 let mut s = String::from("({ ");
                 for a in args {

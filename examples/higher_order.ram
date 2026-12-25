@@ -1,0 +1,36 @@
+// Higher-order array helpers (Romanized Sanskrit style).
+// These Sanskrit builtin names are modern coinages, documented in the README.
+
+kriya vishama(n: purnanka) -> tarka {
+    phala n % 2 == 1
+}
+
+kriya yoga(a: purnanka, b: purnanka) -> purnanka {
+    phala a + b
+}
+
+kriya avarohi(a: purnanka, b: purnanka) -> purnanka {
+    phala b - a
+}
+
+kriya maap_antar(a: vakya, b: vakya) -> purnanka {
+    phala maap(a) - maap(b)
+}
+
+dhruva sankhyayen = [1, 2, 3, 4, 5]
+
+likh_pankti(pratyek_parivartay(sankhyayen, kriya(x: purnanka) -> purnanka { x * 2 }))
+likh_pankti(pratyek_chayana(sankhyayen, vishama))
+likh_pankti(sankalan(sankhyayen, 0, yoga))
+likh_pankti(sankalan(sankhyayen, 100, kriya(acc: purnanka, x: purnanka) -> purnanka { acc - x }))
+likh_pankti(kramay_anusar(sankhyayen, avarohi))
+
+dhruva shabd = ["bbb", "a", "cc"]
+likh_pankti(kramay_anusar(shabd, maap_antar))
+
+dhruva jodi = [[1, 2], [3, 4]]
+likh_pankti(pratyek_parivartay(jodi, kriya(pankti: [purnanka]) -> purnanka { sankalan(pankti, 0, yoga) }))
+
+dhruva khaali: [purnanka] = []
+likh_pankti(pratyek_parivartay(khaali, kriya(x: purnanka) -> purnanka { x + 1 }))
+likh_pankti(sankalan(khaali, 7, yoga))

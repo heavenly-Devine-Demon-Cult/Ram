@@ -155,6 +155,30 @@ impl Parser {
             self.expect(&Tok::RBracket, "`]`")?;
             return Ok(Type::Array(Box::new(inner)));
         }
+        if self.is(&Tok::Fn) {
+            self.advance();
+            self.expect(&Tok::LParen, "`(` after `fn` in a function type")?;
+            let mut params = Vec::new();
+            if !self.is(&Tok::RParen) {
+                loop {
+                    params.push(self.parse_type()?);
+                    if self.eat(&Tok::Comma) {
+                        if self.is(&Tok::RParen) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect(&Tok::RParen, "`)`")?;
+            let ret = if self.eat(&Tok::Arrow) {
+                self.parse_type()?
+            } else {
+                Type::Unit
+            };
+            return Ok(Type::Func(params, Box::new(ret)));
+        }
         if self.is(&Tok::LParen) {
             self.advance();
             if self.is(&Tok::RParen) {
@@ -277,7 +301,7 @@ impl Parser {
             Tok::TyUnit => Type::Unit,
             _ => {
                 return Err(format!(
-                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name, Option<T>, Result<T, E>, Map<V> or [T] / purnanka, dashamsha, tarka, vakya, shunya), found {}",
+                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name, Option<T>, Result<T, E>, Map<V>, [T] or fn(...) -> T / purnanka, dashamsha, tarka, vakya, shunya), found {}",
                     t.line,
                     t.col,
                     describe(&t.kind)
@@ -324,6 +348,25 @@ impl Parser {
                 "{}:{}: `pub`/`prakasha` can only mark a function, struct or enum declaration",
                 t.line, t.col
             ));
+        }
+        if matches!(t.kind, Tok::Fn)
+            && self
+                .toks
+                .get(self.pos + 1)
+                .map(|next| matches!(next.kind, Tok::LParen))
+                .unwrap_or(false)
+        {
+            // A statement may start with an anonymous function expression,
+            // e.g. a block whose tail expression is a lambda. `fn (` cannot
+            // begin a named function declaration.
+            let expr = self.parse_expr()?;
+            return if self.eat(&Tok::Semi) {
+                Ok(Stmt::Expr { expr, semi: true })
+            } else if self.is(&Tok::RBrace) || self.at_line_end() {
+                Ok(Stmt::Expr { expr, semi: false })
+            } else {
+                self.err("expected newline or `;` after expression")
+            };
         }
         match t.kind {
             Tok::Fn => {
@@ -1169,33 +1212,54 @@ impl Parser {
             } else if self.is(&Tok::LParen) {
                 // `Shape.Circle(2.0)` or `lib.make(2)`: keep the dotted path;
                 // the module resolver decides whether it is an enum constructor
-                // or a namespaced function call.
+                // or a namespaced function call. Other callees (a lambda,
+                // indexing result, chained call, ...) become first-class calls.
                 let t = self.peek().clone();
-                let mut segments = match flatten_field_path(&expr) {
-                    Some(segs) if segs.len() >= 2 => segs,
-                    _ => return self.err("unexpected `(` after expression"),
-                };
-                let variant = segments.pop().unwrap();
-                let enum_name = segments.join(".");
+                let path = flatten_field_path(&expr);
                 self.advance(); // `(`
                 let mut args = Vec::new();
                 if !self.is(&Tok::RParen) {
                     loop {
                         args.push(self.parse_expr()?);
                         if self.eat(&Tok::Comma) {
+                            if self.is(&Tok::RParen) {
+                                break;
+                            }
                             continue;
                         }
                         break;
                     }
                 }
                 self.expect(&Tok::RParen, "`)`")?;
-                expr = Expr::EnumInit {
-                    enum_name,
-                    type_args: Vec::new(),
-                    variant,
-                    args,
-                    line: t.line,
-                };
+                match path {
+                    Some(mut segments) if segments.len() >= 2 => {
+                        let variant = segments.pop().unwrap();
+                        let enum_name = segments.join(".");
+                        expr = Expr::EnumInit {
+                            enum_name,
+                            type_args: Vec::new(),
+                            variant,
+                            args,
+                            line: t.line,
+                        };
+                    }
+                    Some(mut segments) if segments.len() == 1 => {
+                        let name = segments.pop().unwrap();
+                        expr = Expr::Call {
+                            name,
+                            type_args: Vec::new(),
+                            args,
+                            line: t.line,
+                        };
+                    }
+                    _ => {
+                        expr = Expr::CallValue {
+                            callee: Box::new(expr),
+                            args,
+                            line: t.line,
+                        };
+                    }
+                }
             } else if let Tok::Question = self.peek().kind {
                 let t = self.advance();
                 expr = Expr::Try {
@@ -1554,6 +1618,10 @@ impl Parser {
                 self.advance();
                 self.parse_match_expr(t.line)
             }
+            Tok::Fn => {
+                self.advance();
+                self.parse_lambda_expr(t.line)
+            }
             Tok::LBrace => {
                 let body = self.parse_block()?;
                 Ok(Expr::Block(body))
@@ -1581,6 +1649,42 @@ impl Parser {
                 describe(&t.kind)
             )),
         }
+    }
+
+    fn parse_lambda_expr(&mut self, line: usize) -> Result<Expr, String> {
+        self.expect(&Tok::LParen, "`(` after `fn` in an anonymous function")?;
+        let mut params = Vec::new();
+        if !self.is(&Tok::RParen) {
+            loop {
+                let pname = self.expect_ident("parameter name")?;
+                let ty = if self.eat(&Tok::Colon) {
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                params.push(Param { name: pname, ty });
+                if self.eat(&Tok::Comma) {
+                    if self.is(&Tok::RParen) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        self.expect(&Tok::RParen, "`)`")?;
+        let ret = if self.eat(&Tok::Arrow) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        let body = self.parse_block()?;
+        Ok(Expr::Lambda {
+            params,
+            ret,
+            body,
+            line,
+        })
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, String> {

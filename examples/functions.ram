@@ -1,0 +1,51 @@
+// First-class functions, closures and generic interoperation (Romanized Sanskrit style).
+
+kriya yoga(a: purnanka, b: purnanka) -> purnanka {
+    phala a + b
+}
+
+kriya prayoga(f: kriya(purnanka) -> purnanka, x: purnanka) -> purnanka {
+    phala f(x)
+}
+
+kriya vardhak(amount: purnanka) -> kriya(purnanka) -> purnanka {
+    kriya(x: purnanka) -> purnanka { x + amount }
+}
+
+kriya shreni(a: purnanka) -> kriya(purnanka) -> kriya(purnanka) -> purnanka {
+    kriya(b: purnanka) -> kriya(purnanka) -> purnanka {
+        kriya(c: purnanka) -> purnanka { a + b + c }
+    }
+}
+
+rachana Karya {
+    f: kriya(purnanka) -> purnanka
+    nama: vakya
+}
+
+kriya dviguna<T>(x: T, f: kriya(T) -> T) -> T {
+    phala f(f(x))
+}
+
+dhruva joda = yoga
+likh_pankti(joda(2, 3))
+
+likh_pankti(prayoga(kriya(x: purnanka) -> purnanka { x * 2 }, 7))
+
+dhruva panch_vardhak = vardhak(5)
+likh_pankti(panch_vardhak(8))
+
+likh_pankti(shreni(1)(2)(3))
+
+cara mulya = 10
+dhruva grahita = kriya(x: purnanka) -> purnanka { x + mulya }
+mulya = 99
+likh_pankti(grahita(1))
+
+dhruva karya = Karya { f: panch_vardhak, nama: "yoga" }
+likh_pankti(karya.f(4))
+
+likh_pankti(dviguna<vakya>("ra", kriya(s: vakya) -> vakya { s + "ma" }))
+
+dhruva kriya_suchi: [kriya(purnanka) -> purnanka] = [panch_vardhak, kriya(x: purnanka) -> purnanka { x * x }]
+likh_pankti(kriya_suchi[1](6))

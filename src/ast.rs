@@ -20,6 +20,9 @@ pub enum Type {
     Result(Box<Type>, Box<Type>),
     /// Built-in string-keyed map value: `Map<V>`.
     Map(Box<Type>),
+    /// Function value type: `fn(Int, Str) -> Bool`. A missing `-> T` in source
+    /// means Unit return type.
+    Func(Vec<Type>, Box<Type>),
     /// A type parameter inside a generic function, e.g. `T` in `fn id<T>(x: T) -> T`.
     Param(String),
 }
@@ -322,6 +325,21 @@ pub enum Expr {
         args: Vec<Expr>,
         line: usize,
     },
+    /// Call on an arbitrary function-valued expression, e.g. `make_adder(2)(3)`
+    /// or `(fn(x: Int) -> Int { x })(1)`.
+    CallValue {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        line: usize,
+    },
+    /// Anonymous function / closure expression:
+    /// `fn(x: Int) -> Int { x + 1 }`. Captures are snapshots by value.
+    Lambda {
+        params: Vec<Param>,
+        ret: Option<Type>,
+        body: Vec<Stmt>,
+        line: usize,
+    },
     /// Indexing expression: `arr[i]` or `s[i]`
     Index {
         target: Box<Expr>,
@@ -389,6 +407,15 @@ impl Type {
             Type::Option(inner) => format!("Option<{}>", inner.key()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.key(), err.key()),
             Type::Map(inner) => format!("Map<{}>", inner.key()),
+            Type::Func(params, ret) => format!(
+                "fn({}) -> {}",
+                params
+                    .iter()
+                    .map(|t| t.key())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                ret.key()
+            ),
         }
     }
 
@@ -422,6 +449,18 @@ impl Type {
             Type::Option(inner) => format!("Option<{}>", inner.display()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
             Type::Map(inner) => format!("Map<{}>", inner.display()),
+            Type::Func(params, ret) => {
+                let ps = params
+                    .iter()
+                    .map(|t| t.display())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if matches!(ret.as_ref(), Type::Unit) {
+                    format!("fn({})", ps)
+                } else {
+                    format!("fn({}) -> {}", ps, ret.display())
+                }
+            }
         }
     }
 }
@@ -495,6 +534,10 @@ pub fn subst_type(t: &Type, map: &HashMap<String, Type>) -> Type {
             Box::new(subst_type(err, map)),
         ),
         Type::Map(inner) => Type::Map(Box::new(subst_type(inner, map))),
+        Type::Func(params, ret) => Type::Func(
+            params.iter().map(|t| subst_type(t, map)).collect(),
+            Box::new(subst_type(ret, map)),
+        ),
         other => other.clone(),
     }
 }
@@ -566,6 +609,19 @@ pub fn unify_type(
             _ => Err(format!(
                 "expected Map<{}>, found {}",
                 p.display(),
+                actual.display()
+            )),
+        },
+        Type::Func(pps, pret) => match actual {
+            Type::Func(aps, aret) if pps.len() == aps.len() => {
+                for (p, a) in pps.iter().zip(aps.iter()) {
+                    unify_type(p, a, map)?;
+                }
+                unify_type(pret, aret, map)
+            }
+            _ => Err(format!(
+                "expected {}, found {}",
+                pattern.display(),
                 actual.display()
             )),
         },
@@ -706,6 +762,28 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
             name: name.clone(),
             type_args: type_args.iter().map(|t| subst_type(t, map)).collect(),
             args: args.iter().map(|x| subst_expr(x, map)).collect(),
+            line: *line,
+        },
+        Expr::CallValue { callee, args, line } => Expr::CallValue {
+            callee: Box::new(subst_expr(callee, map)),
+            args: args.iter().map(|x| subst_expr(x, map)).collect(),
+            line: *line,
+        },
+        Expr::Lambda {
+            params,
+            ret,
+            body,
+            line,
+        } => Expr::Lambda {
+            params: params
+                .iter()
+                .map(|p| Param {
+                    name: p.name.clone(),
+                    ty: p.ty.as_ref().map(|t| subst_type(t, map)),
+                })
+                .collect(),
+            ret: ret.as_ref().map(|t| subst_type(t, map)),
+            body: subst_stmts(body, map),
             line: *line,
         },
         Expr::Index {

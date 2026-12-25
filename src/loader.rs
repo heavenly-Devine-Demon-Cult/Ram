@@ -716,6 +716,13 @@ impl<'a> Resolver<'a> {
                 Box::new(self.resolve_type(err, line)?),
             ),
             Type::Map(inner) => Type::Map(Box::new(self.resolve_type(inner, line)?)),
+            Type::Func(params, ret) => Type::Func(
+                params
+                    .iter()
+                    .map(|t| self.resolve_type(t, line))
+                    .collect::<Result<Vec<_>, _>>()?,
+                Box::new(self.resolve_type(ret, line)?),
+            ),
             Type::Struct(name) => Type::Struct(self.resolve_type_name(name, line)?),
             Type::Generic(name, args) => {
                 let base = self.resolve_type_name(name, line)?;
@@ -1156,6 +1163,25 @@ impl<'a> Resolver<'a> {
                         line: *line,
                     });
                 }
+                // Calling a function stored in a struct field, e.g. `box.f(3)`,
+                // is parsed as a dotted call path. A local variable in the
+                // first position means field access, not a module or enum.
+                if !enum_name.contains('.') && self.is_local(enum_name) {
+                    let target = Expr::Ident {
+                        name: enum_name.clone(),
+                        line: *line,
+                    };
+                    let callee = Expr::Field {
+                        target: Box::new(target),
+                        field: variant.clone(),
+                        line: *line,
+                    };
+                    return Ok(Expr::CallValue {
+                        callee: Box::new(callee),
+                        args,
+                        line: *line,
+                    });
+                }
                 // `module.function(...)` was parsed as EnumInit with a one-part
                 // enum_name and the function in `variant`.
                 if !enum_name.contains('.') && self.aliases.contains_key(enum_name) {
@@ -1312,10 +1338,20 @@ impl<'a> Resolver<'a> {
                     line: *line,
                 }
             }
-            Expr::Ident { name, line } => Expr::Ident {
-                name: name.clone(),
-                line: *line,
-            },
+            Expr::Ident { name, line } => {
+                let resolved = if !self.is_local(name) {
+                    match self.visible.get(name) {
+                        Some(sym) if sym.kind == SymKind::Fn => sym.canonical.clone(),
+                        _ => name.clone(),
+                    }
+                } else {
+                    name.clone()
+                };
+                Expr::Ident {
+                    name: resolved,
+                    line: *line,
+                }
+            }
             Expr::Unary { op, expr, line } => Expr::Unary {
                 op: *op,
                 expr: Box::new(self.resolve_expr(expr)?),
@@ -1371,6 +1407,54 @@ impl<'a> Resolver<'a> {
                     name: canon,
                     type_args,
                     args,
+                    line: *line,
+                }
+            }
+            Expr::CallValue { callee, args, line } => {
+                let callee = Box::new(self.resolve_expr(callee)?);
+                let args = args
+                    .iter()
+                    .map(|x| self.resolve_expr(x))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Expr::CallValue {
+                    callee,
+                    args,
+                    line: *line,
+                }
+            }
+            Expr::Lambda {
+                params,
+                ret,
+                body,
+                line,
+            } => {
+                let params = params
+                    .iter()
+                    .map(|p| {
+                        Ok(Param {
+                            name: p.name.clone(),
+                            ty: match &p.ty {
+                                Some(t) => Some(self.resolve_type(t, *line)?),
+                                None => None,
+                            },
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                let ret = match ret {
+                    Some(t) => Some(self.resolve_type(t, *line)?),
+                    None => None,
+                };
+                let mut scope = HashSet::new();
+                for p in &params {
+                    scope.insert(p.name.clone());
+                }
+                self.scopes.push(scope);
+                let body = self.resolve_stmts(body)?;
+                self.scopes.pop();
+                Expr::Lambda {
+                    params,
+                    ret,
+                    body,
                     line: *line,
                 }
             }
@@ -1458,13 +1542,10 @@ impl<'a> Resolver<'a> {
                 let item = &path[1];
                 let sym = self.target_public(target, item, alias, line)?;
                 match sym.kind {
-                    SymKind::Fn => self.err(
+                    SymKind::Fn => Ok(Expr::Ident {
+                        name: sym.canonical,
                         line,
-                        &format!(
-                            "`{}.{}` is a function; call it with `(...)`",
-                            alias, item
-                        ),
-                    ),
+                    }),
                     SymKind::Enum => self.err(
                         line,
                         &format!(
@@ -1675,6 +1756,19 @@ fn shift_expr_lines(e: &mut Expr, base: usize) {
             shift_line(line, base);
             for a in args {
                 shift_expr_lines(a, base);
+            }
+        }
+        Expr::CallValue { callee, args, line } => {
+            shift_line(line, base);
+            shift_expr_lines(callee, base);
+            for a in args {
+                shift_expr_lines(a, base);
+            }
+        }
+        Expr::Lambda { body, line, .. } => {
+            shift_line(line, base);
+            for s in body {
+                shift_stmt_lines(s, base);
             }
         }
         Expr::Index {

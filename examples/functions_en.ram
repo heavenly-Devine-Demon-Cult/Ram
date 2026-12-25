@@ -1,0 +1,51 @@
+// First-class functions, closures and generic interoperation (English style).
+
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+
+fn apply(f: fn(Int) -> Int, x: Int) -> Int {
+    return f(x);
+}
+
+fn make_adder(amount: Int) -> fn(Int) -> Int {
+    fn(x: Int) -> Int { x + amount }
+}
+
+fn make_chain(a: Int) -> fn(Int) -> fn(Int) -> Int {
+    fn(b: Int) -> fn(Int) -> Int {
+        fn(c: Int) -> Int { a + b + c }
+    }
+}
+
+struct Job {
+    f: fn(Int) -> Int
+    name: Str
+}
+
+fn twice<T>(x: T, f: fn(T) -> T) -> T {
+    return f(f(x));
+}
+
+let add_ref = add;
+println(add_ref(2, 3));
+
+println(apply(fn(x: Int) -> Int { x * 2 }, 7));
+
+let add_five = make_adder(5);
+println(add_five(8));
+
+println(make_chain(1)(2)(3));
+
+let mut value = 10;
+let captured = fn(x: Int) -> Int { x + value };
+value = 99;
+println(captured(1));
+
+let job = Job { f: add_five, name: "add" };
+println(job.f(4));
+
+println(twice<Str>("ra", fn(s: Str) -> Str { s + "ma" }));
+
+let functions: [fn(Int) -> Int] = [add_five, fn(x: Int) -> Int { x * x }];
+println(functions[1](6));

@@ -1,0 +1,35 @@
+// Higher-order array helpers (English style).
+
+fn is_odd(n: Int) -> Bool {
+    return n % 2 == 1;
+}
+
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+
+fn descending(a: Int, b: Int) -> Int {
+    return b - a;
+}
+
+fn length_difference(a: Str, b: Str) -> Int {
+    return len(a) - len(b);
+}
+
+let numbers = [1, 2, 3, 4, 5];
+
+println(map(numbers, fn(x: Int) -> Int { x * 2 }));
+println(filter(numbers, is_odd));
+println(reduce(numbers, 0, add));
+println(reduce(numbers, 100, fn(acc: Int, x: Int) -> Int { acc - x }));
+println(sort_by(numbers, descending));
+
+let words = ["bbb", "a", "cc"];
+println(sort_by(words, length_difference));
+
+let rows = [[1, 2], [3, 4]];
+println(map(rows, fn(row: [Int]) -> Int { reduce(row, 0, add) }));
+
+let empty: [Int] = [];
+println(map(empty, fn(x: Int) -> Int { x + 1 }));
+println(reduce(empty, 7, add));

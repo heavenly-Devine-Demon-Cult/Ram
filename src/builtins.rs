@@ -441,6 +441,38 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "कोश_रिक्त",
         meaning: "remove every entry from a Map (kosa 'storehouse' + rikta 'empty'; ModernCoinage)",
     },
+    Builtin {
+        canonical: "map",
+        english: "map",
+        sanskrit_ascii: "pratyek_parivartay",
+        sanskrit_iast: "pratyeka_parivartay",
+        sanskrit_devanagari: "प्रत्येक_परिवर्तय",
+        meaning: "return a new array by applying a function to every element (pratyeka 'each' + pari-vrt 'turn around, transform', causative; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "filter",
+        english: "filter",
+        sanskrit_ascii: "pratyek_chayana",
+        sanskrit_iast: "pratyeka_cayana",
+        sanskrit_devanagari: "प्रत्येक_चयन",
+        meaning: "return a new array containing the elements for which a predicate returns true (pratyeka 'each' + chayana 'selecting, gathering'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "reduce",
+        english: "reduce",
+        sanskrit_ascii: "sankalan",
+        sanskrit_iast: "saṅkalana",
+        sanskrit_devanagari: "संकलन",
+        meaning: "fold an array into one value: reduce(array, initial, fn(accumulator, element) -> accumulator) (sankalana 'combining, aggregation'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "sort_by",
+        english: "sort_by",
+        sanskrit_ascii: "kramay_anusar",
+        sanskrit_iast: "kramay_anusāra",
+        sanskrit_devanagari: "क्रमय_अनुसार",
+        meaning: "return a stably sorted copy of an array using a comparator fn(a, b) -> Int (negative, zero, positive); kramay 'arrange' + anusara 'according to' (ModernCoinage)",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
@@ -526,6 +558,18 @@ mod tests {
         assert_eq!(canonical("kosh_mulya"), Some("map_values"));
         assert_eq!(canonical("kośa_mūlya"), Some("map_values"));
         assert_eq!(canonical("kosh_rikt"), Some("map_clear"));
+        assert_eq!(canonical("map"), Some("map"));
+        assert_eq!(canonical("pratyek_parivartay"), Some("map"));
+        assert_eq!(canonical("pratyeka_parivartay"), Some("map"));
+        assert_eq!(canonical("filter"), Some("filter"));
+        assert_eq!(canonical("pratyek_chayana"), Some("filter"));
+        assert_eq!(canonical("pratyeka_cayana"), Some("filter"));
+        assert_eq!(canonical("reduce"), Some("reduce"));
+        assert_eq!(canonical("sankalan"), Some("reduce"));
+        assert_eq!(canonical("saṅkalana"), Some("reduce"));
+        assert_eq!(canonical("sort_by"), Some("sort_by"));
+        assert_eq!(canonical("kramay_anusar"), Some("sort_by"));
+        assert_eq!(canonical("kramay_anusāra"), Some("sort_by"));
         assert_eq!(canonical("nope"), None);
     }
 }

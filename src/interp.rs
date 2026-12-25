@@ -52,6 +52,16 @@ pub struct EnumVal {
     pub fields: Vec<Value>,
 }
 
+/// A first-class function value. Lambdas snapshot every visible local binding
+/// at creation; named function references have no captures.
+#[derive(Clone, Debug)]
+pub struct ClosureVal {
+    /// Parameters, return type, and body. For lambdas the name is `<lambda>`.
+    pub func: FnDef,
+    /// Captured bindings in snapshot order (immutable inside the closure).
+    pub captures: Vec<(String, Value, Type)>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Value {
     Int(i64),
@@ -66,6 +76,7 @@ pub enum Value {
     Tuple(Vec<Value>),
     Struct(StructVal),
     Enum(EnumVal),
+    Closure(Rc<ClosureVal>),
 }
 
 impl Value {
@@ -119,6 +130,7 @@ impl Value {
                     format!("{}.{}({})", ename, e.variant, parts.join(", "))
                 }
             }
+            Value::Closure(_) => "<fn>".to_string(),
         }
     }
 
@@ -145,6 +157,15 @@ impl Value {
                 _ if !e.type_args.is_empty() => Type::Generic(e.name.clone(), e.type_args.clone()),
                 _ => Type::Struct(e.name.clone()),
             },
+            Value::Closure(c) => {
+                let params = c
+                    .func
+                    .params
+                    .iter()
+                    .map(|p| p.ty.clone().unwrap_or(Type::Unit))
+                    .collect();
+                Type::Func(params, Box::new(c.func.ret.clone().unwrap_or(Type::Unit)))
+            }
         }
     }
 
@@ -179,6 +200,14 @@ pub fn type_name(t: &Type) -> String {
         Type::Option(inner) => format!("Option<{}>", type_name(inner)),
         Type::Result(ok, err) => format!("Result<{}, {}>", type_name(ok), type_name(err)),
         Type::Map(inner) => format!("Map<{}>", type_name(inner)),
+        Type::Func(params, ret) => {
+            let ps = params.iter().map(type_name).collect::<Vec<_>>().join(", ");
+            if matches!(ret.as_ref(), Type::Unit) {
+                format!("fn({})", ps)
+            } else {
+                format!("fn({}) -> {}", ps, type_name(ret))
+            }
+        }
     }
 }
 
@@ -325,6 +354,9 @@ fn validate_structs(
                     collect_deps(inner, enums, out);
                 }
             }
+            // A function value is a pointer behind a closure; it does not make
+            // the enclosing struct recursive by value.
+            Type::Func(_, _) => {}
             _ => {}
         }
     }
@@ -335,7 +367,54 @@ fn validate_structs(
             Type::Result(a, b) => has_unit(a) || has_unit(b),
             Type::Tuple(elems) => elems.iter().any(has_unit),
             Type::Generic(_, args) => args.iter().any(has_unit),
+            Type::Func(_, _) => false,
             _ => false,
+        }
+    }
+    fn check_func_names(
+        t: &Type,
+        structs: &HashMap<String, &StructDef>,
+        enums: &HashMap<String, &EnumDef>,
+    ) -> Result<(), String> {
+        match t {
+            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Unit => Ok(()),
+            Type::Array(i) | Type::Option(i) | Type::Map(i) => check_func_names(i, structs, enums),
+            Type::Result(a, b) => {
+                check_func_names(a, structs, enums)?;
+                check_func_names(b, structs, enums)
+            }
+            Type::Tuple(es) => {
+                for e in es {
+                    check_func_names(e, structs, enums)?;
+                }
+                Ok(())
+            }
+            Type::Struct(n) => {
+                if structs.contains_key(n) || enums.contains_key(n) {
+                    Ok(())
+                } else {
+                    Err(format!("unknown type `{}` in function type", n))
+                }
+            }
+            Type::Generic(_, args) => {
+                for a in args {
+                    check_func_names(a, structs, enums)?;
+                }
+                Ok(())
+            }
+            Type::Func(ps, ret) => {
+                for p in ps {
+                    if matches!(p, Type::Unit) {
+                        return Err("function parameter cannot have type Unit".to_string());
+                    }
+                    check_func_names(p, structs, enums)?;
+                }
+                if !matches!(ret.as_ref(), Type::Unit) {
+                    check_func_names(ret, structs, enums)?;
+                }
+                Ok(())
+            }
+            Type::Param(_) => Ok(()),
         }
     }
     fn visit(
@@ -394,6 +473,30 @@ fn validate_structs(
                     sd.line, fname, sd.name
                 ));
             }
+            if let Type::Func(ps, ret) = fty {
+                for pt in ps {
+                    if matches!(pt, Type::Unit) {
+                        return Err(format!(
+                            "{}: field `{}` of struct `{}`: function parameter cannot have type Unit",
+                            sd.line, fname, sd.name
+                        ));
+                    }
+                    check_func_names(pt, structs, enums).map_err(|e| {
+                        format!(
+                            "{}: field `{}` of struct `{}`: {}",
+                            sd.line, fname, sd.name, e
+                        )
+                    })?;
+                }
+                if !matches!(ret.as_ref(), Type::Unit) {
+                    check_func_names(ret, structs, enums).map_err(|e| {
+                        format!(
+                            "{}: field `{}` of struct `{}`: {}",
+                            sd.line, fname, sd.name, e
+                        )
+                    })?;
+                }
+            }
         }
         visit(sd.name.as_str(), structs, enums, &mut state)?;
     }
@@ -415,6 +518,18 @@ fn validate_enums(
             Type::Int | Type::Float | Type::Bool | Type::Str => Ok(()),
             Type::Unit => Err("payload field cannot have type Unit".to_string()),
             Type::Param(p) => Err(format!("unknown type `{}`", p)),
+            Type::Func(params, ret) => {
+                for p in params {
+                    if matches!(p, Type::Unit) {
+                        return Err("function parameter cannot have type Unit".to_string());
+                    }
+                    check_type(p, structs, enums)?;
+                }
+                if !matches!(ret.as_ref(), Type::Unit) {
+                    check_type(ret, structs, enums)?;
+                }
+                Ok(())
+            }
             Type::Generic(_, args) => {
                 for a in args {
                     check_type(a, structs, enums)?;
@@ -920,6 +1035,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                         check_match(en, &shapes, arms, *line)?;
                     }
                 }
+                let mut arm_result: Option<Type> = None;
                 for arm in arms {
                     env.push(HashMap::new());
                     if let (
@@ -939,13 +1055,41 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                             }
                         }
                     }
-                    let r = match &arm.guard {
-                        Some((g, _)) => self.validate_expr(g, env),
-                        None => Ok(()),
+                    let mut checked = Ok(());
+                    if let Some((g, gline)) = &arm.guard {
+                        checked = self.validate_expr(g, env);
+                        if checked.is_ok() {
+                            if let Some(gt) = self.infer_type(g, env) {
+                                if gt != Type::Bool {
+                                    checked = Err(format!(
+                                        "{}: `match` guard must be Bool, found {}",
+                                        gline,
+                                        type_name(&gt)
+                                    ));
+                                }
+                            }
+                        }
                     }
-                    .and_then(|()| self.validate_expr(&arm.body, env));
+                    if checked.is_ok() {
+                        checked = self.validate_expr(&arm.body, env);
+                    }
+                    if checked.is_ok() {
+                        if let Some(bt) = self.infer_type(&arm.body, env) {
+                            match &arm_result {
+                                None => arm_result = Some(bt),
+                                Some(prev) if *prev == bt => {}
+                                Some(prev) => {
+                                    checked = Err(format!(
+                                        "`match` arms have different types: {} and {}",
+                                        type_name(prev),
+                                        type_name(&bt)
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     env.pop();
-                    r?;
+                    checked?;
                 }
                 Ok(())
             }
@@ -961,6 +1105,25 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     self.validate_expr(e, env)?;
                 }
                 Ok(())
+            }
+            Expr::CallValue { callee, args, .. } => {
+                self.validate_expr(callee, env)?;
+                for e in args {
+                    self.validate_expr(e, env)?;
+                }
+                Ok(())
+            }
+            Expr::Lambda { params, body, .. } => {
+                let mut scope = HashMap::new();
+                for p in params {
+                    if let Some(t) = &p.ty {
+                        scope.insert(p.name.clone(), t.clone());
+                    }
+                }
+                env.push(scope);
+                let r = self.validate_stmts(body, env);
+                env.pop();
+                r
             }
             Expr::Index { target, index, .. } => {
                 self.validate_expr(target, env)?;
@@ -1109,7 +1272,24 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 Type::Tuple(elems) => elems.get(*index).cloned(),
                 _ => None,
             },
-            Expr::Ident { name, .. } => lookup_env_type(env, name),
+            Expr::Ident { name, .. } => {
+                if let Some(t) = lookup_env_type(env, name) {
+                    return Some(t);
+                }
+                if let Some(f) = self.fns.get(name.as_str()) {
+                    if f.type_params.is_empty() {
+                        let mut ps = Vec::with_capacity(f.params.len());
+                        for p in &f.params {
+                            ps.push(p.ty.clone()?);
+                        }
+                        return Some(Type::Func(
+                            ps,
+                            Box::new(f.ret.clone().unwrap_or(Type::Unit)),
+                        ));
+                    }
+                }
+                None
+            }
             Expr::Unary { op, expr, .. } => match op {
                 UnOp::Not => Some(Type::Bool),
                 UnOp::Neg => self.infer_type(expr, env),
@@ -1159,6 +1339,9 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     }
                     return f.ret.as_ref().map(|t| subst_type(t, &map));
                 }
+                if let Some(Type::Func(_, ret)) = lookup_env_type(env, name) {
+                    return Some(*ret);
+                }
                 match builtins::canonical(name)? {
                     "map_get" | "map_remove" => {
                         let first = self.infer_type(args.first()?, env)?;
@@ -1177,8 +1360,71 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     "map_keys" => Some(Type::Array(Box::new(Type::Str))),
                     "map_has" => Some(Type::Bool),
                     "map_set" | "map_clear" => Some(Type::Unit),
+                    "map" => {
+                        let arr = self.infer_type(args.first()?, env)?;
+                        let elem = match arr {
+                            Type::Array(e) => *e,
+                            _ => return None,
+                        };
+                        let fty = self.infer_type(args.get(1)?, env)?;
+                        match fty {
+                            Type::Func(ps, ret)
+                                if ps.len() == 1 && ps[0] == elem && *ret != Type::Unit =>
+                            {
+                                Some(Type::Array(ret))
+                            }
+                            _ => None,
+                        }
+                    }
+                    "filter" => {
+                        let arr = self.infer_type(args.first()?, env)?;
+                        let elem = match &arr {
+                            Type::Array(e) => (**e).clone(),
+                            _ => return None,
+                        };
+                        let fty = self.infer_type(args.get(1)?, env)?;
+                        match fty {
+                            Type::Func(ps, ret)
+                                if ps.len() == 1 && ps[0] == elem && *ret == Type::Bool =>
+                            {
+                                Some(arr)
+                            }
+                            _ => None,
+                        }
+                    }
+                    "reduce" => self.infer_type(args.get(1)?, env),
+                    "sort_by" => {
+                        let arr = self.infer_type(args.first()?, env)?;
+                        let elem = match &arr {
+                            Type::Array(e) => (**e).clone(),
+                            _ => return None,
+                        };
+                        let fty = self.infer_type(args.get(1)?, env)?;
+                        match fty {
+                            Type::Func(ps, ret)
+                                if ps.len() == 2
+                                    && ps[0] == elem
+                                    && ps[1] == elem
+                                    && *ret == Type::Int =>
+                            {
+                                Some(arr)
+                            }
+                            _ => None,
+                        }
+                    }
                     _ => None,
                 }
+            }
+            Expr::CallValue { callee, .. } => match self.infer_type(callee, env)? {
+                Type::Func(_, ret) => Some(*ret),
+                _ => None,
+            },
+            Expr::Lambda { params, ret, .. } => {
+                let mut tys = Vec::with_capacity(params.len());
+                for p in params {
+                    tys.push(p.ty.clone()?);
+                }
+                Some(Type::Func(tys, Box::new(ret.clone().unwrap_or(Type::Unit))))
             }
             Expr::Index { target, .. } => match self.infer_type(target, env)? {
                 Type::Array(inner) => Some(*inner),
@@ -1861,13 +2107,132 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn lookup(&self, name: &str, line: usize) -> Result<Binding, EvalErr> {
+    fn lookup_opt(&self, name: &str) -> Option<Binding> {
         for scope in self.scopes.iter().rev() {
             if let Some(v) = scope.get(name) {
-                return Ok(v.clone());
+                return Some(v.clone());
             }
         }
-        err(format!("{}: undefined variable `{}`", line, name))
+        None
+    }
+
+    fn lookup(&self, name: &str, line: usize) -> Result<Binding, EvalErr> {
+        match self.lookup_opt(name) {
+            Some(v) => Ok(v),
+            None => err(format!("{}: undefined variable `{}`", line, name)),
+        }
+    }
+
+    /// Snapshot every visible local binding, innermost first. Extra captures
+    /// are harmless; the closure body only reads names it actually mentions.
+    fn capture_visible(&self) -> Vec<(String, Value, Type)> {
+        let mut seen = std::collections::HashSet::new();
+        let mut caps = Vec::new();
+        for scope in self.scopes.iter().rev() {
+            for (name, b) in scope.vars.iter().rev() {
+                if seen.insert(name.clone()) {
+                    caps.push((name.clone(), b.value.clone(), b.ty.clone()));
+                }
+            }
+        }
+        caps
+    }
+
+    fn named_function_value(&self, f: &FnDef, line: usize) -> EvalResult {
+        if !f.type_params.is_empty() {
+            return err(format!(
+                "{}: generic function `{}` cannot be used as a value; wrap it in a lambda or call it with explicit type arguments",
+                line,
+                display_source_name(&f.name)
+            ));
+        }
+        let mut params = Vec::with_capacity(f.params.len());
+        for p in &f.params {
+            let ty = match &p.ty {
+                Some(t) => t.clone(),
+                None => {
+                    return err(format!(
+                        "{}: function `{}` parameter `{}` needs a type annotation to be used as a function value",
+                        line,
+                        display_source_name(&f.name),
+                        p.name
+                    ))
+                }
+            };
+            params.push(Param {
+                name: p.name.clone(),
+                ty: Some(ty),
+            });
+        }
+        let ret = f.ret.clone().unwrap_or(Type::Unit);
+        let func = FnDef {
+            name: f.name.clone(),
+            is_pub: false,
+            type_params: Vec::new(),
+            params,
+            ret: Some(ret),
+            body: f.body.clone(),
+            line: f.line,
+        };
+        Ok(Value::Closure(Rc::new(ClosureVal {
+            func,
+            captures: Vec::new(),
+        })))
+    }
+
+    fn call_closure(
+        &mut self,
+        closure: Rc<ClosureVal>,
+        args: Vec<Value>,
+        line: usize,
+    ) -> EvalResult {
+        let name = if closure.func.name == "<lambda>" {
+            "function value".to_string()
+        } else {
+            format!("function `{}`", display_source_name(&closure.func.name))
+        };
+        if args.len() != closure.func.params.len() {
+            return err(format!(
+                "{}: {} expects {} argument(s), got {}",
+                line,
+                name,
+                closure.func.params.len(),
+                args.len()
+            ));
+        }
+        let captures = closure.captures.clone();
+        let func = closure.func.clone();
+        self.invoke_fn_with_captures(&func, &name, args, &captures, line)
+    }
+
+    fn expect_callback(
+        &self,
+        value: &Value,
+        expected: &Type,
+        label: &str,
+        line: usize,
+    ) -> Result<Rc<ClosureVal>, EvalErr> {
+        match value {
+            Value::Closure(c) => {
+                let got = value.type_of();
+                if &got != expected {
+                    return err(format!(
+                        "{}: `{}` expects a callback of type {}, found {}",
+                        line,
+                        label,
+                        type_name(expected),
+                        type_name(&got)
+                    ));
+                }
+                Ok(c.clone())
+            }
+            other => err(format!(
+                "{}: `{}` expects a function value, found {}",
+                line,
+                label,
+                other.ty_name()
+            )),
+        }
     }
 
     fn declare(
@@ -2969,7 +3334,15 @@ impl<'a> Interp<'a> {
                 self.assign(name, Value::Struct(root), *line)?;
                 Ok(newv)
             }
-            Expr::Ident { name, line } => Ok(self.lookup(name, *line)?.value),
+            Expr::Ident { name, line } => {
+                if let Some(b) = self.lookup_opt(name) {
+                    return Ok(b.value);
+                }
+                if let Some(f) = self.fns.get(name.as_str()).copied() {
+                    return self.named_function_value(f, *line);
+                }
+                err(format!("{}: undefined variable `{}`", line, name))
+            }
             Expr::Unary { op, expr, line } => {
                 let v = self.eval(expr)?;
                 match (op, v) {
@@ -3130,6 +3503,96 @@ impl<'a> Interp<'a> {
                     vals.push(self.eval_expected(a, exp.as_ref())?);
                 }
                 self.call(name, type_args, vals, *line)
+            }
+            Expr::CallValue { callee, args, line } => {
+                let callee_val = self.eval(callee)?;
+                let closure = match callee_val {
+                    Value::Closure(c) => c,
+                    other => {
+                        return err(format!(
+                            "{}: this expression has type {} and is not callable",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                if args.len() != closure.func.params.len() {
+                    return err(format!(
+                        "{}: function value expects {} argument(s), got {}",
+                        line,
+                        closure.func.params.len(),
+                        args.len()
+                    ));
+                }
+                let expected_ps: Vec<Option<Type>> =
+                    closure.func.params.iter().map(|p| p.ty.clone()).collect();
+                let mut vals = Vec::with_capacity(args.len());
+                for (a, exp) in args.iter().zip(expected_ps.iter()) {
+                    vals.push(self.eval_expected(a, exp.as_ref())?);
+                }
+                self.call_closure(closure, vals, *line)
+            }
+            Expr::Lambda {
+                params,
+                ret,
+                body,
+                line,
+            } => {
+                let mut ps = Vec::with_capacity(params.len());
+                let mut seen = std::collections::HashSet::new();
+                for p in params {
+                    if !seen.insert(p.name.clone()) {
+                        return err(format!(
+                            "{}: duplicate parameter `{}` in anonymous function",
+                            line, p.name
+                        ));
+                    }
+                    let ty = match &p.ty {
+                        Some(t) => t.clone(),
+                        None => {
+                            return err(format!(
+                                "{}: lambda parameter `{}` needs a type annotation, e.g. `{}: Int`",
+                                line, p.name, p.name
+                            ))
+                        }
+                    };
+                    if matches!(ty, Type::Unit) {
+                        return err(format!(
+                            "{}: lambda parameter `{}` cannot have type Unit",
+                            line, p.name
+                        ));
+                    }
+                    ps.push(Param {
+                        name: p.name.clone(),
+                        ty: Some(ty),
+                    });
+                }
+                let ret_ty = ret.clone().unwrap_or(Type::Unit);
+                let fty = Type::Func(
+                    ps.iter().map(|p| p.ty.clone().unwrap()).collect(),
+                    Box::new(ret_ty.clone()),
+                );
+                if let Some(exp) = expected {
+                    if *exp != fty {
+                        return err(format!(
+                            "{}: anonymous function has type {} but {} was expected",
+                            line,
+                            type_name(&fty),
+                            type_name(exp)
+                        ));
+                    }
+                }
+                let func = FnDef {
+                    name: "<lambda>".to_string(),
+                    is_pub: false,
+                    type_params: Vec::new(),
+                    params: ps,
+                    ret: Some(ret_ty),
+                    body: body.clone(),
+                    line: *line,
+                };
+                let captures = self.capture_visible();
+                Ok(Value::Closure(Rc::new(ClosureVal { func, captures })))
             }
             Expr::Index {
                 target,
@@ -3459,7 +3922,7 @@ impl<'a> Interp<'a> {
         }
         // Builtins (user functions may shadow them). English, Sanskrit ASCII,
         // IAST and Devanagari spellings resolve to the same canonical builtin.
-        let canon = if self.fns.contains_key(name) {
+        let canon = if self.fns.contains_key(name) || self.lookup_opt(name).is_some() {
             None
         } else {
             builtins::canonical(name)
@@ -3477,6 +3940,162 @@ impl<'a> Interp<'a> {
                         print!("{}", out);
                     }
                     return Ok(Value::Unit);
+                }
+                "map" | "filter" | "reduce" | "sort_by" => {
+                    let label = match canon {
+                        "map" => "map/pratyek_parivartay",
+                        "filter" => "filter/pratyek_chayana",
+                        "reduce" => "reduce/sankalan",
+                        _ => "sort_by/kramay_anusar",
+                    };
+                    let need = if canon == "reduce" { 3 } else { 2 };
+                    if args.len() != need {
+                        return err(format!(
+                            "{}: `{}` expects {} arguments, got {}",
+                            line,
+                            label,
+                            need,
+                            args.len()
+                        ));
+                    }
+                    let arr = match &args[0] {
+                        Value::Array(a) => a.clone(),
+                        other => {
+                            return err(format!(
+                                "{}: `{}` expects an array as its first argument, found {}",
+                                line,
+                                label,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let elem = arr.borrow().elem.clone();
+                    if canon == "sort_by" {
+                        let expected =
+                            Type::Func(vec![elem.clone(), elem.clone()], Box::new(Type::Int));
+                        let clo = self.expect_callback(&args[1], &expected, label, line)?;
+                        let mut items = arr.borrow().items.clone();
+                        let len = items.len();
+                        let mut i = 1usize;
+                        while i < len {
+                            let key = items[i].clone();
+                            let mut j = i;
+                            while j > 0 {
+                                let cmp = self.call_closure(
+                                    clo.clone(),
+                                    vec![items[j - 1].clone(), key.clone()],
+                                    line,
+                                )?;
+                                let c = match cmp {
+                                    Value::Int(c) => c,
+                                    other => {
+                                        return err(format!(
+                                            "{}: `{}` comparator must return Int, found {}",
+                                            line,
+                                            label,
+                                            other.ty_name()
+                                        ))
+                                    }
+                                };
+                                if c <= 0 {
+                                    break;
+                                }
+                                items[j] = items[j - 1].clone();
+                                j -= 1;
+                            }
+                            items[j] = key;
+                            i += 1;
+                        }
+                        return Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))));
+                    }
+                    if canon == "reduce" {
+                        let init = args[1].clone();
+                        let acc_ty = init.type_of();
+                        let expected = Type::Func(
+                            vec![acc_ty.clone(), elem.clone()],
+                            Box::new(acc_ty.clone()),
+                        );
+                        let clo = self.expect_callback(&args[2], &expected, label, line)?;
+                        let mut acc = init;
+                        let mut i = 0usize;
+                        loop {
+                            let item = {
+                                let b = arr.borrow();
+                                b.items.get(i).cloned()
+                            };
+                            let Some(item) = item else { break };
+                            acc = self.call_closure(clo.clone(), vec![acc, item], line)?;
+                            i += 1;
+                        }
+                        return Ok(acc);
+                    }
+                    if canon == "map" {
+                        let ret_ty = match args[1].type_of() {
+                            Type::Func(ps, r) if ps.len() == 1 && ps[0] == elem => *r,
+                            other => {
+                                return err(format!(
+                                    "{}: `{}` expects a callback of type fn({}) -> ?, found {}",
+                                    line,
+                                    label,
+                                    type_name(&elem),
+                                    type_name(&other)
+                                ))
+                            }
+                        };
+                        if matches!(ret_ty, Type::Unit) {
+                            return err(format!(
+                                "{}: `{}` callback cannot return Unit",
+                                line, label
+                            ));
+                        }
+                        let expected = Type::Func(vec![elem.clone()], Box::new(ret_ty.clone()));
+                        let clo = self.expect_callback(&args[1], &expected, label, line)?;
+                        let mut out = Vec::new();
+                        let mut i = 0usize;
+                        loop {
+                            let item = {
+                                let b = arr.borrow();
+                                b.items.get(i).cloned()
+                            };
+                            let Some(item) = item else { break };
+                            out.push(self.call_closure(clo.clone(), vec![item], line)?);
+                            i += 1;
+                        }
+                        return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                            elem: ret_ty,
+                            items: out,
+                        }))));
+                    }
+                    // filter
+                    let expected = Type::Func(vec![elem.clone()], Box::new(Type::Bool));
+                    let clo = self.expect_callback(&args[1], &expected, label, line)?;
+                    let mut out = Vec::new();
+                    let mut i = 0usize;
+                    loop {
+                        let item = {
+                            let b = arr.borrow();
+                            b.items.get(i).cloned()
+                        };
+                        let Some(item) = item else { break };
+                        let keep = self.call_closure(clo.clone(), vec![item.clone()], line)?;
+                        match keep {
+                            Value::Bool(true) => out.push(item),
+                            Value::Bool(false) => {}
+                            other => {
+                                return err(format!(
+                                    "{}: `{}` callback must return Bool, found {}",
+                                    line,
+                                    label,
+                                    other.ty_name()
+                                ))
+                            }
+                        }
+                        i += 1;
+                    }
+                    return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                        elem,
+                        items: out,
+                    }))));
                 }
                 "len" => {
                     if args.len() != 1 {
@@ -4825,6 +5444,19 @@ impl<'a> Interp<'a> {
             }
         }
 
+        if !self.fns.contains_key(name) {
+            if let Some(b) = self.lookup_opt(name) {
+                return match b.value {
+                    Value::Closure(c) => self.call_closure(c, args, line),
+                    other => err(format!(
+                        "{}: `{}` has type {} and is not callable",
+                        line,
+                        name,
+                        other.ty_name()
+                    )),
+                };
+            }
+        }
         let f = match self.fns.get(name) {
             Some(f) => *f,
             None => return err(format!("{}: undefined function `{}`", line, name)),
@@ -4892,12 +5524,19 @@ impl<'a> Interp<'a> {
                 ));
             }
             let concrete = subst_fn_def(f, &map);
-            return self.invoke_fn(&concrete, name, args, line);
+            return self.invoke_fn_with_captures(&concrete, name, args, &[], line);
         }
-        self.invoke_fn(f, name, args, line)
+        self.invoke_fn_with_captures(f, name, args, &[], line)
     }
 
-    fn invoke_fn(&mut self, f: &FnDef, name: &str, args: Vec<Value>, line: usize) -> EvalResult {
+    fn invoke_fn_with_captures(
+        &mut self,
+        f: &FnDef,
+        name: &str,
+        args: Vec<Value>,
+        captures: &[(String, Value, Type)],
+        line: usize,
+    ) -> EvalResult {
         if self.depth >= MAX_DEPTH {
             return err(format!("{}: maximum recursion depth exceeded", line));
         }
@@ -4930,6 +5569,21 @@ impl<'a> Interp<'a> {
             );
         }
         let expected_ret = f.ret.clone().unwrap_or(Type::Unit);
+        let pushed_caps = !captures.is_empty();
+        if pushed_caps {
+            let mut cap_scope = Scope::new();
+            for (n, v, t) in captures {
+                cap_scope.insert(
+                    n.clone(),
+                    Binding {
+                        value: v.clone(),
+                        mutable: false,
+                        ty: t.clone(),
+                    },
+                );
+            }
+            self.scopes.push(cap_scope);
+        }
         self.scopes.push(scope);
         self.depth += 1;
         self.ret_stack.push(expected_ret.clone());
@@ -4937,6 +5591,9 @@ impl<'a> Interp<'a> {
         self.ret_stack.pop();
         self.depth -= 1;
         self.scopes.pop();
+        if pushed_caps {
+            self.scopes.pop();
+        }
         let got = match r {
             Ok(v) => v,
             Err(EvalErr::Return(v)) => v,
@@ -5099,6 +5756,7 @@ fn values_equal(a: &Value, b: &Value) -> bool {
         (Value::Tuple(x), Value::Tuple(y)) => {
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(u, v)| values_equal(u, v))
         }
+        (Value::Closure(x), Value::Closure(y)) => Rc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -5221,6 +5879,17 @@ fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
             };
         }
         (Tuple(_), Tuple(_)) => {
+            if l.type_of() != r.type_of() {
+                return type_error(op, &l, &r, line);
+            }
+            let equal = values_equal(&l, &r);
+            return match op {
+                Eq => Ok(Bool(equal)),
+                Ne => Ok(Bool(!equal)),
+                _ => type_error(op, &l, &r, line),
+            };
+        }
+        (Closure(_), Closure(_)) => {
             if l.type_of() != r.type_of() {
                 return type_error(op, &l, &r, line);
             }
