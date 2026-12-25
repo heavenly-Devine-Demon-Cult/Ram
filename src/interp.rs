@@ -48,6 +48,8 @@ pub enum Value {
     Str(String),
     Unit,
     Array(Rc<RefCell<ArrVal>>),
+    /// Tuple value. Tuples are immutable, so sharing the vector is not observable.
+    Tuple(Vec<Value>),
     Struct(StructVal),
     Enum(EnumVal),
 }
@@ -64,6 +66,14 @@ impl Value {
                 let b = a.borrow();
                 let parts: Vec<String> = b.items.iter().map(|v| v.display()).collect();
                 format!("[{}]", parts.join(", "))
+            }
+            Value::Tuple(elems) => {
+                let parts: Vec<String> = elems.iter().map(|v| v.display()).collect();
+                if elems.len() == 1 {
+                    format!("({},)", parts[0])
+                } else {
+                    format!("({})", parts.join(", "))
+                }
             }
             Value::Struct(s) => {
                 let parts: Vec<String> = s
@@ -92,6 +102,7 @@ impl Value {
             Value::Str(_) => Type::Str,
             Value::Unit => Type::Unit,
             Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
+            Value::Tuple(elems) => Type::Tuple(elems.iter().map(|v| v.type_of()).collect()),
             Value::Struct(s) => Type::Struct(s.name.clone()),
             Value::Enum(e) => Type::Struct(e.name.clone()),
         }
@@ -110,6 +121,14 @@ pub fn type_name(t: &Type) -> String {
         Type::Str => "Str".to_string(),
         Type::Unit => "Unit".to_string(),
         Type::Array(inner) => format!("[{}]", type_name(inner)),
+        Type::Tuple(elems) => {
+            let parts: Vec<String> = elems.iter().map(type_name).collect();
+            if elems.len() == 1 {
+                format!("({},)", parts[0])
+            } else {
+                format!("({})", parts.join(", "))
+            }
+        }
         Type::Struct(name) => name.clone(),
     }
 }
@@ -235,6 +254,11 @@ fn validate_structs(
         match t {
             Type::Struct(n) if !enums.contains_key(n) => out.push(n.clone()),
             Type::Array(inner) => collect_deps(inner, enums, out),
+            Type::Tuple(elems) => {
+                for inner in elems {
+                    collect_deps(inner, enums, out);
+                }
+            }
             _ => {}
         }
     }
@@ -475,6 +499,12 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 Ok(())
             }
+            Expr::Tuple(elems) => {
+                for e in elems {
+                    self.validate_expr(e, env)?;
+                }
+                Ok(())
+            }
             Expr::StructLit { fields, .. } => {
                 for (_, e) in fields {
                     self.validate_expr(e, env)?;
@@ -541,6 +571,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 Ok(())
             }
             Expr::Field { target, .. } => self.validate_expr(target, env),
+            Expr::TupleIndex { target, .. } => self.validate_expr(target, env),
             Expr::Unary { expr, .. } => self.validate_expr(expr, env),
             Expr::Binary { lhs, rhs, .. } => {
                 self.validate_expr(lhs, env)?;
@@ -600,6 +631,13 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 Some(Type::Array(Box::new(first)))
             }
+            Expr::Tuple(elems) => {
+                let mut tys = Vec::with_capacity(elems.len());
+                for e in elems {
+                    tys.push(self.infer_type(e, env)?);
+                }
+                Some(Type::Tuple(tys))
+            }
             Expr::StructLit { name, .. } => Some(Type::Struct(name.clone())),
             Expr::EnumInit { enum_name, .. } => Some(Type::Struct(enum_name.clone())),
             Expr::Match { arms, .. } => {
@@ -631,6 +669,10 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 None
             }
+            Expr::TupleIndex { target, index, .. } => match self.infer_type(target, env)? {
+                Type::Tuple(elems) => elems.get(*index).cloned(),
+                _ => None,
+            },
             Expr::Ident { name, .. } => lookup_env_type(env, name),
             Expr::Unary { op, expr, .. } => match op {
                 UnOp::Not => Some(Type::Bool),
@@ -1150,6 +1192,17 @@ impl<'a> Interp<'a> {
                     items: vals,
                 }))))
             }
+            Expr::Tuple(elems) => {
+                let mut vals = Vec::with_capacity(elems.len());
+                for e in elems {
+                    let v = self.eval(e)?;
+                    if matches!(v, Value::Unit) {
+                        return err("tuple elements cannot be Unit");
+                    }
+                    vals.push(v);
+                }
+                Ok(Value::Tuple(vals))
+            }
             Expr::StructLit { name, fields, line } => {
                 let sd = match self.structs.get(name.as_str()) {
                     Some(s) => *s,
@@ -1391,6 +1444,30 @@ impl<'a> Interp<'a> {
                         "{}: cannot access field `{}` on a value of type {}",
                         line,
                         field,
+                        other.ty_name()
+                    )),
+                }
+            }
+            Expr::TupleIndex {
+                target,
+                index,
+                line,
+            } => {
+                let tv = self.eval(target)?;
+                match tv {
+                    Value::Tuple(elems) => match elems.get(*index) {
+                        Some(v) => Ok(v.clone()),
+                        None => err(format!(
+                            "{}: tuple index .{} out of range for tuple of length {}",
+                            line,
+                            index,
+                            elems.len()
+                        )),
+                    },
+                    other => err(format!(
+                        "{}: cannot access tuple field .{} on a value of type {}",
+                        line,
+                        index,
                         other.ty_name()
                     )),
                 }
@@ -3171,6 +3248,9 @@ fn values_equal(a: &Value, b: &Value) -> bool {
                     .zip(yb.items.iter())
                     .all(|(u, v)| values_equal(u, v))
         }
+        (Value::Tuple(x), Value::Tuple(y)) => {
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(u, v)| values_equal(u, v))
+        }
         _ => false,
     }
 }
@@ -3278,6 +3358,17 @@ fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
             };
         }
         (Array(_), Array(_)) => {
+            if l.type_of() != r.type_of() {
+                return type_error(op, &l, &r, line);
+            }
+            let equal = values_equal(&l, &r);
+            return match op {
+                Eq => Ok(Bool(equal)),
+                Ne => Ok(Bool(!equal)),
+                _ => type_error(op, &l, &r, line),
+            };
+        }
+        (Tuple(_), Tuple(_)) => {
             if l.type_of() != r.type_of() {
                 return type_error(op, &l, &r, line);
             }

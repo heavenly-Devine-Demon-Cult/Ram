@@ -3800,3 +3800,209 @@ fn match_arm_type_mismatch_is_rejected_by_checker() {
         cerr
     );
 }
+
+// ---- 0.26.0: tuples and automatic memory management ----
+
+#[test]
+fn tuples_work_in_both_modes() {
+    let src = r#"struct Point { x: Int, y: Int }
+fn pair(n: Int, s: Str) -> (Int, Str) {
+    return (n * 2, s + "!")
+}
+let p = pair(21, "ram")
+println(p, " ", p.0, " ", p.1)
+let q = (1, "a", true, 2.5)
+println(q == (1, "a", true, 2.5), " ", q != (1, "a", false, 2.5))
+let single = (42,)
+println(single, " ", single.0)
+let arr = [(1, "a"), (2, "b"), (3, "c")]
+println(arr, " ", arr[1].1, " ", index_of(arr, (2, "b")), " ", contains(arr, (9, "z")))
+let pt = Point { x: 3, y: 4 }
+let mixed = (pt, "tag")
+println(mixed, " ", mixed.0.x)
+let mut stack: [(Int, Str)] = []
+push(stack, (1, "a"))
+push(stack, (2, "b"))
+println(stack)
+println(pop(stack), " ", stack)
+stack[0] = (9, "z")
+println(stack)
+let inner = [(1, "a"), (2, "b")]
+println((inner,) == ([(1, "a"), (2, "b")],))
+let nested = ((1, "a"), (true, 4.5))
+println(nested.0.1, " ", nested.1.0, " ", nested.0.0)
+"#;
+    let expected = "(42, ram!) 42 ram!\ntrue true\n(42,) 42\n[(1, a), (2, b), (3, c)] b 1 false\n(Point { x: 3, y: 4 }, tag) 3\n[(1, a), (2, b)]\n(2, b) [(1, a)]\n[(9, z)]\ntrue\na true 1\n";
+    let (ok, out, err) = run_src("tuples", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((n_ok, n_out, n_err)) = build_and_run_src("tuples", src) {
+        assert!(n_ok, "native failed: {}", n_err);
+        assert_eq!(n_out, expected);
+    }
+}
+
+#[test]
+fn tuple_examples_match_in_both_modes() {
+    for name in ["tuples.ram", "tuples_en.ram"] {
+        let path = example(name);
+        let (i_ok, i_out, i_err) = run_file(&path);
+        assert!(i_ok, "interpreter failed on {}: {}", name, i_err);
+        let Some((n_ok, n_out, n_err)) = build_and_run(name, &path) else {
+            return;
+        };
+        assert!(n_ok, "native failed on {}: {}", name, n_err);
+        assert_eq!(
+            i_out, n_out,
+            "interpreter/native output differed on {}",
+            name
+        );
+        assert!(
+            i_out.contains("(42, ram!)"),
+            "missing tuple output in {}",
+            name
+        );
+        assert!(
+            i_out.contains("true"),
+            "missing equality output in {}",
+            name
+        );
+    }
+}
+
+#[test]
+fn tuple_errors_are_rejected_in_both_modes() {
+    let cases: [(&str, &str, &str); 9] = [
+        (
+            "oob",
+            "let t = (1, 2)\nprintln(t.2)\n",
+            "tuple index .2 out of range for tuple of length 2",
+        ),
+        (
+            "nontuple",
+            "let x = 5\nprintln(x.0)\n",
+            "cannot access tuple field .0 on a value of type Int",
+        ),
+        (
+            "ordering",
+            "let t = (1, 2)\nprintln(t < (1, 3))\n",
+            "cannot apply `<` to (Int, Int) and (Int, Int)",
+        ),
+        (
+            "arithmetic",
+            "let t = (1, 2)\nprintln(t + (3, 4))\n",
+            "cannot apply `+` to (Int, Int) and (Int, Int)",
+        ),
+        (
+            "equality_mismatch",
+            "println((1, 2) == (1, \"a\"))\n",
+            "cannot apply `==` to (Int, Int) and (Int, Str)",
+        ),
+        (
+            "annotation",
+            "let t: (Int, Str) = (1, 2)\n",
+            "`t` is annotated as (Int, Str) but the value has type (Int, Int)",
+        ),
+        (
+            "unit",
+            "fn f() {}\nlet t = (f(), 1)\n",
+            "tuple elements cannot be Unit",
+        ),
+        (
+            "search_mismatch",
+            "let a = [(1, \"a\")]\nprintln(contains(a, 1))\n",
+            "`contains`/`antargata` expects an element of type (Int, Str) for this array, found Int",
+        ),
+        (
+            "push_mismatch",
+            "let mut a = [(1, \"a\")]\npush(a, (2, 3))\n",
+            "cannot push (Int, Int) into array of (Int, Str)",
+        ),
+    ];
+    for (name, src, needle) in cases {
+        let (ok, _, err) = run_src(&format!("tuple_err_i_{}", name), src);
+        assert!(!ok, "interpreter accepted `{}`", name);
+        assert!(
+            err.contains(needle),
+            "interpreter error for `{}` was: {}",
+            name,
+            err
+        );
+        let (cok, _, cerr) = check_src(&format!("tuple_err_c_{}", name), src);
+        assert!(!cok, "checker accepted `{}`", name);
+        assert!(
+            cerr.contains(needle),
+            "checker error for `{}` was: {}",
+            name,
+            cerr
+        );
+    }
+}
+
+#[test]
+fn native_gc_collects_during_stress_and_preserves_values() {
+    if find_cc().is_none() {
+        eprintln!("note: skipping GC test (no C compiler found)");
+        return;
+    }
+    let src = r#"struct Point { x: Int, name: Str }
+fn pair(n: Int) -> (Int, Str) {
+    return (n, "n=" + to_str(n))
+}
+let mut total = 0
+let mut keep: [Point] = []
+let mut i = 0
+while i < 800 {
+    let xs = [i, i + 1, i + 2]
+    let p = Point { x: i, name: "x" + to_str(i) }
+    let t = pair(i)
+    let nested = [[xs, [i]], [xs]]
+    total += len(xs) + len(nested) + t.0 + p.x + len(t.1) + nested[0][0][1]
+    if i % 100 == 0 {
+        push(keep, p)
+    }
+    i += 1
+}
+println(total)
+println(keep)
+for p in keep {
+    println(p.x, ":", p.name)
+}
+"#;
+    let (i_ok, interp_out, i_err) = run_src("gc_stress_interp", src);
+    assert!(i_ok, "interpreter failed: {}", i_err);
+    let dir = workdir("gc_stress");
+    let file = dir.join("main.ram");
+    fs::write(&file, src).unwrap();
+    let exe = dir.join("prog");
+    let built = Command::new(ram())
+        .arg("build")
+        .arg(&file)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "ram build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let run = Command::new(&exe)
+        .env("RAM_GC_THRESHOLD", "2048")
+        .env("RAM_GC_LOG", "1")
+        .output()
+        .unwrap();
+    let native_out = String::from_utf8_lossy(&run.stdout).to_string();
+    let native_err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(
+        run.status.success(),
+        "native GC stress failed: {}",
+        native_err
+    );
+    assert_eq!(native_out, interp_out);
+    assert!(
+        native_err.contains("gc: collecting"),
+        "GC did not run under the low threshold:\n{}",
+        native_err
+    );
+}

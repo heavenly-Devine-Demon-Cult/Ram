@@ -1,0 +1,46 @@
+// Tuples: fixed groups of values, returned or stored together.
+rachana bindu {
+    x: purnanka
+    y: purnanka
+}
+
+rachana peti {
+    jodi: (purnanka, vakya)
+    sankhya: purnanka
+}
+
+kriya yugma(n: purnanka, s: vakya) -> (purnanka, vakya) {
+    phala (n * 2, s + "!")
+}
+
+dhruva p = yugma(21, "ram")
+likh_pankti(p)
+likh_pankti(p.0, " ", p.1)
+
+dhruva q = (1, "a", satya, 2.5)
+likh_pankti(q.2, " ", q.3, " ", q == (1, "a", satya, 2.5))
+dhruva eka = (42,)
+likh_pankti(eka, " ", eka.0)
+
+dhruva jodiyan = [(1, "a"), (2, "b"), (3, "c")]
+likh_pankti(jodiyan)
+likh_pankti(jodiyan[1].1, " ", suchi(jodiyan, (2, "b")), " ", antargata(jodiyan, (9, "z")))
+prati j madhye jodiyan {
+    likh_pankti(j.0, ":", j.1)
+}
+
+cara badlav = [(3, "c"), (1, "a")]
+badlav[1] = (9, "z")
+yojay(badlav, (4, "d"))
+likh_pankti(badlav, " ", viparyay(badlav))
+
+dhruva b = bindu { x: 3, y: 4 }
+dhruva jodi = (b, "tag")
+likh_pankti(jodi, " ", jodi.0.x)
+
+dhruva pet = peti { jodi: (7, "x"), sankhya: 1 }
+likh_pankti(pet, " ", pet.jodi.1)
+
+dhruva ant = [(1, "a"), (2, "b")]
+dhruva eka_jodi = (ant,)
+likh_pankti(eka_jodi == ([(1, "a"), (2, "b")],))

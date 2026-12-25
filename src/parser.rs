@@ -123,6 +123,27 @@ impl Parser {
             self.expect(&Tok::RBracket, "`]`")?;
             return Ok(Type::Array(Box::new(inner)));
         }
+        if self.is(&Tok::LParen) {
+            self.advance();
+            if self.is(&Tok::RParen) {
+                return self.err("empty tuple type `()` is not supported (use Unit)");
+            }
+            let first = self.parse_type()?;
+            if !self.eat(&Tok::Comma) {
+                self.expect(&Tok::RParen, "`)`")?;
+                return Ok(first);
+            }
+            let mut elems = vec![first];
+            while !self.is(&Tok::RParen) {
+                elems.push(self.parse_type()?);
+                if self.eat(&Tok::Comma) {
+                    continue;
+                }
+                break;
+            }
+            self.expect(&Tok::RParen, "`)`")?;
+            return Ok(Type::Tuple(elems));
+        }
         let t = self.peek().clone();
         let ty = match t.kind {
             Tok::TyInt => Type::Int,
@@ -694,12 +715,24 @@ impl Parser {
             } else if self.is(&Tok::Dot) {
                 let t = self.peek().clone();
                 self.advance();
-                let field = self.expect_ident("field name")?;
-                expr = Expr::Field {
-                    target: Box::new(expr),
-                    field,
-                    line: t.line,
-                };
+                if let Tok::Int(v) = self.peek().kind {
+                    if v < 0 {
+                        return self.err("tuple index must be non-negative");
+                    }
+                    self.advance();
+                    expr = Expr::TupleIndex {
+                        target: Box::new(expr),
+                        index: v as usize,
+                        line: t.line,
+                    };
+                } else {
+                    let field = self.expect_ident("field name")?;
+                    expr = Expr::Field {
+                        target: Box::new(expr),
+                        field,
+                        line: t.line,
+                    };
+                }
             } else if self.is(&Tok::LParen) {
                 // `Shape.Circle(2.0)`: an enum variant with payload.
                 let t = self.peek().clone();
@@ -835,9 +868,26 @@ impl Parser {
             }
             Tok::LParen => {
                 self.advance();
-                let e = self.parse_expr()?;
-                self.expect(&Tok::RParen, "`)`")?;
-                Ok(e)
+                if self.is(&Tok::RParen) {
+                    return self
+                        .err("empty tuple `()` is not supported (there is no Unit expression)");
+                }
+                let first = self.parse_expr()?;
+                if self.eat(&Tok::Comma) {
+                    let mut elems = vec![first];
+                    while !self.is(&Tok::RParen) {
+                        elems.push(self.parse_expr()?);
+                        if self.eat(&Tok::Comma) {
+                            continue;
+                        }
+                        break;
+                    }
+                    self.expect(&Tok::RParen, "`)`")?;
+                    Ok(Expr::Tuple(elems))
+                } else {
+                    self.expect(&Tok::RParen, "`)`")?;
+                    Ok(first)
+                }
             }
             Tok::If => {
                 self.advance();

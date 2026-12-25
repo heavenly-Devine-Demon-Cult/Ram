@@ -8,6 +8,8 @@ pub enum Type {
     Str,
     Unit,
     Array(Box<Type>),
+    /// Tuple type: `(Int, Str)` or the one-element `(Int,)`.
+    Tuple(Vec<Type>),
     Struct(String),
 }
 
@@ -191,6 +193,8 @@ pub enum Expr {
     Str(String),
     /// Array literal: `[1, 2, 3]`
     Array(Vec<Expr>),
+    /// Tuple literal: `(a, b)` or one-element `(a,)`.
+    Tuple(Vec<Expr>),
     /// Struct literal: `Point { x: 3, y: 4 }`
     StructLit {
         name: String,
@@ -214,6 +218,12 @@ pub enum Expr {
     Field {
         target: Box<Expr>,
         field: String,
+        line: usize,
+    },
+    /// Tuple element access: `t.0`, `t.1`.
+    TupleIndex {
+        target: Box<Expr>,
+        index: usize,
         line: usize,
     },
     /// Assignment to a struct field path: `p.x = v`, `p.x += v`, `a.b.c = v`.

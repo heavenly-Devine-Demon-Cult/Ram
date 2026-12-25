@@ -105,8 +105,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                     None => break,
                 }
             }
+            // After a dot, digits are tuple indexes, not a float literal:
+            // `t.0.1` must lex as `t` `.` `0` `.` `1`. Otherwise `0.1`
+            // would be read as one Float token.
+            let after_dot = matches!(toks.last().map(|t| &t.kind), Some(Tok::Dot));
             let mut is_float = false;
-            if i + 1 < chars.len() && chars[i] == '.' && digit_val(chars[i + 1]).is_some() {
+            if !after_dot
+                && i + 1 < chars.len()
+                && chars[i] == '.'
+                && digit_val(chars[i + 1]).is_some()
+            {
                 is_float = true;
                 digits.push('.');
                 i += 1;
@@ -351,5 +359,21 @@ mod tests {
             kinds("0..10"),
             vec![Tok::Int(0), Tok::DotDot, Tok::Int(10), Tok::Eof]
         );
+    }
+
+    #[test]
+    fn chained_tuple_indexes_are_not_floats() {
+        assert_eq!(
+            kinds("t.0.1"),
+            vec![
+                Tok::Ident("t".into()),
+                Tok::Dot,
+                Tok::Int(0),
+                Tok::Dot,
+                Tok::Int(1),
+                Tok::Eof
+            ]
+        );
+        assert_eq!(kinds("1.5"), vec![Tok::Float(1.5), Tok::Eof]);
     }
 }

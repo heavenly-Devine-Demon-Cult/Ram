@@ -1,0 +1,46 @@
+// Tuples: fixed groups of values, returned or stored together.
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Box {
+    pair: (Int, Str)
+    count: Int
+}
+
+fn pair(n: Int, s: Str) -> (Int, Str) {
+    return (n * 2, s + "!")
+}
+
+let p = pair(21, "ram")
+println(p)
+println(p.0, " ", p.1)
+
+let q = (1, "a", true, 2.5)
+println(q.2, " ", q.3, " ", q == (1, "a", true, 2.5))
+let single = (42,)
+println(single, " ", single.0)
+
+let pairs = [(1, "a"), (2, "b"), (3, "c")]
+println(pairs)
+println(pairs[1].1, " ", index_of(pairs, (2, "b")), " ", contains(pairs, (9, "z")))
+for pair in pairs {
+    println(pair.0, ":", pair.1)
+}
+
+let mut changed = [(3, "c"), (1, "a")]
+changed[1] = (9, "z")
+push(changed, (4, "d"))
+println(changed, " ", reverse(changed))
+
+let pnt = Point { x: 3, y: 4 }
+let mixed = (pnt, "tag")
+println(mixed, " ", mixed.0.x)
+
+let box = Box { pair: (7, "x"), count: 1 }
+println(box, " ", box.pair.1)
+
+let inner = [(1, "a"), (2, "b")]
+let one = (inner,)
+println(one == ([(1, "a"), (2, "b")],))
