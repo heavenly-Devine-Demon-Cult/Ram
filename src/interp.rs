@@ -102,14 +102,19 @@ impl Value {
                     .iter()
                     .map(|(k, v)| format!("{}: {}", k, v.display()))
                     .collect();
-                format!("{} {{ {} }}", s.name, parts.join(", "))
+                format!(
+                    "{} {{ {} }}",
+                    display_source_name(&s.name),
+                    parts.join(", ")
+                )
             }
             Value::Enum(e) => {
+                let ename = display_source_name(&e.name);
                 if e.fields.is_empty() {
-                    format!("{}.{}", e.name, e.variant)
+                    format!("{}.{}", ename, e.variant)
                 } else {
                     let parts: Vec<String> = e.fields.iter().map(|v| v.display()).collect();
-                    format!("{}.{}({})", e.name, e.variant, parts.join(", "))
+                    format!("{}.{}({})", ename, e.variant, parts.join(", "))
                 }
             }
         }
@@ -155,7 +160,8 @@ pub fn type_name(t: &Type) -> String {
                 format!("({})", parts.join(", "))
             }
         }
-        Type::Struct(name) | Type::Param(name) => name.clone(),
+        Type::Struct(name) => display_source_name(name).to_string(),
+        Type::Param(name) => name.clone(),
         Type::Option(inner) => format!("Option<{}>", type_name(inner)),
         Type::Result(ok, err) => format!("Result<{}, {}>", type_name(ok), type_name(err)),
         Type::Map(inner) => format!("Map<{}>", type_name(inner)),
@@ -509,6 +515,7 @@ fn synthetic_enum_def(name: &str, args: &[Type]) -> Option<EnumDef> {
     };
     Some(EnumDef {
         name: name.to_string(),
+        is_pub: false,
         variants: vs,
         line: 0,
     })
@@ -671,7 +678,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
         for s in prog {
             match s {
                 Stmt::Fn(f) => self.validate_fn(f)?,
-                Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => {}
+                Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } | Stmt::Use { .. } => {}
                 _ => self.validate_stmt(s, &mut env)?,
             }
         }
@@ -755,6 +762,10 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
             }
             Stmt::Fn(f) => self.validate_fn(f),
             Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => Ok(()),
+            Stmt::Use { line, .. } => Err(format!(
+                "{}: `use`/`upayoga` is only allowed at the top level",
+                line
+            )),
             Stmt::Expr { expr, .. } => self.validate_expr(expr, env),
             Stmt::While { cond, body, .. } => {
                 self.validate_expr(cond, env)?;
@@ -1514,6 +1525,10 @@ impl<'a> Interp<'a> {
             Stmt::Fn(_) => Ok(()), // hoisted already
             Stmt::Import { line, .. } => err(format!(
                 "{}: import is only allowed at the top level",
+                line
+            )),
+            Stmt::Use { line, .. } => err(format!(
+                "{}: `use`/`upayoga` is only allowed at the top level",
                 line
             )),
             Stmt::StructDef(sd) => err(format!(

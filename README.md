@@ -10,11 +10,11 @@ There is a tree-walking interpreter for quick runs and a C backend that emits C1
 
 ## Status
 
-Version **0.28.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching and non-scalar payloads, built-in `Option`/`Result` with `?`, generic functions, string-keyed `Map` collections, destructuring `let`, tuples, automatic memory management in native builds, and imports all work in both the interpreter and native builds.
+Version **0.29.0**. It is usable for real console programs now: arguments, stdin (including reading all of it), input validation, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching and non-scalar payloads, built-in `Option`/`Result` with `?`, generic functions, string-keyed `Map` collections, destructuring `let`, tuples, automatic memory management in native builds, and named modules with visibility and selective imports all work in both the interpreter and native builds.
 
 It is not finished. There are no closures or traits, no user-defined generic structs or enums, and no GUI or terminal UI layer yet. See [Not done yet](#not-done-yet) for the full list.
 
-0.28.0 is the collections and destructuring release. `Map<V>` gives you a mutable string-keyed dictionary with `map_set`, `map_get`, `map_has`, `map_remove`, `map_keys`, `map_values`, `map_clear`, `len`, deep equality and key iteration. You can also destructure tuples and structs in `let` bindings, including nested patterns, wildcards and renamed fields. 0.27.0 added `Option`/`Result` with `?` and generic functions. 0.26.0 added automatic memory management in native builds and tuples. 0.25.0 added nested arrays and deep structural equality. Earlier releases added enum arrays, literal payload patterns, guards and or-patterns, match checking, enums, modules, formatting, files, and the rest of the console basics.
+0.29.0 is the modules and visibility release. `import "path.ram" as name` now loads a real module: only top-level `pub`/`prakasha` functions, structs and enums are exported, and they are reached as `name.fn(...)`, `name.Type` and `name.Enum.Variant(...)`. `use name.item [as local]` selectively brings one exported item into the current file, and `use name as short` renames a module alias. Modules load once, initialize in import order, detect cycles, and semantic errors from imported code show the imported file and line. The older open `import "path.ram"` still works as before. 0.28.0 added `Map<V>` collections and destructuring `let`. 0.27.0 added `Option`/`Result` with `?` and generic functions. 0.26.0 added automatic memory management in native builds and tuples. 0.25.0 added nested arrays and deep structural equality. Earlier releases added enum arrays, literal payload patterns, guards and or-patterns, match checking, enums, imports, formatting, files, and the rest of the console basics.
 
 ## Quick start
 
@@ -25,6 +25,7 @@ cargo build --release
 ./target/release/ram run examples/fib.ram
 ./target/release/ram run examples/io.ram
 ./target/release/ram run examples/modules.ram
+./target/release/ram run examples/modules_named.ram
 ./target/release/ram run examples/option_result.ram
 ./target/release/ram run examples/maps.ram
 ./target/release/ram run examples/destructuring.ram
@@ -70,7 +71,7 @@ while i < 10 {
 }
 ```
 
-`examples/` has more: arrays, nested arrays, tuples, structs, enums, literal patterns, enum arrays, `Option`/`Result` and generic functions, `Map` collections, destructuring, equality and search, slices, string builtins, text helpers, string iteration, formatting, I/O, input validation, line files, environment variables, labelled loops, modules, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
+`examples/` has more: arrays, nested arrays, tuples, structs, enums, literal patterns, enum arrays, `Option`/`Result` and generic functions, `Map` collections, destructuring, equality and search, slices, string builtins, text helpers, string iteration, formatting, I/O, input validation, line files, environment variables, labelled loops, open imports, named modules with visibility, and a pure-English version of each. IAST and Devanagari examples are there as well (`examples/devanagari.ram`, plus IAST tests in `tests/cli.rs`).
 
 ## What works
 
@@ -150,7 +151,25 @@ for k in scores { println(k) }    // keys in insertion order
 
 `Map()` (with no type argument) works when an annotation or surrounding expected type supplies `V`, as in `let mut m: Map<Int> = Map()`. `Map<Unit>` is rejected. Re-setting an existing key keeps its position and replaces its value. `map_get` and `map_remove` return `Option<V>`; `map_remove` shifts the remaining entries so insertion order stays stable. `map_keys` returns `[Str]`, `map_values` returns a new `[V]`, and `map_clear` removes every entry. `map_set`, `map_remove` and `map_clear` mutate the map and require their first argument to be a mutable Map variable (`let mut`/`cara`); `map_get`, `map_has`, `map_keys` and `map_values` only read. Maps are reference values: assigning a map or passing it to a function shares the same entries, so a mutation through one handle is visible through the other. Equality (`==`/`!=`) compares maps structurally and ignores insertion order, including when values are structs, enums, arrays or nested maps. Maps can be struct fields, enum payloads, tuple elements, array elements and generic type arguments (`fn count<V>(m: Map<V>) -> Int`). `for k in map` yields keys; do not rely on modifying a map while iterating over it. Maps use linear key lookup for now and have no ordering comparison or custom key type.
 
-**Modules.** `import "path.ram"` (or `agama`) at the top level. Paths are relative to the importing file. A file is spliced in at the import site, included once per program, and cycles are reported with the file chain.
+**Modules and visibility.** A named import loads another RAM file as a real module:
+
+```ram
+agama "lib/geometry.ram" as jyamiti
+upayoga jyamiti.duri as antaram
+upayoga jyamiti.Bindu
+
+dhruva sthana = jyamiti.bindu(3, 4)
+dhruva kendra = Bindu { x: 0, y: 0 }
+likh_pankti(antaram(kendra, sthana))
+```
+
+`import "path.ram" as name` (or `agama ... as name`) resolves the path relative to the importing file. Only top-level declarations marked `pub` / `prakasha` are exported; functions, structs and enums are private by default. Reach exported functions as `name.fn(...)`, structs as `name.Type`, enum variants as `name.Enum.Variant(...)` or `name.Enum.Variant` (for unit variants), and use `name.Type` in type annotations. Qualified struct literals (`name.Type { ... }`), qualified destructuring patterns (`let name.Type { ... } = value`) and qualified enum patterns (`name.Enum.Variant(x)`) work too. `use` / `upayoga name.item` brings one exported item into the current file's bare namespace, optionally renamed with `as` (`use name.item as local`); `use name as short` gives a module alias another short name. `as` is a contextual word, so it can still be used as an ordinary identifier.
+
+Imports, `use` and `pub` are top-level only. A public struct or enum exports its fields or variants as a whole; there is no per-field or per-variant visibility. There are no public module-level variables, no re-exports, and `use` paths are limited to one dot (`use module.item`) for now. An alias or used name must not collide with another module alias or a visible local declaration. Named imports are private to the importing file.
+
+Each canonical file is loaded once even if several files import it or one file uses several aliases. Its top-level statements run once, in import order, inside the module's own scope, so private top-level bindings in different modules may share a name without colliding. Import cycles are rejected with the file chain. Compile-time semantic errors from imported code report the imported file and line, and runtime errors do the same when they carry a line number.
+
+`import "path.ram"` without `as` is the older open import, kept unchanged for compatibility. It has flat-include behaviour: all declarations from the target (and its own open imports) become visible by bare name, `pub` markers are ignored, and the target's top-level statements run once at the import site. Name collisions in an open import are reported. Use named modules for new code.
 
 **Formatting.** `fmt("{} is {}", name, value)` replaces `{}` in order. `{0}` picks an argument by index, and `{{` / `}}` give literal braces. Arguments can be `Int`, `Float`, `Bool` or `Str`; every argument has to be used.
 
@@ -202,6 +221,7 @@ IAST forms from `src/builtins.rs` are accepted as well. Matching is by exact cod
 | English | Romanized Sanskrit | Devanagari |
 |---|---|---|
 | `fn` / `struct` / `import` | `kriya` / `rachana` / `agama` | क्रिया / रचना / आगम |
+| `use` / `pub` | `upayoga` / `prakasha` | उपयोग / प्रकाश |
 | `enum` / `match` | `varga` / `milana` | वर्ग / मिलन |
 | `let` / `let mut` | `dhruva` / `cara` | ध्रुव / चर |
 | `if` / `else` | `yadi` / `anyatha` | यदि / अन्यथा |
@@ -210,7 +230,7 @@ IAST forms from `src/builtins.rs` are accepted as well. Matching is by exact cod
 | `true` / `false` | `satya` / `asatya` | सत्य / असत्य |
 | `Int` / `Float` / `Bool` / `Str` / `Unit` | `purnanka` / `dashamsha` / `tarka` / `vakya` / `shunya` | पूर्णाङ्क / दशांश / तर्क / वाक्य / शून्य |
 
-`src/lexicon.rs` carries the full table with glosses and a tier for each word (Classical, ModernExtension, or ModernCoinage). Some words are old words given a new technical meaning (`kriya` for function, `rachana` for struct, `varga` for enum, `milana` for pattern matching); `purnanka` and `dashamsha` are modern formations. They are labelled that way rather than passed off as classical usage.
+`src/lexicon.rs` carries the full table with glosses and a tier for each word (Classical, ModernExtension, or ModernCoinage). Some words are old words given a new technical meaning (`kriya` for function, `rachana` for struct, `varga` for enum, `milana` for pattern matching); `purnanka` and `dashamsha` are modern formations. `upayoga` for selective imports and `prakasha` for public visibility are marked ModernExtension. IAST spellings such as `āgama` and `prakāśa` are accepted as well. They are labelled that way rather than passed off as classical usage.
 
 Newlines and semicolons both terminate statements. `./target/release/ram emit-c <file>` is the easiest way to see what the native backend does.
 
@@ -226,8 +246,8 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 - **Array helpers.** `sort` only takes `[Int]`, `[Float]` or `[Str]` and has no custom comparator; `[Bool]`, struct arrays, enum arrays and nested arrays are rejected by `sort`. `reverse` and slices copy the outer array's slots, so on arrays of structs, enums or nested arrays the native backend shares per-element heap copies or inner array handles between the old and new arrays (neither backend lets you mutate a struct or enum in place inside an array, and inner arrays already have reference semantics). `contains`/`index_of` search arrays of any element type now, but there is no binary search, `filter` or `map`.
 - **Structs.** No methods, empty structs, or recursive by-value structs. `arr[0].x = v` is not supported; read the element, change the copy, and assign it back. Struct equality is structural and works for all fields; struct copies containing arrays still share those arrays.
 - **Enums and match.** Payload patterns only bind or match literals/wildcards directly; nested payload patterns such as `Shape.Boxed(Option.Some(p))` are not supported (bind the field and match it in a second `match`). Match only inspects enums, not structs or tuples, and or-pattern alternatives cannot bind names (use `_` for payload fields). Literal payload patterns are refutable and never count toward exhaustiveness, even `satya`/`asatya` together on a `Bool` field; add a binding or `_` arm for the variant. Exhaustiveness and unreachable arms are checked statically whenever the scrutinee's enum type is known (all native programs, and interpreter matches whose type can be inferred). Guarded arms do not count toward coverage either. If the interpreter cannot infer the enum type, for example a match on an untyped parameter, the same check runs when the match is reached; the generated runtime fallback for an unmatched value is still `no match arm matched`. Enum equality (`==`/`!=`) only compares two values of the same enum type; there is no ordering comparison. The interpreter's pre-run check covers patterns and coverage, not every arm's result type or guard type, so those can still pass `ram run` and fail when reached while `ram check` rejects them.
-- **Modules.** One global namespace; no selective imports, aliases, or private items. Imported files are parsed as RAM. Semantic errors from imported code show the line number without the file name (load-time syntax errors do show the path).
-- **Missing language features.** Closures, user-defined generic structs/enums, traits/interfaces, macros, iterators, multiple namespaces/visibility, concurrency, FFI, owned/borrowed types, and a broader standard library (including path helpers and directory listing). Generic functions require annotated parameters, infer their type arguments only from parameter types (no turbofish or return-type inference), and do not support generic recursion through higher-kinded or associated types. Loop labels only attach to `while` and `for` (not to `if` or plain blocks), and nested loops may reuse a label, in which case the innermost matching loop wins.
+- **Modules.** Named modules, `pub` visibility, `use`, aliases and qualified types/enums are in, but one file is still one namespace. There are no nested modules or multi-dot import paths, no re-exports or public module-level variables, and no per-field or per-variant visibility. There is no package manager, dependency versioning, conditional compilation or separate interface file. A public struct or enum exposes all of its fields or variants. Legacy open imports ignore `pub` and flatten declarations into the importer, so mixing open and named imports of the same file can still surface naming collisions; prefer named modules for new code. Generic functions can be exported and used across modules, but user-defined generic structs/enums still cannot. Runtime errors from imported code show the file name only when the underlying error carries a line number.
+- **Missing language features.** Closures, user-defined generic structs/enums, traits/interfaces, macros, iterators, nested module hierarchies, concurrency, FFI, owned/borrowed types, and a broader standard library (including path helpers and directory listing). Generic functions require annotated parameters, infer their type arguments only from parameter types (no turbofish or return-type inference), and do not support generic recursion through higher-kinded or associated types. Loop labels only attach to `while` and `for` (not to `if` or plain blocks), and nested loops may reuse a label, in which case the innermost matching loop wins.
 - **Number parsing.** `is_int`/`is_float` follow the same rules as `to_int`/`to_float` in the same backend: surrounding whitespace is allowed, `Float` parsing accepts `inf` and `nan`, and out-of-range integers are rejected. The interpreter trims Unicode whitespace; the native runtime trims ASCII whitespace only. The native `strtod` also accepts a few C spellings the interpreter rejects, such as hex floats (`0x1p3`) and NaN payloads (`nan(x)`).
 - **Float printing.** Native uses `%.15g`, the interpreter uses Rust's formatting, so long or irrational values can differ in the last digits.
 - **Small things.** No negative indexing. Slices need both bounds (`a[0..n]`, not `a[n..]`). `%` is integer-only. The native backend supports GNU statement expressions, so a strict ISO C compiler may not accept its output. The interpreter lets function parameters omit types; the native backend does not.
@@ -235,9 +255,9 @@ Newlines and semicolons both terminate statements. `./target/release/ram emit-c 
 ## How it's built
 
 ```
-source + imports ──► loader ──► lexer ──► parser ──► AST
-                                                    ├──► interpreter (`ram run`)
-                                                    └──► type check + C codegen ──► clang/gcc (`ram build`)
+source files ──► loader (lex + parse each file, resolve imports/visibility) ──► flat AST
+                                                                                 ├──► interpreter (`ram run`)
+                                                                                 └──► type check + C codegen ──► clang/gcc (`ram build`)
 ```
 
 | Path | What it does |
@@ -246,7 +266,7 @@ source + imports ──► loader ──► lexer ──► parser ──► AST
 | `src/builtins.rs` | builtin names and aliases |
 | `src/lexer.rs` | Unicode-aware lexer |
 | `src/parser.rs`, `src/ast.rs` | parser and language-neutral AST |
-| `src/loader.rs` | resolves `import`/`agama` |
+| `src/loader.rs` | loads files, resolves open/named imports, visibility, aliases and module initialization order |
 | `src/match_check.rs` | shared match pattern/exhaustiveness checks |
 | `src/interp.rs` | interpreter |
 | `src/codegen.rs` | static checks, generic monomorphization, built-in enum and map helpers, C runtime helpers (including the conservative GC and tuple helpers), C generation |
@@ -257,7 +277,7 @@ Both backends enforce the same type, mutability, and return rules. Every example
 
 ## Roadmap
 
-- Modules/namespaces and visibility, then a RAM-written lexer/parser and self-hosted compiler pieces.
+- A RAM-written lexer/parser and self-hosted compiler pieces, now that modules and visibility are in place; then nested modules, re-exports and a small package/stlib story.
 - User-defined generic structs and enums, plus explicit type arguments at call sites.
 - Closures, `match` patterns for tuples/structs and nested enum payloads, and function-parameter destructuring.
 - Higher-order array helpers (`map`/`filter`) once closures exist, and more of a standard library: math, text, path/file helpers.

@@ -14,6 +14,8 @@ pub enum Tok {
     Enum,     // enum / varga
     Match,    // match / milana
     Import,   // import / agama
+    Use,      // use / upayoga
+    Pub,      // pub / prakasha (public visibility)
     Let,      // let (English immutable declaration)
     Mut,      // mut (English mutable modifier)
     Dhruva,   // dhruva (Sanskrit immutable declaration)
@@ -98,6 +100,8 @@ pub fn describe(k: &Tok) -> String {
         Tok::Enum => "`enum`/`varga`".into(),
         Tok::Match => "`match`/`milana`".into(),
         Tok::Import => "`import`/`agama`".into(),
+        Tok::Use => "`use`/`upayoga`".into(),
+        Tok::Pub => "`pub`/`prakasha`".into(),
         Tok::Let => "`let`".into(),
         Tok::Mut => "`mut`".into(),
         Tok::Dhruva => "`dhruva`".into(),

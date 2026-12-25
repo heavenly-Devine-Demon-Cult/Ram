@@ -16,6 +16,20 @@ pub fn parse(toks: Vec<Token>) -> Result<Vec<Stmt>, String> {
     Ok(stmts)
 }
 
+/// Flatten a chain of `Ident.field.field` expressions into path segments.
+/// Returns None for any other expression shape.
+fn flatten_field_path(e: &Expr) -> Option<Vec<String>> {
+    match e {
+        Expr::Ident { name, .. } => Some(vec![name.clone()]),
+        Expr::Field { target, field, .. } => {
+            let mut path = flatten_field_path(target)?;
+            path.push(field.clone());
+            Some(path)
+        }
+        _ => None,
+    }
+}
+
 struct Parser {
     toks: Vec<Token>,
     pos: usize,
@@ -110,6 +124,18 @@ impl Parser {
                 ))
             }
         }
+    }
+
+    /// Consume the contextual word `as` when it appears in an import/use
+    /// declaration. `as` is not a reserved keyword elsewhere.
+    fn eat_as(&mut self) -> bool {
+        if let Tok::Ident(w) = &self.peek().kind {
+            if w == "as" {
+                self.advance();
+                return true;
+            }
+        }
+        false
     }
 
     /// True when the next token starts on a line after the previous token.
@@ -222,13 +248,27 @@ impl Parser {
                 ));
             }
         }
+        if let Tok::Ident(mut name) = t.kind.clone() {
+            self.advance();
+            while self.eat(&Tok::Dot) {
+                let part = self.expect_ident("type name after `.`")?;
+                name.push('.');
+                name.push_str(&part);
+            }
+            if matches!(self.peek().kind, Tok::Lt) {
+                return Err(format!(
+                    "{}:{}: generic `{}` types are not supported yet; only built-in `Option<T>` / `Result<T, E>` and `Map<V>` take type arguments",
+                    t.line, t.col, name
+                ));
+            }
+            return Ok(Type::Struct(name));
+        }
         let ty = match t.kind {
             Tok::TyInt => Type::Int,
             Tok::TyFloat => Type::Float,
             Tok::TyBool => Type::Bool,
             Tok::TyStr => Type::Str,
             Tok::TyUnit => Type::Unit,
-            Tok::Ident(name) => Type::Struct(name),
             _ => {
                 return Err(format!(
                     "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name, Option<T>, Result<T, E>, Map<V> or [T] / purnanka, dashamsha, tarka, vakya, shunya), found {}",
@@ -271,18 +311,26 @@ impl Parser {
                 }
             }
         }
+        let is_pub = self.eat(&Tok::Pub);
+        let t = self.peek().clone();
+        if is_pub && !matches!(t.kind, Tok::Fn | Tok::Struct | Tok::Enum) {
+            return Err(format!(
+                "{}:{}: `pub`/`prakasha` can only mark a function, struct or enum declaration",
+                t.line, t.col
+            ));
+        }
         match t.kind {
             Tok::Fn => {
                 self.advance();
-                self.parse_fn_def(t.line).map(Stmt::Fn)
+                self.parse_fn_def(t.line, is_pub).map(Stmt::Fn)
             }
             Tok::Struct => {
                 self.advance();
-                self.parse_struct_def(t.line).map(Stmt::StructDef)
+                self.parse_struct_def(t.line, is_pub).map(Stmt::StructDef)
             }
             Tok::Enum => {
                 self.advance();
-                self.parse_enum_def(t.line).map(Stmt::EnumDef)
+                self.parse_enum_def(t.line, is_pub).map(Stmt::EnumDef)
             }
             Tok::Import => {
                 self.advance();
@@ -301,8 +349,36 @@ impl Parser {
                     ))
                     }
                 };
+                let alias = if self.eat_as() {
+                    Some(self.expect_ident("module alias after `as`")?)
+                } else {
+                    None
+                };
                 self.stmt_end()?;
-                Ok(Stmt::Import { path, line: t.line })
+                Ok(Stmt::Import {
+                    path,
+                    alias,
+                    line: t.line,
+                })
+            }
+            Tok::Use => {
+                self.advance();
+                let first = self.expect_ident("module or item name after `use`/`upayoga`")?;
+                let mut path = vec![first];
+                while self.eat(&Tok::Dot) {
+                    path.push(self.expect_ident("name after `.`")?);
+                }
+                let alias = if self.eat_as() {
+                    Some(self.expect_ident("alias name after `as`")?)
+                } else {
+                    None
+                };
+                self.stmt_end()?;
+                Ok(Stmt::Use {
+                    path,
+                    alias,
+                    line: t.line,
+                })
             }
             Tok::Let => {
                 self.advance();
@@ -368,7 +444,7 @@ impl Parser {
         }
     }
 
-    fn parse_fn_def(&mut self, line: usize) -> Result<FnDef, String> {
+    fn parse_fn_def(&mut self, line: usize, is_pub: bool) -> Result<FnDef, String> {
         let name = self.expect_ident("function name")?;
         let mut type_params = Vec::new();
         if self.eat(&Tok::Lt) {
@@ -416,6 +492,7 @@ impl Parser {
             let body = self.parse_block()?;
             Ok(FnDef {
                 name,
+                is_pub,
                 type_params,
                 params,
                 ret,
@@ -427,7 +504,7 @@ impl Parser {
         parsed
     }
 
-    fn parse_struct_def(&mut self, line: usize) -> Result<StructDef, String> {
+    fn parse_struct_def(&mut self, line: usize, is_pub: bool) -> Result<StructDef, String> {
         let name = self.expect_ident("struct name")?;
         self.expect(&Tok::LBrace, "`{`")?;
         let mut fields = Vec::new();
@@ -451,10 +528,15 @@ impl Parser {
             return self.err("expected `,`, a newline or `}` after struct field");
         }
         self.expect(&Tok::RBrace, "`}`")?;
-        Ok(StructDef { name, fields, line })
+        Ok(StructDef {
+            name,
+            is_pub,
+            fields,
+            line,
+        })
     }
 
-    fn parse_enum_def(&mut self, line: usize) -> Result<EnumDef, String> {
+    fn parse_enum_def(&mut self, line: usize, is_pub: bool) -> Result<EnumDef, String> {
         let name = self.expect_ident("enum name")?;
         self.expect(&Tok::LBrace, "`{`")?;
         let mut variants = Vec::new();
@@ -499,18 +581,14 @@ impl Parser {
         self.expect(&Tok::RBrace, "`}`")?;
         Ok(EnumDef {
             name,
+            is_pub,
             variants,
             line,
         })
     }
 
     fn parse_let(&mut self, mutable: bool, line: usize) -> Result<Stmt, String> {
-        let is_pat = self.is(&Tok::LParen)
-            || (matches!(self.peek().kind, Tok::Ident(_))
-                && matches!(
-                    self.toks.get(self.pos + 1).map(|t| &t.kind),
-                    Some(Tok::LBrace)
-                ));
+        let is_pat = self.is(&Tok::LParen) || self.is_struct_pattern_start();
         if is_pat {
             let pattern = self.parse_binding_pattern()?;
             let ty = if self.eat(&Tok::Colon) {
@@ -545,6 +623,25 @@ impl Parser {
             value,
             line,
         })
+    }
+
+    /// True when the current position starts a `Type {` or `module.Type {`
+    /// destructuring pattern (used to distinguish `let` patterns from names).
+    fn is_struct_pattern_start(&self) -> bool {
+        let mut pos = self.pos;
+        if !matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::Ident(_))) {
+            return false;
+        }
+        pos += 1;
+        let mut dots = 0usize;
+        while matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::Dot))
+            && matches!(self.toks.get(pos + 1).map(|t| &t.kind), Some(Tok::Ident(_)))
+        {
+            pos += 2;
+            dots += 1;
+        }
+        dots == 0 && matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::LBrace))
+            || dots > 0 && matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::LBrace))
     }
 
     fn parse_binding_pattern(&mut self) -> Result<BindingPattern, String> {
@@ -583,6 +680,13 @@ impl Parser {
         self.advance();
         if name == "_" {
             return Ok(BindingPattern::Wildcard);
+        }
+        let mut type_name = name.clone();
+        while self.is(&Tok::Dot) {
+            self.advance();
+            let part = self.expect_ident("type name after `.` in struct pattern")?;
+            type_name.push('.');
+            type_name.push_str(&part);
         }
         if self.eat(&Tok::LBrace) {
             let mut fields = Vec::new();
@@ -623,10 +727,19 @@ impl Parser {
             if fields.is_empty() {
                 return Err(format!(
                     "{}:{}: struct pattern `{}` needs at least one field",
-                    t.line, t.col, name
+                    t.line, t.col, type_name
                 ));
             }
-            return Ok(BindingPattern::Struct { name, fields });
+            return Ok(BindingPattern::Struct {
+                name: type_name,
+                fields,
+            });
+        }
+        if type_name != name {
+            return Err(format!(
+                "{}:{}: qualified name `{}` is only valid as a struct pattern with `{{ ... }}`",
+                t.line, t.col, type_name
+            ));
         }
         Ok(BindingPattern::Name(name))
     }
@@ -943,44 +1056,35 @@ impl Parser {
                     };
                 }
             } else if self.is(&Tok::LParen) {
-                // `Shape.Circle(2.0)`: an enum variant with payload.
+                // `Shape.Circle(2.0)` or `lib.make(2)`: keep the dotted path;
+                // the module resolver decides whether it is an enum constructor
+                // or a namespaced function call.
                 let t = self.peek().clone();
-                match expr {
-                    Expr::Field {
-                        target,
-                        field,
-                        line: fline,
-                    } => {
-                        if let Expr::Ident {
-                            name: enum_name,
-                            line: iline,
-                        } = *target
-                        {
-                            self.advance(); // `(`
-                            let mut args = Vec::new();
-                            if !self.is(&Tok::RParen) {
-                                loop {
-                                    args.push(self.parse_expr()?);
-                                    if self.eat(&Tok::Comma) {
-                                        continue;
-                                    }
-                                    break;
-                                }
-                            }
-                            self.expect(&Tok::RParen, "`)`")?;
-                            expr = Expr::EnumInit {
-                                enum_name,
-                                type_args: Vec::new(),
-                                variant: field,
-                                args,
-                                line: iline.max(fline).max(t.line),
-                            };
-                        } else {
-                            return self.err("only enum variants can be called with field syntax");
-                        }
-                    }
+                let mut segments = match flatten_field_path(&expr) {
+                    Some(segs) if segs.len() >= 2 => segs,
                     _ => return self.err("unexpected `(` after expression"),
+                };
+                let variant = segments.pop().unwrap();
+                let enum_name = segments.join(".");
+                self.advance(); // `(`
+                let mut args = Vec::new();
+                if !self.is(&Tok::RParen) {
+                    loop {
+                        args.push(self.parse_expr()?);
+                        if self.eat(&Tok::Comma) {
+                            continue;
+                        }
+                        break;
+                    }
                 }
+                self.expect(&Tok::RParen, "`)`")?;
+                expr = Expr::EnumInit {
+                    enum_name,
+                    type_args: Vec::new(),
+                    variant,
+                    args,
+                    line: t.line,
+                };
             } else if let Tok::Question = self.peek().kind {
                 let t = self.advance();
                 expr = Expr::Try {
@@ -1004,6 +1108,63 @@ impl Parser {
         let a = self.toks.get(self.pos + 1).map(|t| &t.kind);
         let b = self.toks.get(self.pos + 2).map(|t| &t.kind);
         matches!(a, Some(Tok::Ident(_))) && matches!(b, Some(Tok::Colon))
+    }
+
+    /// Number of `.Name` segments in `Name.Name... { field:`, when the current
+    /// token is the first `.` after an already-consumed leading name.
+    fn qualified_struct_tail_len(&self) -> Option<usize> {
+        let mut pos = self.pos;
+        let mut count = 0usize;
+        loop {
+            if !matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::Dot)) {
+                break;
+            }
+            if !matches!(self.toks.get(pos + 1).map(|t| &t.kind), Some(Tok::Ident(_))) {
+                return None;
+            }
+            pos += 2;
+            count += 1;
+        }
+        if count == 0 {
+            return None;
+        }
+        let a = self.toks.get(pos).map(|t| &t.kind);
+        let b = self.toks.get(pos + 1).map(|t| &t.kind);
+        let c = self.toks.get(pos + 2).map(|t| &t.kind);
+        if matches!(a, Some(Tok::LBrace))
+            && matches!(b, Some(Tok::Ident(_)))
+            && matches!(c, Some(Tok::Colon))
+        {
+            Some(count)
+        } else {
+            None
+        }
+    }
+
+    /// Parse struct-literal fields after the opening `{` has been consumed.
+    fn parse_struct_fields_after_brace(&mut self) -> Result<Vec<(String, Expr)>, String> {
+        let mut fields = Vec::new();
+        loop {
+            if self.is(&Tok::RBrace) {
+                break;
+            }
+            let fname = self.expect_ident("field name")?;
+            self.expect(&Tok::Colon, "`:`")?;
+            let fval = self.parse_expr()?;
+            fields.push((fname, fval));
+            if self.eat(&Tok::Comma) {
+                continue;
+            }
+            if self.is(&Tok::RBrace) {
+                break;
+            }
+            if self.at_line_end() {
+                continue;
+            }
+            return self.err("expected `,`, a newline or `}` after struct field");
+        }
+        self.expect(&Tok::RBrace, "`}`")?;
+        Ok(fields)
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
@@ -1031,6 +1192,23 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.advance();
+                // `lib.Point { x: 1 }`: a module-qualified struct literal.
+                if let Some(extra) = self.qualified_struct_tail_len() {
+                    let mut full = name.clone();
+                    for _ in 0..extra {
+                        self.expect(&Tok::Dot, "`.` in qualified type name")?;
+                        let part = self.expect_ident("type name after `.`")?;
+                        full.push('.');
+                        full.push_str(&part);
+                    }
+                    self.expect(&Tok::LBrace, "`{`")?;
+                    let fields = self.parse_struct_fields_after_brace()?;
+                    return Ok(Expr::StructLit {
+                        name: full,
+                        fields,
+                        line: t.line,
+                    });
+                }
                 // `Map<Int>()` / `Map()`: empty map construction.
                 if name == "Map" {
                     if matches!(self.peek().kind, Tok::Lt) {
@@ -1135,27 +1313,7 @@ impl Parser {
                     // `Point { x: 3, y: 4 }`: distinguished from `if flag { ... }`
                     // by requiring `{ ident :` immediately after the name.
                     self.advance(); // `{`
-                    let mut fields = Vec::new();
-                    loop {
-                        if self.is(&Tok::RBrace) {
-                            break;
-                        }
-                        let fname = self.expect_ident("field name")?;
-                        self.expect(&Tok::Colon, "`:`")?;
-                        let fval = self.parse_expr()?;
-                        fields.push((fname, fval));
-                        if self.eat(&Tok::Comma) {
-                            continue;
-                        }
-                        if self.is(&Tok::RBrace) {
-                            break;
-                        }
-                        if self.at_line_end() {
-                            continue;
-                        }
-                        return self.err("expected `,`, a newline or `}` after struct field");
-                    }
-                    self.expect(&Tok::RBrace, "`}`")?;
+                    let fields = self.parse_struct_fields_after_brace()?;
                     Ok(Expr::StructLit {
                         name,
                         fields,
@@ -1261,11 +1419,15 @@ impl Parser {
             }
             return Ok(Pattern::Wildcard { line: t.line });
         }
-        let (enum_name, variant) = if self.eat(&Tok::Dot) {
-            let v = self.expect_ident("variant name")?;
-            (Some(name), v)
+        let mut segments = vec![name.clone()];
+        while self.eat(&Tok::Dot) {
+            segments.push(self.expect_ident("variant name")?);
+        }
+        let (enum_name, variant) = if segments.len() == 1 {
+            (None, segments.pop().unwrap())
         } else {
-            (None, name)
+            let variant = segments.pop().unwrap();
+            (Some(segments.join(".")), variant)
         };
         let mut fields = Vec::new();
         if self.eat(&Tok::LParen) {

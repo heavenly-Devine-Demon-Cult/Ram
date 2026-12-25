@@ -46,7 +46,7 @@ BUILD OPTIONS:
 }
 
 fn die(msg: &str) -> ! {
-    eprintln!("error: {}", msg);
+    eprintln!("error: {}", loader::humanize_error(msg));
     std::process::exit(1);
 }
 

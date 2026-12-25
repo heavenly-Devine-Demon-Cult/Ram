@@ -1,0 +1,15 @@
+// Named module imports and selective `use`: only `pub` items from
+// lib/geometry_en.ram are exported. Plain `import "path"` still means open import.
+import "lib/geometry_en.ram" as geometry
+use geometry.distance as gap
+use geometry.Point
+use geometry.Shape
+
+let origin = Point { x: 0, y: 0 }
+let target = geometry.point(3, 4)
+println("duri = ", gap(origin, target))
+println("vritta = ", geometry.area(Shape.Circle(2.0)))
+let rect = geometry.Shape.Rect(3.0, 4.0)
+println("ayata = ", geometry.area(rect))
+let Point { x, y } = target
+println("sthana = ", x, ", ", y)

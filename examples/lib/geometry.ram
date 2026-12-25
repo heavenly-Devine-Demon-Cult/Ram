@@ -1,0 +1,36 @@
+// Named-import module used by examples/modules_named.ram.
+// Only `prakasha` items are visible through `import ... as`;
+// private declarations stay inside this file.
+
+kriya rahasyam(x: purnanka) -> purnanka {
+    phala x
+}
+
+prakasha rachana Bindu {
+    x: purnanka
+    y: purnanka
+}
+
+prakasha varga Akriti {
+    Bindu
+    Vritta(dashamsha)
+    Ayata(dashamsha, dashamsha)
+}
+
+prakasha kriya bindu(x: purnanka, y: purnanka) -> Bindu {
+    phala Bindu { x: x, y: y }
+}
+
+prakasha kriya duri(a: Bindu, b: Bindu) -> purnanka {
+    phala shuddha(a.x - b.x) + shuddha(a.y - b.y)
+}
+
+prakasha kriya kshetraphala(a: Akriti) -> dashamsha {
+    phala milana a {
+        Bindu => 0.0
+        Vritta(r) => 3.14 * r * r
+        Ayata(w, h) => w * h
+    }
+}
+
+likh_pankti("geometry module loaded")

@@ -307,7 +307,7 @@ fn to_ctype<K>(
             if it == CType::Unit {
                 return Err("Option<Unit> is not supported (Unit cannot be stored in an enum)".to_string());
             }
-            let name = t.display();
+            let name = t.key();
             if !enums.contains_key(&name) {
                 enums.insert(
                     name.clone(),
@@ -333,7 +333,7 @@ fn to_ctype<K>(
             if okt == CType::Unit || errt == CType::Unit {
                 return Err("Result payload types cannot be Unit".to_string());
             }
-            let name = t.display();
+            let name = t.key();
             if !enums.contains_key(&name) {
                 enums.insert(
                     name.clone(),
@@ -1777,7 +1777,11 @@ fn stmts_have_return(stmts: &[Stmt]) -> bool {
 fn stmt_has_return(s: &Stmt) -> bool {
     match s {
         Stmt::Return(_) => true,
-        Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Import { .. } => false,
+        Stmt::Fn(_)
+        | Stmt::StructDef(_)
+        | Stmt::EnumDef(_)
+        | Stmt::Import { .. }
+        | Stmt::Use { .. } => false,
         Stmt::Let { value, .. } | Stmt::LetPat { value, .. } => expr_has_return(value),
         Stmt::Expr { expr, .. } => expr_has_return(expr),
         Stmt::While { cond, body, .. } => expr_has_return(cond) || stmts_have_return(body),
@@ -2036,7 +2040,11 @@ impl Cg {
                         3,
                         &format!(
                             "printf(\"%s\", {}); break;",
-                            c_escape(&format!("{}.{}", enum_base_name(name), v.name))
+                            c_escape(&format!(
+                                "{}.{}",
+                                display_source_name(enum_base_name(name)),
+                                v.name
+                            ))
                         ),
                     );
                 } else {
@@ -2045,7 +2053,11 @@ impl Cg {
                         3,
                         &format!(
                             "printf(\"%s\", {});",
-                            c_escape(&format!("{}.{}(", enum_base_name(name), v.name))
+                            c_escape(&format!(
+                                "{}.{}(",
+                                display_source_name(enum_base_name(name)),
+                                v.name
+                            ))
                         ),
                     );
                     for (i, ft) in v.fields.iter().enumerate() {
@@ -2183,7 +2195,11 @@ impl Cg {
                     struct_tag(&name).c_name()
                 ),
             );
-            line(out, 1, &format!("printf(\"%s\", {});", c_escape(&name)));
+            line(
+                out,
+                1,
+                &format!("printf(\"%s\", {});", c_escape(display_source_name(&name))),
+            );
             line(out, 1, "printf(\" { \");");
             for (i, (fname, ft)) in info.fields.iter().enumerate() {
                 if i > 0 {
@@ -2760,6 +2776,10 @@ impl Cg {
             Stmt::Fn(f) => Err(format!(
                 "{}: nested function `{}` is not supported yet (define functions at the top level)",
                 f.line, f.name
+            )),
+            Stmt::Use { line, .. } => Err(format!(
+                "{}: `use`/`upayoga` is only allowed at the top level",
+                line
             )),
             Stmt::Import { line, .. } => Err(format!(
                 "{}: import is only allowed at the top level",

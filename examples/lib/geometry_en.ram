@@ -1,0 +1,36 @@
+// Named-import module used by examples/modules_named_en.ram.
+// Only `pub` items are visible through `import ... as`;
+// private declarations stay inside this file.
+
+fn hidden(x: Int) -> Int {
+    return x;
+}
+
+pub struct Point {
+    x: Int
+    y: Int
+}
+
+pub enum Shape {
+    Point
+    Circle(Float)
+    Rect(Float, Float)
+}
+
+pub fn point(x: Int, y: Int) -> Point {
+    return Point { x: x, y: y };
+}
+
+pub fn distance(a: Point, b: Point) -> Int {
+    return abs(a.x - b.x) + abs(a.y - b.y);
+}
+
+pub fn area(s: Shape) -> Float {
+    return match s {
+        Point => 0.0,
+        Circle(r) => 3.14 * r * r,
+        Rect(w, h) => w * h,
+    };
+}
+
+println("geometry module loaded");

@@ -1,0 +1,15 @@
+// Named module imports and selective `use`: only `prakasha` items from
+// lib/geometry.ram are exported. Plain `agama "path"` still means open import.
+agama "lib/geometry.ram" as jyamiti
+upayoga jyamiti.duri as antaram
+upayoga jyamiti.Bindu
+upayoga jyamiti.Akriti
+
+dhruva kendra = Bindu { x: 0, y: 0 }
+dhruva sthana = jyamiti.bindu(3, 4)
+likh_pankti("duri = ", antaram(kendra, sthana))
+likh_pankti("vritta = ", jyamiti.kshetraphala(Akriti.Vritta(2.0)))
+dhruva ayata = jyamiti.Akriti.Ayata(3.0, 4.0)
+likh_pankti("ayata = ", jyamiti.kshetraphala(ayata))
+dhruva Bindu { x, y } = sthana
+likh_pankti("sthana = ", x, ", ", y)

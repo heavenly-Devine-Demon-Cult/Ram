@@ -25,6 +25,8 @@ pub enum Type {
 #[derive(Debug, Clone)]
 pub struct StructDef {
     pub name: String,
+    /// Whether this declaration is exported to other modules (`pub`/`prakasha`).
+    pub is_pub: bool,
     pub fields: Vec<(String, Type)>,
     pub line: usize,
 }
@@ -39,6 +41,8 @@ pub struct EnumVariant {
 #[derive(Debug, Clone)]
 pub struct EnumDef {
     pub name: String,
+    /// Whether this declaration is exported to other modules (`pub`/`prakasha`).
+    pub is_pub: bool,
     pub variants: Vec<EnumVariant>,
     pub line: usize,
 }
@@ -93,6 +97,8 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct FnDef {
     pub name: String,
+    /// Whether this declaration is exported to other modules (`pub`/`prakasha`).
+    pub is_pub: bool,
     pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
@@ -144,10 +150,17 @@ pub enum Stmt {
     Fn(FnDef),
     StructDef(StructDef),
     EnumDef(EnumDef),
-    /// `import "path.ram"` / `agama "path.ram"`. Resolved by the file loader;
-    /// only valid at the top level.
+    /// `import "path.ram"` / `agama "path.ram"`, optionally `as alias`.
+    /// Resolved by the file loader; only valid at the top level.
     Import {
         path: String,
+        alias: Option<String>,
+        line: usize,
+    },
+    /// `use alias.item [as name]` or `use alias as name`; top-level only.
+    Use {
+        path: Vec<String>,
+        alias: Option<String>,
         line: usize,
     },
     Expr {
@@ -340,7 +353,32 @@ pub enum Expr {
 use std::collections::HashMap;
 
 impl Type {
-    /// Human-readable source spelling used in diagnostics and type names.
+    /// Canonical internal spelling used as part of built-in enum instance
+    /// names (`Option<$m1$Point>`), preserving module prefixes.
+    pub fn key(&self) -> String {
+        match self {
+            Type::Int => "Int".to_string(),
+            Type::Float => "Float".to_string(),
+            Type::Bool => "Bool".to_string(),
+            Type::Str => "Str".to_string(),
+            Type::Unit => "Unit".to_string(),
+            Type::Array(inner) => format!("[{}]", inner.key()),
+            Type::Tuple(elems) => {
+                let parts: Vec<String> = elems.iter().map(|t| t.key()).collect();
+                if elems.len() == 1 {
+                    format!("({},)", parts[0])
+                } else {
+                    format!("({})", parts.join(", "))
+                }
+            }
+            Type::Struct(n) | Type::Param(n) => n.clone(),
+            Type::Option(inner) => format!("Option<{}>", inner.key()),
+            Type::Result(ok, err) => format!("Result<{}, {}>", ok.key(), err.key()),
+            Type::Map(inner) => format!("Map<{}>", inner.key()),
+        }
+    }
+
+    /// Human-readable source spelling used in diagnostics.
     pub fn display(&self) -> String {
         match self {
             Type::Int => "Int".to_string(),
@@ -357,12 +395,25 @@ impl Type {
                     format!("({})", parts.join(", "))
                 }
             }
-            Type::Struct(n) | Type::Param(n) => n.clone(),
+            Type::Struct(n) => display_source_name(n).to_string(),
+            Type::Param(n) => n.clone(),
             Type::Option(inner) => format!("Option<{}>", inner.display()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
             Type::Map(inner) => format!("Map<{}>", inner.display()),
         }
     }
+}
+
+/// Strip the internal module prefix from a canonical declaration name.
+/// Module implementation names look like `$m3$Point`; diagnostics and printing
+/// should show just `Point`. Ordinary names pass through unchanged.
+pub fn display_source_name(name: &str) -> &str {
+    if let Some(rest) = name.strip_prefix('$') {
+        if let Some(pos) = rest.find('$') {
+            return &rest[pos + 1..];
+        }
+    }
+    name
 }
 
 /// Source enum base name (before `<...>`) for a logical enum instance name.
@@ -719,6 +770,7 @@ pub fn subst_stmts(stmts: &[Stmt], map: &HashMap<String, Type>) -> Vec<Stmt> {
 pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
     FnDef {
         name: f.name.clone(),
+        is_pub: f.is_pub,
         type_params: Vec::new(),
         params: f
             .params

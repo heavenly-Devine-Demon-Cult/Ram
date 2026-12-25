@@ -1,131 +1,1735 @@
-//! Source loader: reads a RAM entry file and resolves `import "path.ram"`
-//! (`agama "path.ram"`) statements before interpretation or code generation.
+//! Source loader and module resolver.
 //!
-//! Semantics:
-//! - An import path is resolved relative to the directory of the importing file.
-//! - An imported file is spliced in place, so its top-level statements run where
-//!   the `import` appears, and its functions/structs become available to the
-//!   whole program (definitions are hoisted by both backends).
-//! - Each file is included at most once per program, even if several files
-//!   import it. Later imports of the same canonical file are skipped.
-//! - Import cycles are reported with the chain of files.
-//! - `import` is only allowed at the top level.
+//! Two import styles are supported at the top level:
+//!
+//! - `import "path.ram"` / `agama "path.ram"` is an *open import*. It has the
+//!   historical flat-include behaviour: all declarations in the imported file
+//!   become visible by their bare names, and the imported file's top-level
+//!   statements run once at the import site. This keeps older multi-file RAM
+//!   programs working unchanged.
+//! - `import "path.ram" as name` is a *module import*. Only declarations marked
+//!   `pub` / `prakasha` are exported, and they are reached through qualified
+//!   names such as `name.fn_name(...)`, `name.TypeName` and
+//!   `name.TypeName.Variant(...)`.
+//!
+//! `use` / `upayoga` selectively brings an exported item into the current
+//! file's bare namespace (`use name.item`) or renames a module alias
+//! (`use name as short`).
+//!
+//! Internally imported module declarations get a canonical name such as
+//! `$m2$Point`. The entry file keeps plain names. Both backends see one flat
+//! AST after resolution; module initialization order follows import sites and
+//! each file's top-level statements run at most once.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
-use crate::ast::Stmt;
+use crate::ast::*;
 use crate::{lexer, parser};
 
-/// Load and parse an entry file, expanding all imports.
-pub fn load_program(path: &str) -> Result<Vec<Stmt>, String> {
-    let entry = PathBuf::from(path);
-    let canon = fs::canonicalize(&entry).map_err(|e| format!("cannot read `{}`: {}", path, e))?;
-    let mut loader = Loader {
-        loaded: HashSet::new(),
-        stack: Vec::new(),
-    };
-    let stmts = loader.load_file(&canon, path)?;
-    check_top_level_only(&stmts)?;
-    Ok(stmts)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SymKind {
+    Fn,
+    Struct,
+    Enum,
+}
+
+#[derive(Clone, Debug)]
+struct Symbol {
+    kind: SymKind,
+    canonical: String,
+    is_pub: bool,
+    line: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ModuleNs {
+    /// Own declarations plus open imports and selectively used items.
+    visible: HashMap<String, Symbol>,
+    /// Import aliases (`import ... as name`) and `use alias as short`.
+    aliases: HashMap<String, usize>,
+    /// Public declarations owned by this module (what a named import can see).
+    public: HashMap<String, Symbol>,
+    /// Own declarations plus transitively open-imported declarations (legacy flat view).
+    flat_all: HashMap<String, Symbol>,
+}
+
+struct RawModule {
+    display: String,
+    stmts: Vec<Stmt>,
 }
 
 struct Loader {
-    loaded: HashSet<PathBuf>,
+    modules: Vec<RawModule>,
+    by_path: HashMap<PathBuf, usize>,
+    nss: Vec<ModuleNs>,
     stack: Vec<PathBuf>,
 }
 
+/// Imported modules get line numbers offset by this stride so backend
+/// diagnostics can still say which file a line came from after flattening.
+const LINE_STRIDE: usize = 1_000_000;
+static MODULE_FILES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+fn module_files() -> &'static Mutex<Vec<String>> {
+    MODULE_FILES.get_or_init(|| Mutex::new(vec![String::new()]))
+}
+
+/// Replace encoded imported-module line numbers in backend errors with
+/// `file:line`, leaving ordinary entry-file diagnostics untouched.
+pub fn humanize_error(msg: &str) -> String {
+    let files = match module_files().lock() {
+        Ok(g) => g.clone(),
+        Err(_) => return msg.to_string(),
+    };
+    let bytes = msg.as_bytes();
+    let mut out = String::with_capacity(msg.len() + 16);
+    let mut i = 0;
+    while i < bytes.len() {
+        // Canonical module names are an implementation detail; never leak
+        // `$m3$Point` into user-facing diagnostics.
+        if bytes[i] == b'$' && i + 2 < bytes.len() && bytes[i + 1] == b'm' {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 2 && j < bytes.len() && bytes[j] == b'$' {
+                i = j + 1;
+                continue;
+            }
+        }
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let raw = &msg[start..i];
+            let value = raw.parse::<usize>().unwrap_or(0);
+            if i < bytes.len() && bytes[i] == b':' && value >= LINE_STRIDE {
+                let id = value / LINE_STRIDE;
+                let line = value % LINE_STRIDE;
+                if id > 0 && id < files.len() && !files[id].is_empty() && line > 0 {
+                    out.push_str(&files[id]);
+                    out.push(':');
+                    out.push_str(&line.to_string());
+                    continue;
+                }
+            }
+            out.push_str(raw);
+        } else {
+            let ch = msg[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// Load, resolve and flatten a RAM entry file.
+pub fn load_program(path: &str) -> Result<Vec<Stmt>, String> {
+    if let Ok(mut files) = module_files().lock() {
+        *files = vec![String::new()];
+    }
+    let entry = PathBuf::from(path);
+    let canon = fs::canonicalize(&entry).map_err(|e| format!("cannot read `{}`: {}", path, e))?;
+    let mut loader = Loader {
+        modules: Vec::new(),
+        by_path: HashMap::new(),
+        nss: Vec::new(),
+        stack: Vec::new(),
+    };
+    let root = loader.load_file(&canon, path)?;
+    loader.build_namespaces()?;
+    let mut resolved = Vec::with_capacity(loader.modules.len());
+    for id in 0..loader.modules.len() {
+        let mut module = loader.resolve_module(id)?;
+        if id > 0 {
+            let base = id * LINE_STRIDE;
+            for s in &mut module {
+                shift_stmt_lines(s, base);
+            }
+        }
+        resolved.push(module);
+    }
+    Ok(loader.assemble(&resolved, root))
+}
+
 impl Loader {
-    fn load_file(&mut self, canon: &Path, display: &str) -> Result<Vec<Stmt>, String> {
+    fn load_file(&mut self, canon: &Path, display: &str) -> Result<usize, String> {
         let src =
             fs::read_to_string(canon).map_err(|e| format!("cannot read `{}`: {}", display, e))?;
         let toks = lexer::lex(&src).map_err(|e| format!("{}:{}", display, e))?;
         let stmts = parser::parse(toks).map_err(|e| format!("{}:{}", display, e))?;
-        self.stack.push(canon.to_path_buf());
-        let result = self.expand(stmts, canon);
-        self.stack.pop();
-        let expanded = result?;
-        self.loaded.insert(canon.to_path_buf());
-        Ok(expanded)
-    }
+        check_top_level_only(&stmts, display)?;
 
-    fn expand(&mut self, stmts: Vec<Stmt>, current: &Path) -> Result<Vec<Stmt>, String> {
-        let dir = current.parent().unwrap_or_else(|| Path::new("."));
-        let cur_display = current.display().to_string();
-        let mut out = Vec::new();
+        let id = self.modules.len();
+        self.modules.push(RawModule {
+            display: display.to_string(),
+            stmts: Vec::new(),
+        });
+        if id > 0 {
+            if let Ok(mut files) = module_files().lock() {
+                if files.len() <= id {
+                    files.resize(id + 1, String::new());
+                }
+                files[id] = display.to_string();
+            }
+        }
+        self.by_path.insert(canon.to_path_buf(), id);
+        // Push before loading imports so cycles through this file are detected.
+        self.stack.push(canon.to_path_buf());
+
+        // Resolve imports in source order, recursively loading targets.
+        let mut new_stmts = Vec::with_capacity(stmts.len());
+        let dir = canon.parent().unwrap_or_else(|| Path::new("."));
         for s in stmts {
             match s {
-                Stmt::Import { path, line } => {
-                    let target = dir.join(&path);
-                    let canon = fs::canonicalize(&target).map_err(|e| {
-                        format!("{}:{}: cannot import `{}`: {}", cur_display, line, path, e)
+                Stmt::Import { path, alias, line } => {
+                    let target_path = dir.join(&path);
+                    let target_canon = fs::canonicalize(&target_path).map_err(|e| {
+                        format!("{}:{}: cannot import `{}`: {}", display, line, path, e)
                     })?;
-                    if let Some(pos) = self.stack.iter().position(|p| p == &canon) {
+                    // Cycle check: walk the import stack stored on Loader.
+                    if let Some(pos) = self.stack.iter().position(|p| p == &target_canon) {
                         let mut chain: Vec<String> = self.stack[pos..]
                             .iter()
                             .map(|p| p.display().to_string())
                             .collect();
-                        chain.push(canon.display().to_string());
+                        chain.push(target_canon.display().to_string());
                         return Err(format!(
                             "{}:{}: import cycle: {}",
-                            cur_display,
+                            display,
                             line,
                             chain.join(" -> ")
                         ));
                     }
-                    if self.loaded.contains(&canon) {
+                    let target_id = if let Some(&tid) = self.by_path.get(&target_canon) {
+                        tid
+                    } else {
+                        let target_display = target_canon.display().to_string();
+                        self.load_file(&target_canon, &target_display)?
+                    };
+                    let canon_str = target_canon.display().to_string();
+                    // Store the canonical target path; the resolver looks it up
+                    // again to connect the edge.
+                    let _ = target_id;
+                    new_stmts.push(Stmt::Import {
+                        path: canon_str,
+                        alias,
+                        line,
+                    });
+                }
+                other => new_stmts.push(other),
+            }
+        }
+        self.stack.pop();
+        self.modules[id].stmts = new_stmts;
+        Ok(id)
+    }
+
+    fn build_namespaces(&mut self) -> Result<(), String> {
+        let n = self.modules.len();
+        self.nss = vec![ModuleNs::default(); n];
+        // Import edges do not always follow id order (a module imported earlier
+        // can be imported again by a later one), so compute a real dependency
+        // post-order: every target namespace is built before its importers.
+        fn visit(
+            id: usize,
+            modules: &[RawModule],
+            by_path: &HashMap<PathBuf, usize>,
+            seen: &mut HashSet<usize>,
+            order: &mut Vec<usize>,
+        ) {
+            if !seen.insert(id) {
+                return;
+            }
+            for s in &modules[id].stmts {
+                if let Stmt::Import { path, .. } = s {
+                    if let Some(&target) = by_path.get(Path::new(path)) {
+                        visit(target, modules, by_path, seen, order);
+                    }
+                }
+            }
+            order.push(id);
+        }
+        let mut order = Vec::with_capacity(n);
+        let mut seen = HashSet::new();
+        for id in 0..n {
+            visit(id, &self.modules, &self.by_path, &mut seen, &mut order);
+        }
+        for id in order {
+            let stmts = self.modules[id].stmts.clone();
+            let display = self.modules[id].display.clone();
+            let mut own: Vec<(String, Symbol)> = Vec::new();
+            let mut imports_open: Vec<(usize, usize)> = Vec::new();
+            let mut imports_named: Vec<(String, usize, usize)> = Vec::new();
+            let mut uses: Vec<(Vec<String>, Option<String>, usize)> = Vec::new();
+
+            for s in &stmts {
+                match s {
+                    Stmt::Fn(f) => own.push((
+                        f.name.clone(),
+                        Symbol {
+                            kind: SymKind::Fn,
+                            canonical: canonical_name(id, &f.name),
+                            is_pub: f.is_pub,
+                            line: f.line,
+                        },
+                    )),
+                    Stmt::StructDef(sd) => own.push((
+                        sd.name.clone(),
+                        Symbol {
+                            kind: SymKind::Struct,
+                            canonical: canonical_name(id, &sd.name),
+                            is_pub: sd.is_pub,
+                            line: sd.line,
+                        },
+                    )),
+                    Stmt::EnumDef(ed) => own.push((
+                        ed.name.clone(),
+                        Symbol {
+                            kind: SymKind::Enum,
+                            canonical: canonical_name(id, &ed.name),
+                            is_pub: ed.is_pub,
+                            line: ed.line,
+                        },
+                    )),
+                    Stmt::Import { path, alias, line } => {
+                        let target =
+                            self.by_path.get(Path::new(path)).copied().ok_or_else(|| {
+                                format!(
+                                    "{}:{}: internal error: unresolved import `{}`",
+                                    display, line, path
+                                )
+                            })?;
+                        match alias {
+                            Some(a) => imports_named.push((a.clone(), target, *line)),
+                            None => imports_open.push((target, *line)),
+                        }
+                    }
+                    Stmt::Use { path, alias, line } => {
+                        uses.push((path.clone(), alias.clone(), *line));
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut ns = ModuleNs::default();
+            for (name, sym) in &own {
+                // Same-file duplicates are left for both backends to report with
+                // their usual "duplicate ..." wording.
+                if !ns.visible.contains_key(name) {
+                    ns.visible.insert(name.clone(), sym.clone());
+                }
+                if !ns.flat_all.contains_key(name) {
+                    ns.flat_all.insert(name.clone(), sym.clone());
+                }
+                if sym.is_pub {
+                    ns.public.insert(name.clone(), sym.clone());
+                }
+            }
+
+            // Named import aliases first (uses may refer to them).
+            for (alias, target, line) in &imports_named {
+                if alias.is_empty() {
+                    return Err(format!("{}:{}: empty module alias", display, line));
+                }
+                if let Some(prev) = ns.aliases.get(alias) {
+                    if prev != target {
+                        return Err(format!(
+                            "{}:{}: module alias `{}` is already used for another module",
+                            display, line, alias
+                        ));
+                    }
+                } else {
+                    ns.aliases.insert(alias.clone(), *target);
+                }
+            }
+
+            // Open imports: take the target's flat view. This is transitive so
+            // legacy nested imports keep working like textual inclusion.
+            for (target, line) in &imports_open {
+                let flat = self.nss[*target].flat_all.clone();
+                let target_display = &self.modules[*target].display;
+                for (name, sym) in flat {
+                    if let Some(prev) = ns.visible.get(&name) {
+                        if prev.canonical != sym.canonical {
+                            return Err(duplicate_symbol_error(
+                                &display,
+                                *line,
+                                &name,
+                                prev,
+                                Some((target_display, sym.line)),
+                            ));
+                        }
                         continue;
                     }
-                    let target_display = canon.display().to_string();
-                    let mut included = self.load_file(&canon, &target_display)?;
-                    out.append(&mut included);
+                    ns.visible.insert(name.clone(), sym.clone());
+                    if !ns.flat_all.contains_key(&name) {
+                        ns.flat_all.insert(name, sym);
+                    }
                 }
-                other => out.push(other),
+            }
+
+            // An alias must not hide an ordinary declaration visible in this module.
+            for (alias, _, line) in &imports_named {
+                if let Some(prev) = ns.visible.get(alias) {
+                    return Err(duplicate_symbol_error(&display, *line, alias, prev, None));
+                }
+            }
+
+            // Resolve uses against the target module's public surface.
+            for (path, alias, line) in &uses {
+                match path.as_slice() {
+                    [base] => {
+                        let new_alias = match alias {
+                            Some(a) => a.clone(),
+                            None => {
+                                return Err(format!(
+                                    "{}:{}: `use {}` needs `as <alias>` when naming a module",
+                                    display, line, base
+                                ))
+                            }
+                        };
+                        let target = match ns.aliases.get(base) {
+                            Some(t) => *t,
+                            None => {
+                                return Err(format!(
+                                    "{}:{}: unknown module alias `{}` in `use`",
+                                    display, line, base
+                                ))
+                            }
+                        };
+                        if let Some(prev) = ns.aliases.get(&new_alias) {
+                            if *prev != target {
+                                return Err(format!(
+                                    "{}:{}: alias `{}` is already used for another module",
+                                    display, line, new_alias
+                                ));
+                            }
+                        } else {
+                            if let Some(prev) = ns.visible.get(&new_alias) {
+                                return Err(duplicate_symbol_error(
+                                    &display, *line, &new_alias, prev, None,
+                                ));
+                            }
+                            ns.aliases.insert(new_alias, target);
+                        }
+                    }
+                    [base, item] => {
+                        let target = match ns.aliases.get(base) {
+                            Some(t) => *t,
+                            None => {
+                                return Err(format!(
+                                    "{}:{}: unknown module alias `{}` in `use`",
+                                    display, line, base
+                                ))
+                            }
+                        };
+                        let sym = lookup_public(
+                            &display,
+                            &self.nss[target].public,
+                            &self.nss[target].flat_all,
+                            item,
+                            base,
+                            *line,
+                        )?;
+                        let local = alias.clone().unwrap_or_else(|| item.clone());
+                        if let Some(prev) = ns.visible.get(&local) {
+                            if prev.canonical != sym.canonical {
+                                return Err(duplicate_symbol_error(
+                                    &display, *line, &local, prev, None,
+                                ));
+                            }
+                        } else {
+                            ns.visible.insert(local, sym);
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{}:{}: nested `use` paths are not supported yet; use `use module.item` (at most one dot)",
+                            display, line
+                        ))
+                    }
+                }
+            }
+
+            self.nss[id] = ns;
+        }
+        Ok(())
+    }
+
+    fn resolve_module(&self, id: usize) -> Result<Vec<Stmt>, String> {
+        let module = &self.modules[id];
+        let mut r = Resolver {
+            loader: self,
+            id,
+            display: module.display.clone(),
+            aliases: self.nss[id].aliases.clone(),
+            visible: self.nss[id].visible.clone(),
+            scopes: vec![HashSet::new()],
+        };
+        let mut out = Vec::new();
+        for s in &module.stmts {
+            match s {
+                Stmt::Import { .. } => out.push(s.clone()),
+                Stmt::Use { .. } => {}
+                Stmt::Fn(f) => out.push(Stmt::Fn(r.resolve_fn(f, true)?)),
+                Stmt::StructDef(sd) => {
+                    let fields = sd
+                        .fields
+                        .iter()
+                        .map(|(n, t)| Ok((n.clone(), r.resolve_type(t, sd.line)?)))
+                        .collect::<Result<Vec<_>, String>>()?;
+                    out.push(Stmt::StructDef(StructDef {
+                        name: canonical_name(id, &sd.name),
+                        is_pub: sd.is_pub,
+                        fields,
+                        line: sd.line,
+                    }));
+                }
+                Stmt::EnumDef(ed) => {
+                    let mut variants = Vec::new();
+                    for v in &ed.variants {
+                        let fields = v
+                            .fields
+                            .iter()
+                            .map(|t| r.resolve_type(t, v.line))
+                            .collect::<Result<Vec<_>, String>>()?;
+                        variants.push(EnumVariant {
+                            name: v.name.clone(),
+                            fields,
+                            line: v.line,
+                        });
+                    }
+                    out.push(Stmt::EnumDef(EnumDef {
+                        name: canonical_name(id, &ed.name),
+                        is_pub: ed.is_pub,
+                        variants,
+                        line: ed.line,
+                    }));
+                }
+                other => out.push(r.resolve_stmt(other)?),
             }
         }
         Ok(out)
     }
+
+    fn assemble(&self, resolved: &[Vec<Stmt>], root: usize) -> Vec<Stmt> {
+        let mut out = Vec::new();
+        // Declarations are hoisted by both backends, so place them all first.
+        for module in resolved {
+            for s in module {
+                if matches!(s, Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_)) {
+                    out.push(s.clone());
+                }
+            }
+        }
+        // Runtime statements and module initializers follow import sites.
+        let mut visited: HashSet<usize> = HashSet::new();
+        self.emit_runtime(resolved, root, root, &mut visited, &mut out);
+        out
+    }
+
+    fn emit_runtime(
+        &self,
+        resolved: &[Vec<Stmt>],
+        id: usize,
+        root: usize,
+        visited: &mut HashSet<usize>,
+        out: &mut Vec<Stmt>,
+    ) {
+        if !visited.insert(id) {
+            return;
+        }
+        // Each imported module's runtime runs in its own block, so private
+        // top-level bindings in two modules may share a name without colliding
+        // after flattening. The entry file stays in the outer scope.
+        let mut chunk: Vec<Stmt> = Vec::new();
+        for s in &resolved[id] {
+            match s {
+                Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_) | Stmt::Use { .. } => {}
+                Stmt::Import { path, .. } => {
+                    if let Some(&target) = self.by_path.get(&PathBuf::from(path)) {
+                        self.emit_runtime(resolved, target, root, visited, &mut chunk);
+                    }
+                }
+                other => chunk.push(other.clone()),
+            }
+        }
+        if id == root {
+            out.extend(chunk);
+        } else if !chunk.is_empty() {
+            out.push(Stmt::Block(chunk));
+        }
+    }
 }
 
-fn check_top_level_only(stmts: &[Stmt]) -> Result<(), String> {
+fn canonical_name(module_id: usize, source_name: &str) -> String {
+    if module_id == 0 {
+        source_name.to_string()
+    } else {
+        format!("$m{}${}", module_id, source_name)
+    }
+}
+
+fn duplicate_symbol_error(
+    display: &str,
+    line: usize,
+    name: &str,
+    prev: &Symbol,
+    other: Option<(&str, usize)>,
+) -> String {
+    let what = match prev.kind {
+        SymKind::Fn => "function",
+        SymKind::Struct => "struct",
+        SymKind::Enum => "enum",
+    };
+    match other {
+        Some((other_display, other_line)) => format!(
+            "{}:{}: duplicate {} `{}` (already declared in {}:{})",
+            display, line, what, name, other_display, other_line
+        ),
+        None => format!("{}:{}: duplicate {} `{}`", display, line, what, name),
+    }
+}
+
+fn lookup_public(
+    target_display: &str,
+    public: &HashMap<String, Symbol>,
+    flat_all: &HashMap<String, Symbol>,
+    item: &str,
+    alias: &str,
+    line: usize,
+) -> Result<Symbol, String> {
+    if let Some(sym) = public.get(item) {
+        return Ok(sym.clone());
+    }
+    if flat_all.contains_key(item) {
+        return Err(format!(
+            "{}:{}: `{}` is private in module `{}`; mark it `pub`/`prakasha` to export it",
+            target_display, line, item, alias
+        ));
+    }
+    Err(format!(
+        "{}:{}: module `{}` has no item named `{}`",
+        target_display, line, alias, item
+    ))
+}
+
+fn collect_binding_names(p: &BindingPattern, out: &mut HashSet<String>) {
+    match p {
+        BindingPattern::Name(n) => {
+            out.insert(n.clone());
+        }
+        BindingPattern::Wildcard => {}
+        BindingPattern::Tuple(ps) => {
+            for q in ps {
+                collect_binding_names(q, out);
+            }
+        }
+        BindingPattern::Struct { fields, .. } => {
+            for (_, q) in fields {
+                collect_binding_names(q, out);
+            }
+        }
+    }
+}
+
+fn payload_binding_names(p: &Pattern, out: &mut HashSet<String>) {
+    match p {
+        Pattern::Wildcard { .. } => {}
+        Pattern::Variant { fields, .. } => {
+            for f in fields {
+                if let PayloadPattern::Binding(n) = f {
+                    out.insert(n.clone());
+                }
+            }
+        }
+        Pattern::Or { alternatives, .. } => {
+            for a in alternatives {
+                payload_binding_names(a, out);
+            }
+        }
+    }
+}
+
+struct Resolver<'a> {
+    loader: &'a Loader,
+    id: usize,
+    display: String,
+    aliases: HashMap<String, usize>,
+    visible: HashMap<String, Symbol>,
+    /// Lexical local-variable scopes. The first scope is the top-level scope.
+    scopes: Vec<HashSet<String>>,
+}
+
+impl<'a> Resolver<'a> {
+    fn err<T>(&self, line: usize, msg: &str) -> Result<T, String> {
+        Err(format!("{}:{}: {}", self.display, line, msg))
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        self.scopes.iter().rev().any(|s| s.contains(name))
+    }
+
+    fn declare_local(&mut self, name: &str) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+
+    fn target_public(
+        &self,
+        target: usize,
+        item: &str,
+        alias: &str,
+        line: usize,
+    ) -> Result<Symbol, String> {
+        let _ = &self.loader.modules[target];
+        lookup_public(
+            &self.display,
+            &self.loader.nss[target].public,
+            &self.loader.nss[target].flat_all,
+            item,
+            alias,
+            line,
+        )
+    }
+
+    fn resolve_type(&self, t: &Type, line: usize) -> Result<Type, String> {
+        Ok(match t {
+            Type::Array(inner) => Type::Array(Box::new(self.resolve_type(inner, line)?)),
+            Type::Tuple(elems) => Type::Tuple(
+                elems
+                    .iter()
+                    .map(|x| self.resolve_type(x, line))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Type::Option(inner) => Type::Option(Box::new(self.resolve_type(inner, line)?)),
+            Type::Result(ok, err) => Type::Result(
+                Box::new(self.resolve_type(ok, line)?),
+                Box::new(self.resolve_type(err, line)?),
+            ),
+            Type::Map(inner) => Type::Map(Box::new(self.resolve_type(inner, line)?)),
+            Type::Struct(name) => Type::Struct(self.resolve_type_name(name, line)?),
+            other => other.clone(),
+        })
+    }
+
+    fn resolve_type_name(&self, name: &str, line: usize) -> Result<String, String> {
+        if let Some((first, rest)) = name.split_once('.') {
+            let target = match self.aliases.get(first) {
+                Some(t) => *t,
+                None => {
+                    return self.err(
+                        line,
+                        &format!("unknown module alias `{}` in type `{}`", first, name),
+                    )
+                }
+            };
+            if rest.contains('.') {
+                return self.err(
+                    line,
+                    &format!(
+                        "nested module path `{}` is not supported yet; use `module.Type`",
+                        name
+                    ),
+                );
+            }
+            let sym = self.target_public(target, rest, first, line)?;
+            if sym.kind != SymKind::Struct && sym.kind != SymKind::Enum {
+                return self.err(
+                    line,
+                    &format!("`{}` in module `{}` is not a type", rest, first),
+                );
+            }
+            return Ok(sym.canonical);
+        }
+        if let Some(sym) = self.visible.get(name) {
+            if sym.kind != SymKind::Fn {
+                return Ok(sym.canonical.clone());
+            }
+        }
+        // Unknown names flow to the normal backend diagnostics.
+        Ok(name.to_string())
+    }
+
+    fn resolve_struct_name(&self, name: &str, line: usize) -> Result<String, String> {
+        let canonical = self.resolve_type_name(name, line)?;
+        if let Some(sym) = self.visible.get(name) {
+            if sym.kind == SymKind::Enum {
+                return self.err(line, &format!("`{}` is an enum, not a struct", name));
+            }
+        }
+        if let Some((first, rest)) = name.split_once('.') {
+            if let Some(target) = self.aliases.get(first).copied() {
+                let sym = self.target_public(target, rest, first, line)?;
+                if sym.kind != SymKind::Struct {
+                    return self.err(
+                        line,
+                        &format!("`{}` in module `{}` is not a struct", rest, first),
+                    );
+                }
+            }
+        } else if let Some(sym) = self.visible.get(&canonical) {
+            if sym.kind != SymKind::Struct {
+                return self.err(line, &format!("`{}` is not a struct", name));
+            }
+        }
+        Ok(canonical)
+    }
+
+    fn resolve_enum_qualifier(&self, q: &str, line: usize) -> Result<String, String> {
+        if q == "Option" || q == "Result" {
+            return Ok(q.to_string());
+        }
+        if let Some((first, rest)) = q.split_once('.') {
+            let target = match self.aliases.get(first) {
+                Some(t) => *t,
+                None => {
+                    return self.err(
+                        line,
+                        &format!("unknown module alias `{}` in enum `{}`", first, q),
+                    )
+                }
+            };
+            if rest.contains('.') {
+                return self.err(
+                    line,
+                    &format!(
+                        "nested module path `{}` is not supported yet; use `module.Enum.Variant`",
+                        q
+                    ),
+                );
+            }
+            let sym = self.target_public(target, rest, first, line)?;
+            if sym.kind != SymKind::Enum {
+                return self.err(
+                    line,
+                    &format!("`{}` in module `{}` is not an enum", rest, first),
+                );
+            }
+            return Ok(sym.canonical);
+        }
+        if let Some(sym) = self.visible.get(q) {
+            if sym.kind == SymKind::Enum {
+                return Ok(sym.canonical.clone());
+            }
+        }
+        Ok(q.to_string())
+    }
+
+    fn resolve_fn(&mut self, f: &FnDef, top_level: bool) -> Result<FnDef, String> {
+        let params = f
+            .params
+            .iter()
+            .map(|p| {
+                Ok(Param {
+                    name: p.name.clone(),
+                    ty: match &p.ty {
+                        Some(t) => Some(self.resolve_type(t, f.line)?),
+                        None => None,
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let ret = match &f.ret {
+            Some(t) => Some(self.resolve_type(t, f.line)?),
+            None => None,
+        };
+        let mut scope = HashSet::new();
+        for p in &f.params {
+            scope.insert(p.name.clone());
+        }
+        self.scopes.push(scope);
+        let body = self.resolve_stmts(&f.body)?;
+        self.scopes.pop();
+        Ok(FnDef {
+            name: if top_level {
+                canonical_name(self.id, &f.name)
+            } else {
+                f.name.clone()
+            },
+            is_pub: f.is_pub,
+            type_params: f.type_params.clone(),
+            params,
+            ret,
+            body,
+            line: f.line,
+        })
+    }
+
+    fn resolve_stmts(&mut self, stmts: &[Stmt]) -> Result<Vec<Stmt>, String> {
+        let mut out = Vec::with_capacity(stmts.len());
+        for s in stmts {
+            out.push(self.resolve_stmt(s)?);
+        }
+        Ok(out)
+    }
+
+    fn resolve_stmt(&mut self, s: &Stmt) -> Result<Stmt, String> {
+        Ok(match s {
+            Stmt::Let {
+                name,
+                mutable,
+                ty,
+                value,
+                line,
+            } => {
+                let ty = match ty {
+                    Some(t) => Some(self.resolve_type(t, *line)?),
+                    None => None,
+                };
+                let value = self.resolve_expr(value)?;
+                self.declare_local(name);
+                Stmt::Let {
+                    name: name.clone(),
+                    mutable: *mutable,
+                    ty,
+                    value,
+                    line: *line,
+                }
+            }
+            Stmt::LetPat {
+                pattern,
+                mutable,
+                ty,
+                value,
+                line,
+            } => {
+                let pattern = self.resolve_binding_pattern(pattern, *line)?;
+                let ty = match ty {
+                    Some(t) => Some(self.resolve_type(t, *line)?),
+                    None => None,
+                };
+                let value = self.resolve_expr(value)?;
+                let mut names = HashSet::new();
+                collect_binding_names(&pattern, &mut names);
+                for n in names {
+                    self.declare_local(&n);
+                }
+                Stmt::LetPat {
+                    pattern,
+                    mutable: *mutable,
+                    ty,
+                    value,
+                    line: *line,
+                }
+            }
+            Stmt::Fn(f) => Stmt::Fn(self.resolve_fn(f, false)?),
+            Stmt::StructDef(sd) => {
+                let fields = sd
+                    .fields
+                    .iter()
+                    .map(|(n, t)| Ok((n.clone(), self.resolve_type(t, sd.line)?)))
+                    .collect::<Result<Vec<_>, String>>()?;
+                Stmt::StructDef(StructDef {
+                    name: sd.name.clone(),
+                    is_pub: sd.is_pub,
+                    fields,
+                    line: sd.line,
+                })
+            }
+            Stmt::EnumDef(ed) => {
+                let mut variants = Vec::new();
+                for v in &ed.variants {
+                    variants.push(EnumVariant {
+                        name: v.name.clone(),
+                        fields: v
+                            .fields
+                            .iter()
+                            .map(|t| self.resolve_type(t, v.line))
+                            .collect::<Result<Vec<_>, _>>()?,
+                        line: v.line,
+                    });
+                }
+                Stmt::EnumDef(EnumDef {
+                    name: ed.name.clone(),
+                    is_pub: ed.is_pub,
+                    variants,
+                    line: ed.line,
+                })
+            }
+            Stmt::Import { path, alias, line } => Stmt::Import {
+                path: path.clone(),
+                alias: alias.clone(),
+                line: *line,
+            },
+            Stmt::Use { line, .. } => {
+                return self.err(*line, "`use`/`upayoga` is only allowed at the top level")
+            }
+            Stmt::Expr { expr, semi } => Stmt::Expr {
+                expr: self.resolve_expr(expr)?,
+                semi: *semi,
+            },
+            Stmt::While {
+                label,
+                cond,
+                body,
+                line,
+            } => {
+                let cond = self.resolve_expr(cond)?;
+                self.scopes.push(HashSet::new());
+                let body = self.resolve_stmts(body)?;
+                self.scopes.pop();
+                Stmt::While {
+                    label: label.clone(),
+                    cond,
+                    body,
+                    line: *line,
+                }
+            }
+            Stmt::For {
+                label,
+                var,
+                iter,
+                body,
+                line,
+            } => {
+                let iter = match iter {
+                    ForIter::Range { start, end } => ForIter::Range {
+                        start: self.resolve_expr(start)?,
+                        end: self.resolve_expr(end)?,
+                    },
+                    ForIter::Array(e) => ForIter::Array(self.resolve_expr(e)?),
+                };
+                let mut scope = HashSet::new();
+                scope.insert(var.clone());
+                self.scopes.push(scope);
+                let body = self.resolve_stmts(body)?;
+                self.scopes.pop();
+                Stmt::For {
+                    label: label.clone(),
+                    var: var.clone(),
+                    iter,
+                    body,
+                    line: *line,
+                }
+            }
+            Stmt::Return(v) => Stmt::Return(match v {
+                Some(e) => Some(self.resolve_expr(e)?),
+                None => None,
+            }),
+            Stmt::Break(l) => Stmt::Break(l.clone()),
+            Stmt::Continue(l) => Stmt::Continue(l.clone()),
+            Stmt::Block(body) => {
+                self.scopes.push(HashSet::new());
+                let body = self.resolve_stmts(body)?;
+                self.scopes.pop();
+                Stmt::Block(body)
+            }
+        })
+    }
+
+    fn resolve_binding_pattern(
+        &self,
+        p: &BindingPattern,
+        line: usize,
+    ) -> Result<BindingPattern, String> {
+        Ok(match p {
+            BindingPattern::Name(n) => BindingPattern::Name(n.clone()),
+            BindingPattern::Wildcard => BindingPattern::Wildcard,
+            BindingPattern::Tuple(ps) => BindingPattern::Tuple(
+                ps.iter()
+                    .map(|q| self.resolve_binding_pattern(q, line))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            BindingPattern::Struct { name, fields } => BindingPattern::Struct {
+                name: self.resolve_struct_name(name, line)?,
+                fields: fields
+                    .iter()
+                    .map(|(f, q)| Ok((f.clone(), self.resolve_binding_pattern(q, line)?)))
+                    .collect::<Result<Vec<_>, String>>()?,
+            },
+        })
+    }
+
+    fn resolve_pattern(&self, p: &Pattern, _line: usize) -> Result<Pattern, String> {
+        Ok(match p {
+            Pattern::Wildcard { line } => Pattern::Wildcard { line: *line },
+            Pattern::Variant {
+                enum_name,
+                variant,
+                fields,
+                line,
+            } => Pattern::Variant {
+                enum_name: match enum_name {
+                    Some(q) => Some(self.resolve_enum_qualifier(q, *line)?),
+                    None => None,
+                },
+                variant: variant.clone(),
+                fields: fields.clone(),
+                line: *line,
+            },
+            Pattern::Or { alternatives, line } => Pattern::Or {
+                alternatives: alternatives
+                    .iter()
+                    .map(|q| self.resolve_pattern(q, *line))
+                    .collect::<Result<Vec<_>, _>>()?,
+                line: *line,
+            },
+        })
+    }
+
+    fn resolve_expr(&mut self, e: &Expr) -> Result<Expr, String> {
+        Ok(match e {
+            Expr::Int(v) => Expr::Int(*v),
+            Expr::Float(v) => Expr::Float(*v),
+            Expr::Bool(v) => Expr::Bool(*v),
+            Expr::Str(v) => Expr::Str(v.clone()),
+            Expr::Array(es) => Expr::Array(
+                es.iter()
+                    .map(|x| self.resolve_expr(x))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Expr::Tuple(es) => Expr::Tuple(
+                es.iter()
+                    .map(|x| self.resolve_expr(x))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Expr::StructLit { name, fields, line } => {
+                let name = self.resolve_struct_name(name, *line)?;
+                let fields = fields
+                    .iter()
+                    .map(|(n, v)| Ok((n.clone(), self.resolve_expr(v)?)))
+                    .collect::<Result<Vec<_>, String>>()?;
+                Expr::StructLit {
+                    name,
+                    fields,
+                    line: *line,
+                }
+            }
+            Expr::EnumInit {
+                enum_name,
+                type_args,
+                variant,
+                args,
+                line,
+            } => {
+                let args = args
+                    .iter()
+                    .map(|x| self.resolve_expr(x))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let type_args = type_args
+                    .iter()
+                    .map(|t| self.resolve_type(t, *line))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if enum_name == "Option" || enum_name == "Result" {
+                    return Ok(Expr::EnumInit {
+                        enum_name: enum_name.clone(),
+                        type_args,
+                        variant: variant.clone(),
+                        args,
+                        line: *line,
+                    });
+                }
+                // `module.function(...)` was parsed as EnumInit with a one-part
+                // enum_name and the function in `variant`.
+                if !enum_name.contains('.') && self.aliases.contains_key(enum_name) {
+                    let target = self.aliases[enum_name];
+                    let sym = self.target_public(target, variant, enum_name, *line)?;
+                    if sym.kind != SymKind::Fn {
+                        return self.err(
+                            *line,
+                            &format!(
+                                "`{}.{}` is not a function and cannot be called",
+                                enum_name, variant
+                            ),
+                        );
+                    }
+                    return Ok(Expr::Call {
+                        name: sym.canonical,
+                        args,
+                        line: *line,
+                    });
+                }
+                let canon_enum = if enum_name.contains('.') {
+                    let (first, rest) = enum_name.split_once('.').unwrap();
+                    let target = match self.aliases.get(first) {
+                        Some(t) => *t,
+                        None => {
+                            return self.err(
+                                *line,
+                                &format!("unknown module alias `{}` in `{}`", first, enum_name),
+                            )
+                        }
+                    };
+                    if rest.contains('.') {
+                        return self.err(
+                            *line,
+                            &format!("nested module path `{}` is not supported yet", enum_name),
+                        );
+                    }
+                    let sym = self.target_public(target, rest, first, *line)?;
+                    if sym.kind != SymKind::Enum {
+                        return self.err(
+                            *line,
+                            &format!("`{}` in module `{}` is not an enum", rest, first),
+                        );
+                    }
+                    sym.canonical
+                } else if let Some(sym) = self.visible.get(enum_name) {
+                    if sym.kind == SymKind::Enum {
+                        sym.canonical.clone()
+                    } else {
+                        enum_name.clone()
+                    }
+                } else {
+                    enum_name.clone()
+                };
+                Expr::EnumInit {
+                    enum_name: canon_enum,
+                    type_args,
+                    variant: variant.clone(),
+                    args,
+                    line: *line,
+                }
+            }
+            Expr::MapNew { value_ty, line } => Expr::MapNew {
+                value_ty: match value_ty {
+                    Some(t) => Some(self.resolve_type(t, *line)?),
+                    None => None,
+                },
+                line: *line,
+            },
+            Expr::Try { expr, line } => Expr::Try {
+                expr: Box::new(self.resolve_expr(expr)?),
+                line: *line,
+            },
+            Expr::Match {
+                scrutinee,
+                arms,
+                line,
+            } => {
+                let scrutinee = Box::new(self.resolve_expr(scrutinee)?);
+                let mut resolved_arms = Vec::new();
+                for arm in arms {
+                    let pattern = self.resolve_pattern(&arm.pattern, *line)?;
+                    let mut scope = HashSet::new();
+                    payload_binding_names(&pattern, &mut scope);
+                    self.scopes.push(scope);
+                    let guard = match &arm.guard {
+                        Some((g, gl)) => Some((self.resolve_expr(g)?, *gl)),
+                        None => None,
+                    };
+                    let body = self.resolve_expr(&arm.body)?;
+                    self.scopes.pop();
+                    resolved_arms.push(MatchArm {
+                        pattern,
+                        guard,
+                        body,
+                    });
+                }
+                Expr::Match {
+                    scrutinee,
+                    arms: resolved_arms,
+                    line: *line,
+                }
+            }
+            Expr::Field {
+                target,
+                field,
+                line,
+            } => {
+                if let Some(path) = flatten_field_path(e) {
+                    if path.len() >= 2 && !self.is_local(&path[0]) {
+                        if let Some(&target_mod) = self.aliases.get(&path[0]) {
+                            return self.resolve_qualified_value(&path, target_mod, *line);
+                        }
+                    }
+                }
+                Expr::Field {
+                    target: Box::new(self.resolve_expr(target)?),
+                    field: field.clone(),
+                    line: *line,
+                }
+            }
+            Expr::TupleIndex {
+                target,
+                index,
+                line,
+            } => Expr::TupleIndex {
+                target: Box::new(self.resolve_expr(target)?),
+                index: *index,
+                line: *line,
+            },
+            Expr::FieldAssign {
+                name,
+                path,
+                op,
+                value,
+                line,
+            } => {
+                let value = Box::new(self.resolve_expr(value)?);
+                if self.aliases.contains_key(name) && !self.is_local(name) {
+                    return self.err(
+                        *line,
+                        &format!(
+                            "cannot assign to a module-qualified field through `{}`",
+                            name
+                        ),
+                    );
+                }
+                Expr::FieldAssign {
+                    name: name.clone(),
+                    path: path.clone(),
+                    op: *op,
+                    value,
+                    line: *line,
+                }
+            }
+            Expr::Ident { name, line } => Expr::Ident {
+                name: name.clone(),
+                line: *line,
+            },
+            Expr::Unary { op, expr, line } => Expr::Unary {
+                op: *op,
+                expr: Box::new(self.resolve_expr(expr)?),
+                line: *line,
+            },
+            Expr::Binary { op, lhs, rhs, line } => Expr::Binary {
+                op: *op,
+                lhs: Box::new(self.resolve_expr(lhs)?),
+                rhs: Box::new(self.resolve_expr(rhs)?),
+                line: *line,
+            },
+            Expr::Call { name, args, line } => {
+                let args = args
+                    .iter()
+                    .map(|x| self.resolve_expr(x))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let canon = match self.visible.get(name) {
+                    Some(sym) if sym.kind == SymKind::Fn => sym.canonical.clone(),
+                    _ => name.clone(),
+                };
+                Expr::Call {
+                    name: canon,
+                    args,
+                    line: *line,
+                }
+            }
+            Expr::Index {
+                target,
+                index,
+                line,
+            } => Expr::Index {
+                target: Box::new(self.resolve_expr(target)?),
+                index: Box::new(self.resolve_expr(index)?),
+                line: *line,
+            },
+            Expr::Slice {
+                target,
+                start,
+                end,
+                line,
+            } => Expr::Slice {
+                target: Box::new(self.resolve_expr(target)?),
+                start: Box::new(self.resolve_expr(start)?),
+                end: Box::new(self.resolve_expr(end)?),
+                line: *line,
+            },
+            Expr::Assign {
+                name,
+                op,
+                value,
+                line,
+            } => Expr::Assign {
+                name: name.clone(),
+                op: *op,
+                value: Box::new(self.resolve_expr(value)?),
+                line: *line,
+            },
+            Expr::IndexAssign {
+                name,
+                index,
+                op,
+                value,
+                line,
+            } => Expr::IndexAssign {
+                name: name.clone(),
+                index: Box::new(self.resolve_expr(index)?),
+                op: *op,
+                value: Box::new(self.resolve_expr(value)?),
+                line: *line,
+            },
+            Expr::If {
+                cond,
+                then_body,
+                else_branch,
+            } => {
+                let cond = Box::new(self.resolve_expr(cond)?);
+                self.scopes.push(HashSet::new());
+                let then_body = self.resolve_stmts(then_body)?;
+                self.scopes.pop();
+                let else_branch = match else_branch {
+                    Some(b) => Some(Box::new(self.resolve_expr(b)?)),
+                    None => None,
+                };
+                Expr::If {
+                    cond,
+                    then_body,
+                    else_branch,
+                }
+            }
+            Expr::Block(body) => {
+                self.scopes.push(HashSet::new());
+                let body = self.resolve_stmts(body)?;
+                self.scopes.pop();
+                Expr::Block(body)
+            }
+        })
+    }
+
+    fn resolve_qualified_value(
+        &self,
+        path: &[String],
+        target: usize,
+        line: usize,
+    ) -> Result<Expr, String> {
+        let alias = &path[0];
+        match path.len() {
+            2 => {
+                let item = &path[1];
+                let sym = self.target_public(target, item, alias, line)?;
+                match sym.kind {
+                    SymKind::Fn => self.err(
+                        line,
+                        &format!(
+                            "`{}.{}` is a function; call it with `(...)`",
+                            alias, item
+                        ),
+                    ),
+                    SymKind::Enum => self.err(
+                        line,
+                        &format!(
+                            "`{}.{}` is an enum; write a variant such as `{}.{}.Variant`",
+                            alias, item, alias, item
+                        ),
+                    ),
+                    SymKind::Struct => self.err(
+                        line,
+                        &format!(
+                            "`{}.{}` is a struct type, not a value; construct it with `{{ ... }}`",
+                            alias, item
+                        ),
+                    ),
+                }
+            }
+            3 => {
+                let enum_item = &path[1];
+                let variant = &path[2];
+                let sym = self.target_public(target, enum_item, alias, line)?;
+                if sym.kind != SymKind::Enum {
+                    return self.err(
+                        line,
+                        &format!(
+                            "`{}.{}` in `{}.{}.{}` is not an enum",
+                            alias, enum_item, alias, enum_item, variant
+                        ),
+                    );
+                }
+                Ok(Expr::Field {
+                    target: Box::new(Expr::Ident {
+                        name: sym.canonical,
+                        line,
+                    }),
+                    field: variant.clone(),
+                    line,
+                })
+            }
+            _ => self.err(
+                line,
+                &format!(
+                    "nested module path `{}` is not supported yet; use `module.item` or `module.Enum.Variant`",
+                    path.join(".")
+                ),
+            ),
+        }
+    }
+}
+
+fn flatten_field_path(e: &Expr) -> Option<Vec<String>> {
+    match e {
+        Expr::Ident { name, .. } => Some(vec![name.clone()]),
+        Expr::Field { target, field, .. } => {
+            let mut path = flatten_field_path(target)?;
+            path.push(field.clone());
+            Some(path)
+        }
+        _ => None,
+    }
+}
+
+fn check_top_level_only(stmts: &[Stmt], display: &str) -> Result<(), String> {
     for s in stmts {
         match s {
-            Stmt::Fn(f) => check_body(&f.body)?,
+            Stmt::Fn(f) => check_body(&f.body, display)?,
             Stmt::StructDef(_) | Stmt::EnumDef(_) => {}
-            Stmt::Import { line, .. } => {
-                return Err(format!("{}: import is only allowed at the top level", line))
-            }
-            other => check_stmt(other)?,
+            Stmt::Import { .. } | Stmt::Use { .. } => {}
+            other => check_stmt(other, display)?,
         }
     }
     Ok(())
 }
 
-fn check_body(body: &[Stmt]) -> Result<(), String> {
+fn check_body(body: &[Stmt], display: &str) -> Result<(), String> {
     for s in body {
-        check_stmt(s)?;
+        check_stmt(s, display)?;
     }
     Ok(())
 }
 
-fn check_stmt(s: &Stmt) -> Result<(), String> {
+fn check_stmt(s: &Stmt, display: &str) -> Result<(), String> {
     match s {
-        Stmt::Import { line, .. } => {
-            Err(format!("{}: import is only allowed at the top level", line))
+        Stmt::Import { line, .. } => Err(format!(
+            "{}:{}: import is only allowed at the top level",
+            display, line
+        )),
+        Stmt::Use { line, .. } => Err(format!(
+            "{}:{}: `use`/`upayoga` is only allowed at the top level",
+            display, line
+        )),
+        Stmt::Fn(f) => {
+            if f.is_pub {
+                return Err(format!(
+                    "{}:{}: `pub`/`prakasha` is only allowed at the top level",
+                    display, f.line
+                ));
+            }
+            check_body(&f.body, display)
         }
-        Stmt::Fn(f) => check_body(&f.body),
-        Stmt::StructDef(_)
-        | Stmt::Let { .. }
+        Stmt::StructDef(sd) => {
+            if sd.is_pub {
+                return Err(format!(
+                    "{}:{}: `pub`/`prakasha` is only allowed at the top level",
+                    display, sd.line
+                ));
+            }
+            Ok(())
+        }
+        Stmt::Let { .. }
         | Stmt::LetPat { .. }
         | Stmt::Expr { .. }
         | Stmt::Return(_)
         | Stmt::Break(_)
         | Stmt::Continue(_) => Ok(()),
         Stmt::EnumDef(ed) => Err(format!(
-            "{}: nested enum definition `{}` is not supported (define enums at the top level)",
-            ed.line, ed.name
+            "{}:{}: nested enum definition `{}` is not supported (define enums at the top level)",
+            display, ed.line, ed.name
         )),
-        Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Block(body) => check_body(body),
+        Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Block(body) => {
+            check_body(body, display)
+        }
+    }
+}
+
+fn shift_line(line: &mut usize, base: usize) {
+    *line += base;
+}
+
+fn shift_binding_pattern_lines(_p: &mut BindingPattern, _base: usize) {}
+
+fn shift_pattern_lines(p: &mut Pattern, base: usize) {
+    match p {
+        Pattern::Wildcard { line } => shift_line(line, base),
+        Pattern::Variant { line, .. } => shift_line(line, base),
+        Pattern::Or { alternatives, line } => {
+            shift_line(line, base);
+            for a in alternatives {
+                shift_pattern_lines(a, base);
+            }
+        }
+    }
+}
+
+fn shift_expr_lines(e: &mut Expr, base: usize) {
+    match e {
+        Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Str(_) => {}
+        Expr::Array(es) | Expr::Tuple(es) => {
+            for x in es {
+                shift_expr_lines(x, base);
+            }
+        }
+        Expr::StructLit { fields, line, .. } => {
+            shift_line(line, base);
+            for (_, v) in fields {
+                shift_expr_lines(v, base);
+            }
+        }
+        Expr::EnumInit { args, line, .. } => {
+            shift_line(line, base);
+            for a in args {
+                shift_expr_lines(a, base);
+            }
+        }
+        Expr::MapNew { line, .. } => shift_line(line, base),
+        Expr::Try { expr, line } => {
+            shift_line(line, base);
+            shift_expr_lines(expr, base);
+        }
+        Expr::Match {
+            scrutinee,
+            arms,
+            line,
+        } => {
+            shift_line(line, base);
+            shift_expr_lines(scrutinee, base);
+            for arm in arms {
+                shift_pattern_lines(&mut arm.pattern, base);
+                if let Some((g, gl)) = &mut arm.guard {
+                    shift_expr_lines(g, base);
+                    shift_line(gl, base);
+                }
+                shift_expr_lines(&mut arm.body, base);
+            }
+        }
+        Expr::Field { target, line, .. } => {
+            shift_line(line, base);
+            shift_expr_lines(target, base);
+        }
+        Expr::TupleIndex { target, line, .. } => {
+            shift_line(line, base);
+            shift_expr_lines(target, base);
+        }
+        Expr::FieldAssign { value, line, .. } => {
+            shift_line(line, base);
+            shift_expr_lines(value, base);
+        }
+        Expr::Ident { line, .. } => shift_line(line, base),
+        Expr::Unary { expr, line, .. } => {
+            shift_line(line, base);
+            shift_expr_lines(expr, base);
+        }
+        Expr::Binary { lhs, rhs, line, .. } => {
+            shift_line(line, base);
+            shift_expr_lines(lhs, base);
+            shift_expr_lines(rhs, base);
+        }
+        Expr::Call { args, line, .. } => {
+            shift_line(line, base);
+            for a in args {
+                shift_expr_lines(a, base);
+            }
+        }
+        Expr::Index {
+            target,
+            index,
+            line,
+        } => {
+            shift_line(line, base);
+            shift_expr_lines(target, base);
+            shift_expr_lines(index, base);
+        }
+        Expr::Slice {
+            target,
+            start,
+            end,
+            line,
+        } => {
+            shift_line(line, base);
+            shift_expr_lines(target, base);
+            shift_expr_lines(start, base);
+            shift_expr_lines(end, base);
+        }
+        Expr::Assign { value, line, .. } => {
+            shift_line(line, base);
+            shift_expr_lines(value, base);
+        }
+        Expr::IndexAssign {
+            index, value, line, ..
+        } => {
+            shift_line(line, base);
+            shift_expr_lines(index, base);
+            shift_expr_lines(value, base);
+        }
+        Expr::If {
+            cond,
+            then_body,
+            else_branch,
+        } => {
+            shift_expr_lines(cond, base);
+            for s in then_body {
+                shift_stmt_lines(s, base);
+            }
+            if let Some(b) = else_branch {
+                shift_expr_lines(b, base);
+            }
+        }
+        Expr::Block(body) => {
+            for s in body {
+                shift_stmt_lines(s, base);
+            }
+        }
+    }
+}
+
+fn shift_stmt_lines(s: &mut Stmt, base: usize) {
+    match s {
+        Stmt::Let { value, line, .. } => {
+            shift_line(line, base);
+            shift_expr_lines(value, base);
+        }
+        Stmt::LetPat {
+            pattern,
+            value,
+            line,
+            ..
+        } => {
+            shift_line(line, base);
+            shift_binding_pattern_lines(pattern, base);
+            shift_expr_lines(value, base);
+        }
+        Stmt::Fn(f) => {
+            shift_line(&mut f.line, base);
+            for p in &mut f.params {
+                let _ = p;
+            }
+            for st in &mut f.body {
+                shift_stmt_lines(st, base);
+            }
+        }
+        Stmt::StructDef(sd) => shift_line(&mut sd.line, base),
+        Stmt::EnumDef(ed) => {
+            shift_line(&mut ed.line, base);
+            for v in &mut ed.variants {
+                shift_line(&mut v.line, base);
+            }
+        }
+        Stmt::Import { line, .. } | Stmt::Use { line, .. } => shift_line(line, base),
+        Stmt::Expr { expr, .. } => shift_expr_lines(expr, base),
+        Stmt::While {
+            cond, body, line, ..
+        } => {
+            shift_line(line, base);
+            shift_expr_lines(cond, base);
+            for st in body {
+                shift_stmt_lines(st, base);
+            }
+        }
+        Stmt::For {
+            iter, body, line, ..
+        } => {
+            shift_line(line, base);
+            match iter {
+                ForIter::Range { start, end } => {
+                    shift_expr_lines(start, base);
+                    shift_expr_lines(end, base);
+                }
+                ForIter::Array(e) => shift_expr_lines(e, base),
+            }
+            for st in body {
+                shift_stmt_lines(st, base);
+            }
+        }
+        Stmt::Return(Some(e)) => shift_expr_lines(e, base),
+        Stmt::Return(None) | Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::Block(body) => {
+            for st in body {
+                shift_stmt_lines(st, base);
+            }
+        }
     }
 }

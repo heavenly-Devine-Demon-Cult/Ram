@@ -91,6 +91,24 @@ pub const KEYWORDS: &[KeywordEntry] = &[
         tier: Tier::ModernExtension,
     },
     KeywordEntry {
+        tok: Tok::Use,
+        english: "use",
+        sanskrit_ascii: "upayoga",
+        sanskrit_iast: "upayoga",
+        sanskrit_devanagari: "उपयोग",
+        gloss: "application, employment, use (upa + yuj); a selective import declaration is a modern technical extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
+        tok: Tok::Pub,
+        english: "pub",
+        sanskrit_ascii: "prakasha",
+        sanskrit_iast: "prakāśa",
+        sanskrit_devanagari: "प्रकाश",
+        gloss: "shining forth, manifest, public (pra + kash); a public-visibility modifier is a modern technical extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
         tok: Tok::Let,
         english: "let",
         sanskrit_ascii: "",
@@ -316,6 +334,12 @@ mod tests {
         assert_eq!(lookup("agama"), lookup("import"));
         assert_eq!(lookup("āgama"), lookup("import"));
         assert_eq!(lookup("आगम"), lookup("import"));
+        assert_eq!(lookup("use"), Some(Tok::Use));
+        assert_eq!(lookup("upayoga"), lookup("use"));
+        assert_eq!(lookup("pub"), Some(Tok::Pub));
+        assert_eq!(lookup("prakasha"), lookup("pub"));
+        assert_eq!(lookup("prakāśa"), lookup("pub"));
+        assert_eq!(lookup("प्रकाश"), lookup("pub"));
         assert_eq!(lookup("not_a_keyword"), None);
     }
 }
