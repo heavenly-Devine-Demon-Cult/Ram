@@ -241,12 +241,6 @@ impl Parser {
                 self.advance();
                 return Ok(Type::Param(name));
             }
-            if matches!(self.toks.get(self.pos + 1).map(|x| &x.kind), Some(Tok::Lt)) {
-                return Err(format!(
-                    "{}:{}: generic `{}` types are not supported yet; only built-in `Option<T>` / `Result<T, E>` and generic functions are",
-                    t.line, t.col, name
-                ));
-            }
         }
         if let Tok::Ident(mut name) = t.kind.clone() {
             self.advance();
@@ -255,11 +249,23 @@ impl Parser {
                 name.push('.');
                 name.push_str(&part);
             }
-            if matches!(self.peek().kind, Tok::Lt) {
-                return Err(format!(
-                    "{}:{}: generic `{}` types are not supported yet; only built-in `Option<T>` / `Result<T, E>` and `Map<V>` take type arguments",
-                    t.line, t.col, name
-                ));
+            if self.eat(&Tok::Lt) {
+                if self.is(&Tok::Gt) {
+                    return self.err(&format!("`{}` needs at least one type argument", name));
+                }
+                let mut args = Vec::new();
+                loop {
+                    args.push(self.parse_type()?);
+                    if self.eat(&Tok::Comma) {
+                        if self.is(&Tok::Gt) {
+                            break; // trailing comma allowed
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                self.expect(&Tok::Gt, "`>`")?;
+                return Ok(Type::Generic(name, args));
             }
             return Ok(Type::Struct(name));
         }
@@ -506,85 +512,124 @@ impl Parser {
 
     fn parse_struct_def(&mut self, line: usize, is_pub: bool) -> Result<StructDef, String> {
         let name = self.expect_ident("struct name")?;
-        self.expect(&Tok::LBrace, "`{`")?;
-        let mut fields = Vec::new();
-        while !self.is(&Tok::RBrace) {
-            if self.at_eof() {
-                return self.err("unexpected end of file: missing `}`");
+        let type_params = self.parse_type_param_names()?;
+        let saved = std::mem::replace(&mut self.type_params, type_params.clone());
+        let parsed = (|| -> Result<Vec<(String, Type)>, String> {
+            self.expect(&Tok::LBrace, "`{`")?;
+            let mut fields = Vec::new();
+            while !self.is(&Tok::RBrace) {
+                if self.at_eof() {
+                    return self.err("unexpected end of file: missing `}`");
+                }
+                let fname = self.expect_ident("field name")?;
+                self.expect(&Tok::Colon, "`:`")?;
+                let fty = self.parse_type()?;
+                fields.push((fname, fty));
+                if self.eat(&Tok::Comma) {
+                    continue;
+                }
+                if self.is(&Tok::RBrace) {
+                    break;
+                }
+                if self.at_line_end() {
+                    continue; // newline separates fields
+                }
+                return self.err("expected `,`, a newline or `}` after struct field");
             }
-            let fname = self.expect_ident("field name")?;
-            self.expect(&Tok::Colon, "`:`")?;
-            let fty = self.parse_type()?;
-            fields.push((fname, fty));
-            if self.eat(&Tok::Comma) {
-                continue;
-            }
-            if self.is(&Tok::RBrace) {
-                break;
-            }
-            if self.at_line_end() {
-                continue; // newline separates fields
-            }
-            return self.err("expected `,`, a newline or `}` after struct field");
-        }
-        self.expect(&Tok::RBrace, "`}`")?;
+            self.expect(&Tok::RBrace, "`}`")?;
+            Ok(fields)
+        })();
+        self.type_params = saved;
         Ok(StructDef {
             name,
             is_pub,
-            fields,
+            type_params,
+            fields: parsed?,
             line,
         })
     }
 
     fn parse_enum_def(&mut self, line: usize, is_pub: bool) -> Result<EnumDef, String> {
         let name = self.expect_ident("enum name")?;
-        self.expect(&Tok::LBrace, "`{`")?;
-        let mut variants = Vec::new();
-        while !self.is(&Tok::RBrace) {
-            if self.at_eof() {
-                return self.err("unexpected end of file: missing `}`");
-            }
-            let vline = self.peek().line;
-            let vname = self.expect_ident("variant name")?;
-            let mut fields = Vec::new();
-            if self.eat(&Tok::LParen) {
-                if !self.is(&Tok::RParen) {
-                    loop {
-                        fields.push(self.parse_type()?);
-                        if self.eat(&Tok::Comma) {
-                            if self.is(&Tok::RParen) {
-                                break; // trailing comma allowed
-                            }
-                            continue;
-                        }
-                        break;
-                    }
+        let type_params = self.parse_type_param_names()?;
+        let saved = std::mem::replace(&mut self.type_params, type_params.clone());
+        let parsed = (|| -> Result<Vec<EnumVariant>, String> {
+            self.expect(&Tok::LBrace, "`{`")?;
+            let mut variants = Vec::new();
+            while !self.is(&Tok::RBrace) {
+                if self.at_eof() {
+                    return self.err("unexpected end of file: missing `}`");
                 }
-                self.expect(&Tok::RParen, "`)`")?;
+                let vline = self.peek().line;
+                let vname = self.expect_ident("variant name")?;
+                let mut fields = Vec::new();
+                if self.eat(&Tok::LParen) {
+                    if !self.is(&Tok::RParen) {
+                        loop {
+                            fields.push(self.parse_type()?);
+                            if self.eat(&Tok::Comma) {
+                                if self.is(&Tok::RParen) {
+                                    break; // trailing comma allowed
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                    }
+                    self.expect(&Tok::RParen, "`)`")?;
+                }
+                variants.push(EnumVariant {
+                    name: vname,
+                    fields,
+                    line: vline,
+                });
+                if self.eat(&Tok::Comma) {
+                    continue;
+                }
+                if self.is(&Tok::RBrace) {
+                    break;
+                }
+                if self.at_line_end() {
+                    continue; // newline separates variants
+                }
+                return self.err("expected `,`, a newline or `}` after enum variant");
             }
-            variants.push(EnumVariant {
-                name: vname,
-                fields,
-                line: vline,
-            });
-            if self.eat(&Tok::Comma) {
-                continue;
-            }
-            if self.is(&Tok::RBrace) {
-                break;
-            }
-            if self.at_line_end() {
-                continue; // newline separates variants
-            }
-            return self.err("expected `,`, a newline or `}` after enum variant");
-        }
-        self.expect(&Tok::RBrace, "`}`")?;
+            self.expect(&Tok::RBrace, "`}`")?;
+            Ok(variants)
+        })();
+        self.type_params = saved;
         Ok(EnumDef {
             name,
             is_pub,
-            variants,
+            type_params,
+            variants: parsed?,
             line,
         })
+    }
+
+    fn parse_type_param_names(&mut self) -> Result<Vec<String>, String> {
+        let mut type_params = Vec::new();
+        if self.eat(&Tok::Lt) {
+            if self.is(&Tok::Gt) {
+                return self.err("generic declaration needs at least one type parameter");
+            }
+            loop {
+                let p = self.expect_ident("type parameter name")?;
+                if type_params.contains(&p) {
+                    return self.err(&format!("duplicate type parameter `{}`", p));
+                }
+                type_params.push(p);
+                if self.eat(&Tok::Comma) {
+                    if self.is(&Tok::Gt) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            self.expect(&Tok::Gt, "`>`")?;
+        }
+        Ok(type_params)
     }
 
     fn parse_let(&mut self, mutable: bool, line: usize) -> Result<Stmt, String> {
@@ -633,15 +678,63 @@ impl Parser {
             return false;
         }
         pos += 1;
-        let mut dots = 0usize;
         while matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::Dot))
             && matches!(self.toks.get(pos + 1).map(|t| &t.kind), Some(Tok::Ident(_)))
         {
             pos += 2;
-            dots += 1;
         }
-        dots == 0 && matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::LBrace))
-            || dots > 0 && matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::LBrace))
+        if matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::Lt)) {
+            match self.scan_generic_close(pos) {
+                Some(after) => pos = after,
+                None => return false,
+            }
+        }
+        matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::LBrace))
+    }
+
+    /// Given the index of a `<`, scan a balanced type-argument list and return
+    /// the index just after its closing `>`.
+    fn scan_generic_close(&self, start: usize) -> Option<usize> {
+        if !matches!(self.toks.get(start).map(|t| &t.kind), Some(Tok::Lt)) {
+            return None;
+        }
+        let mut depth = 0usize;
+        let mut i = start;
+        while i < self.toks.len() {
+            match self.toks[i].kind {
+                Tok::Lt => depth += 1,
+                Tok::Gt => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                Tok::Eof | Tok::Semi | Tok::LBrace | Tok::RBrace => return None,
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// True when the tokens after an already-consumed leading identifier form
+    /// a generic base path followed by explicit type arguments and then `{`,
+    /// `(` or `.`.
+    fn generic_expr_after_name(&self) -> bool {
+        let mut pos = self.pos;
+        while matches!(self.toks.get(pos).map(|t| &t.kind), Some(Tok::Dot))
+            && matches!(self.toks.get(pos + 1).map(|t| &t.kind), Some(Tok::Ident(_)))
+        {
+            pos += 2;
+        }
+        let after = match self.scan_generic_close(pos) {
+            Some(a) => a,
+            None => return false,
+        };
+        matches!(
+            self.toks.get(after).map(|t| &t.kind),
+            Some(Tok::LBrace) | Some(Tok::LParen) | Some(Tok::Dot)
+        )
     }
 
     fn parse_binding_pattern(&mut self) -> Result<BindingPattern, String> {
@@ -688,6 +781,23 @@ impl Parser {
             type_name.push('.');
             type_name.push_str(&part);
         }
+        let mut type_args = Vec::new();
+        if self.eat(&Tok::Lt) {
+            if self.is(&Tok::Gt) {
+                return self.err("generic struct pattern needs at least one type argument");
+            }
+            loop {
+                type_args.push(self.parse_type()?);
+                if self.eat(&Tok::Comma) {
+                    if self.is(&Tok::Gt) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            self.expect(&Tok::Gt, "`>`")?;
+        }
         if self.eat(&Tok::LBrace) {
             let mut fields = Vec::new();
             let mut seen: Vec<String> = Vec::new();
@@ -732,6 +842,7 @@ impl Parser {
             }
             return Ok(BindingPattern::Struct {
                 name: type_name,
+                type_args,
                 fields,
             });
         }
@@ -1192,6 +1303,92 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.advance();
+                // Explicit generic struct literal, enum constructor or call:
+                // `Box<Int> { ... }`, `Maybe<Int>.Some(1)`, `id<Int>(1)`,
+                // `m.Box<Int> { ... }`, `m.id<Int>(1)`.
+                if name != "Map" && self.generic_expr_after_name() {
+                    let mut base = name.clone();
+                    while self.is(&Tok::Dot) {
+                        self.advance();
+                        let part = self.expect_ident("generic name after `.`")?;
+                        base.push('.');
+                        base.push_str(&part);
+                    }
+                    self.expect(&Tok::Lt, "`<`")?;
+                    let mut type_args = Vec::new();
+                    if self.is(&Tok::Gt) {
+                        return self.err(&format!("`{}` needs type arguments", base));
+                    }
+                    loop {
+                        type_args.push(self.parse_type()?);
+                        if self.eat(&Tok::Comma) {
+                            if self.is(&Tok::Gt) {
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    self.expect(&Tok::Gt, "`>`")?;
+                    if self.is(&Tok::LBrace) {
+                        self.advance();
+                        let fields = self.parse_struct_fields_after_brace()?;
+                        return Ok(Expr::StructLit {
+                            name: base,
+                            type_args,
+                            fields,
+                            line: t.line,
+                        });
+                    }
+                    if self.is(&Tok::LParen) {
+                        self.advance();
+                        let mut args = Vec::new();
+                        if !self.is(&Tok::RParen) {
+                            loop {
+                                args.push(self.parse_expr()?);
+                                if self.eat(&Tok::Comma) {
+                                    if self.is(&Tok::RParen) {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                                break;
+                            }
+                        }
+                        self.expect(&Tok::RParen, "`)`")?;
+                        return Ok(Expr::Call {
+                            name: base,
+                            type_args,
+                            args,
+                            line: t.line,
+                        });
+                    }
+                    self.expect(&Tok::Dot, "`.` before a variant name")?;
+                    let variant = self.expect_ident("variant name")?;
+                    let mut args = Vec::new();
+                    if self.eat(&Tok::LParen) {
+                        if !self.is(&Tok::RParen) {
+                            loop {
+                                args.push(self.parse_expr()?);
+                                if self.eat(&Tok::Comma) {
+                                    if self.is(&Tok::RParen) {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                                break;
+                            }
+                        }
+                        self.expect(&Tok::RParen, "`)`")?;
+                    }
+                    return Ok(Expr::EnumInit {
+                        enum_name: base,
+                        type_args,
+                        variant,
+                        args,
+                        line: t.line,
+                    });
+                }
                 // `lib.Point { x: 1 }`: a module-qualified struct literal.
                 if let Some(extra) = self.qualified_struct_tail_len() {
                     let mut full = name.clone();
@@ -1205,6 +1402,7 @@ impl Parser {
                     let fields = self.parse_struct_fields_after_brace()?;
                     return Ok(Expr::StructLit {
                         name: full,
+                        type_args: Vec::new(),
                         fields,
                         line: t.line,
                     });
@@ -1306,6 +1504,7 @@ impl Parser {
                     self.expect(&Tok::RParen, "`)`")?;
                     Ok(Expr::Call {
                         name,
+                        type_args: Vec::new(),
                         args,
                         line: t.line,
                     })
@@ -1316,6 +1515,7 @@ impl Parser {
                     let fields = self.parse_struct_fields_after_brace()?;
                     Ok(Expr::StructLit {
                         name,
+                        type_args: Vec::new(),
                         fields,
                         line: t.line,
                     })

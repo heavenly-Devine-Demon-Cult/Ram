@@ -12,6 +12,8 @@ pub enum Type {
     Tuple(Vec<Type>),
     /// Named struct or enum type with no type arguments.
     Struct(String),
+    /// User-defined generic struct or enum instantiation, e.g. `Box<Int>`.
+    Generic(String, Vec<Type>),
     /// Built-in optional value: `Option<T>`.
     Option(Box<Type>),
     /// Built-in result value: `Result<T, E>`.
@@ -27,6 +29,8 @@ pub struct StructDef {
     pub name: String,
     /// Whether this declaration is exported to other modules (`pub`/`prakasha`).
     pub is_pub: bool,
+    /// Generic type parameters, e.g. `["T"]` for `struct Box<T> { ... }`.
+    pub type_params: Vec<String>,
     pub fields: Vec<(String, Type)>,
     pub line: usize,
 }
@@ -43,6 +47,8 @@ pub struct EnumDef {
     pub name: String,
     /// Whether this declaration is exported to other modules (`pub`/`prakasha`).
     pub is_pub: bool,
+    /// Generic type parameters, e.g. `["T"]` for `enum Maybe<T> { ... }`.
+    pub type_params: Vec<String>,
     pub variants: Vec<EnumVariant>,
     pub line: usize,
 }
@@ -117,6 +123,7 @@ pub enum BindingPattern {
     /// `Point { x, y: py }`.
     Struct {
         name: String,
+        type_args: Vec<Type>,
         fields: Vec<(String, BindingPattern)>,
     },
 }
@@ -244,6 +251,7 @@ pub enum Expr {
     /// Struct literal: `Point { x: 3, y: 4 }`
     StructLit {
         name: String,
+        type_args: Vec<Type>,
         fields: Vec<(String, Expr)>,
         line: usize,
     },
@@ -310,6 +318,7 @@ pub enum Expr {
     },
     Call {
         name: String,
+        type_args: Vec<Type>,
         args: Vec<Expr>,
         line: usize,
     },
@@ -372,6 +381,11 @@ impl Type {
                 }
             }
             Type::Struct(n) | Type::Param(n) => n.clone(),
+            Type::Generic(n, args) => format!(
+                "{}<{}>",
+                n,
+                args.iter().map(|t| t.key()).collect::<Vec<_>>().join(", ")
+            ),
             Type::Option(inner) => format!("Option<{}>", inner.key()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.key(), err.key()),
             Type::Map(inner) => format!("Map<{}>", inner.key()),
@@ -395,7 +409,15 @@ impl Type {
                     format!("({})", parts.join(", "))
                 }
             }
-            Type::Struct(n) => display_source_name(n).to_string(),
+            Type::Struct(n) => strip_module_prefixes(n),
+            Type::Generic(n, args) => format!(
+                "{}<{}>",
+                display_source_name(n),
+                args.iter()
+                    .map(|t| t.display())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Type::Param(n) => n.clone(),
             Type::Option(inner) => format!("Option<{}>", inner.display()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
@@ -414,6 +436,32 @@ pub fn display_source_name(name: &str) -> &str {
         }
     }
     name
+}
+
+/// Remove every internal `$mN$` module prefix from a type spelling, keeping
+/// generic arguments readable in diagnostics (e.g. `Box<$m1$Point>` -> `Box<Point>`).
+pub fn strip_module_prefixes(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '$' {
+            if let Some(rel) = chars[i + 1..].iter().position(|&c| c == '$') {
+                let j = i + 1 + rel;
+                let inner: String = chars[i + 1..j].iter().collect();
+                let looks_like_module = inner.starts_with('m')
+                    && inner.len() > 1
+                    && inner[1..].chars().all(|c| c.is_ascii_digit());
+                if looks_like_module {
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 /// Source enum base name (before `<...>`) for a logical enum instance name.
@@ -437,6 +485,10 @@ pub fn subst_type(t: &Type, map: &HashMap<String, Type>) -> Type {
             .unwrap_or_else(|| Type::Param(n.clone())),
         Type::Array(inner) => Type::Array(Box::new(subst_type(inner, map))),
         Type::Tuple(elems) => Type::Tuple(elems.iter().map(|e| subst_type(e, map)).collect()),
+        Type::Generic(name, args) => Type::Generic(
+            name.clone(),
+            args.iter().map(|a| subst_type(a, map)).collect(),
+        ),
         Type::Option(inner) => Type::Option(Box::new(subst_type(inner, map))),
         Type::Result(ok, err) => Type::Result(
             Box::new(subst_type(ok, map)),
@@ -517,6 +569,19 @@ pub fn unify_type(
                 actual.display()
             )),
         },
+        Type::Generic(pn, pargs) => match actual {
+            Type::Generic(an, aargs) if pn == an && pargs.len() == aargs.len() => {
+                for (p, a) in pargs.iter().zip(aargs.iter()) {
+                    unify_type(p, a, map)?;
+                }
+                Ok(())
+            }
+            _ => Err(format!(
+                "expected {}, found {}",
+                pattern.display(),
+                actual.display()
+            )),
+        },
         _ => {
             if pattern == actual {
                 Ok(())
@@ -543,8 +608,14 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
     match e {
         Expr::Array(es) => Expr::Array(es.iter().map(|x| subst_expr(x, map)).collect()),
         Expr::Tuple(es) => Expr::Tuple(es.iter().map(|x| subst_expr(x, map)).collect()),
-        Expr::StructLit { name, fields, line } => Expr::StructLit {
+        Expr::StructLit {
+            name,
+            type_args,
+            fields,
+            line,
+        } => Expr::StructLit {
             name: name.clone(),
+            type_args: type_args.iter().map(|t| subst_type(t, map)).collect(),
             fields: fields
                 .iter()
                 .map(|(n, x)| (n.clone(), subst_expr(x, map)))
@@ -626,8 +697,14 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
             rhs: Box::new(subst_expr(rhs, map)),
             line: *line,
         },
-        Expr::Call { name, args, line } => Expr::Call {
+        Expr::Call {
+            name,
+            type_args,
+            args,
+            line,
+        } => Expr::Call {
             name: name.clone(),
+            type_args: type_args.iter().map(|t| subst_type(t, map)).collect(),
             args: args.iter().map(|x| subst_expr(x, map)).collect(),
             line: *line,
         },
@@ -720,7 +797,7 @@ pub fn subst_stmts(stmts: &[Stmt], map: &HashMap<String, Type>) -> Vec<Stmt> {
                 value,
                 line,
             } => Stmt::LetPat {
-                pattern: pattern.clone(),
+                pattern: subst_binding_pattern(pattern, map),
                 mutable: *mutable,
                 ty: ty.as_ref().map(|t| subst_type(t, map)),
                 value: subst_expr(value, map),
@@ -765,6 +842,28 @@ pub fn subst_stmts(stmts: &[Stmt], map: &HashMap<String, Type>) -> Vec<Stmt> {
             other => other.clone(),
         })
         .collect()
+}
+
+fn subst_binding_pattern(p: &BindingPattern, map: &HashMap<String, Type>) -> BindingPattern {
+    match p {
+        BindingPattern::Name(n) => BindingPattern::Name(n.clone()),
+        BindingPattern::Wildcard => BindingPattern::Wildcard,
+        BindingPattern::Tuple(ps) => {
+            BindingPattern::Tuple(ps.iter().map(|q| subst_binding_pattern(q, map)).collect())
+        }
+        BindingPattern::Struct {
+            name,
+            type_args,
+            fields,
+        } => BindingPattern::Struct {
+            name: name.clone(),
+            type_args: type_args.iter().map(|t| subst_type(t, map)).collect(),
+            fields: fields
+                .iter()
+                .map(|(n, q)| (n.clone(), subst_binding_pattern(q, map)))
+                .collect(),
+        },
+    }
 }
 
 pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {

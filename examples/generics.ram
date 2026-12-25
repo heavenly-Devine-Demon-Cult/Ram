@@ -1,0 +1,61 @@
+// Generic data types and explicit type arguments (Romanized Sanskrit style).
+// `Peti<T>` is a generic struct, `Suchi<T>` a recursive generic enum.
+rachana Peti<T> {
+    mulya: T
+}
+
+rachana Jodi<A, B> {
+    prathama: A
+    dvitiya: B
+}
+
+varga Suchi<T> {
+    Shikha(T, Suchi<T>)
+    Rikta
+}
+
+kriya palat_do<A, B>(j: Jodi<A, B>) -> Jodi<B, A> {
+    phala Jodi { prathama: j.dvitiya, dvitiya: j.prathama }
+}
+
+kriya dohraya<T>(x: T) -> Peti<Peti<T>> {
+    phala Peti { mulya: Peti { mulya: x } }
+}
+
+kriya yoga(xs: Suchi<purnanka>) -> purnanka {
+    phala milana xs {
+        Suchi.Shikha(h, t) => h + yoga(t)
+        Suchi.Rikta => 0
+    }
+}
+
+kriya ganana<T>(xs: Suchi<T>) -> purnanka {
+    phala milana xs {
+        Suchi.Shikha(_, t) => 1 + ganana<T>(t)
+        Suchi.Rikta => 0
+    }
+}
+
+dhruva j: Jodi<purnanka, vakya> = Jodi { prathama: 1, dvitiya: "eka" }
+dhruva ulta = palat_do<purnanka, vakya>(j)
+likh_pankti(ulta)
+dhruva Jodi<vakya, purnanka> { prathama: shabda, dvitiya: sankhya } = ulta
+likh_pankti(shabda, " = ", sankhya)
+
+dhruva peti = Peti<vakya> { mulya: "RAM" }
+likh_pankti(peti.mulya)
+dhruva gehra = dohraya<purnanka>(21)
+likh_pankti(gehra.mulya.mulya)
+
+dhruva xs: Suchi<purnanka> = Suchi.Shikha(1, Suchi.Shikha(2, Suchi.Shikha(3, Suchi.Rikta)))
+likh_pankti("yoga = ", yoga(xs))
+likh_pankti("ganana = ", ganana<purnanka>(xs))
+
+dhruva shabd: Suchi<vakya> = Suchi<vakya>.Shikha("a", Suchi<vakya>.Shikha("b", Suchi<vakya>.Rikta))
+likh_pankti("shabda = ", ganana<vakya>(shabd))
+
+dhruva kitne: Option<Peti<purnanka>> = Option.Some(Peti { mulya: 7 })
+milana kitne {
+    Option.Some(p) => likh_pankti("mila = ", p.mulya)
+    Option.None => likh_pankti("nahi mila")
+}

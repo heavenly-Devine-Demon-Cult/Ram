@@ -36,6 +36,8 @@ pub struct MapVal {
 #[derive(Clone, Debug)]
 pub struct StructVal {
     pub name: String,
+    /// Type arguments for generic structs; empty for non-generic structs.
+    pub type_args: Vec<Type>,
     pub fields: Vec<(String, Value)>,
 }
 
@@ -44,7 +46,7 @@ pub struct StructVal {
 #[derive(Clone, Debug)]
 pub struct EnumVal {
     pub name: String,
-    /// Type arguments for built-in `Option<T>` / `Result<T, E>`; empty for user enums.
+    /// Type arguments for built-in `Option<T>`/`Result<T, E>` and user generic enums.
     pub type_args: Vec<Type>,
     pub variant: String,
     pub fields: Vec<Value>,
@@ -130,10 +132,17 @@ impl Value {
             Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
             Value::Map(m) => Type::Map(Box::new(m.borrow().val.clone())),
             Value::Tuple(elems) => Type::Tuple(elems.iter().map(|v| v.type_of()).collect()),
-            Value::Struct(s) => Type::Struct(s.name.clone()),
+            Value::Struct(s) => {
+                if s.type_args.is_empty() {
+                    Type::Struct(s.name.clone())
+                } else {
+                    Type::Generic(s.name.clone(), s.type_args.clone())
+                }
+            }
             Value::Enum(e) => match (e.name.as_str(), e.type_args.as_slice()) {
                 ("Option", [t]) => Type::Option(Box::new(t.clone())),
                 ("Result", [ok, err]) => Type::Result(Box::new(ok.clone()), Box::new(err.clone())),
+                _ if !e.type_args.is_empty() => Type::Generic(e.name.clone(), e.type_args.clone()),
                 _ => Type::Struct(e.name.clone()),
             },
         }
@@ -160,7 +169,12 @@ pub fn type_name(t: &Type) -> String {
                 format!("({})", parts.join(", "))
             }
         }
-        Type::Struct(name) => display_source_name(name).to_string(),
+        Type::Struct(name) => strip_module_prefixes(name),
+        Type::Generic(name, args) => format!(
+            "{}<{}>",
+            display_source_name(name),
+            args.iter().map(type_name).collect::<Vec<_>>().join(", ")
+        ),
         Type::Param(name) => name.clone(),
         Type::Option(inner) => format!("Option<{}>", type_name(inner)),
         Type::Result(ok, err) => format!("Result<{}, {}>", type_name(ok), type_name(err)),
@@ -270,8 +284,12 @@ const MAX_DEPTH: usize = 1024;
 
 pub struct Interp<'a> {
     fns: HashMap<&'a str, &'a FnDef>,
-    structs: HashMap<String, &'a StructDef>,
-    enums: HashMap<String, &'a EnumDef>,
+    structs: HashMap<String, Rc<StructDef>>,
+    enums: HashMap<String, Rc<EnumDef>>,
+    generic_structs: HashMap<String, StructDef>,
+    generic_enums: HashMap<String, EnumDef>,
+    mono_structs: RefCell<HashMap<String, Rc<StructDef>>>,
+    mono_enums: RefCell<HashMap<String, Rc<EnumDef>>>,
     scopes: Vec<Scope>,
     depth: usize,
     /// Return types of active user-function calls, used for `?` and `return`.
@@ -302,6 +320,11 @@ fn validate_structs(
                     collect_deps(inner, enums, out);
                 }
             }
+            Type::Generic(_, args) => {
+                for inner in args {
+                    collect_deps(inner, enums, out);
+                }
+            }
             _ => {}
         }
     }
@@ -311,6 +334,7 @@ fn validate_structs(
             Type::Array(i) | Type::Option(i) | Type::Map(i) => has_unit(i),
             Type::Result(a, b) => has_unit(a) || has_unit(b),
             Type::Tuple(elems) => elems.iter().any(has_unit),
+            Type::Generic(_, args) => args.iter().any(has_unit),
             _ => false,
         }
     }
@@ -338,7 +362,7 @@ fn validate_structs(
             for d in ds {
                 if !structs.contains_key(&d) {
                     return Err(format!(
-                        "{}: struct `{}` has a field of unknown type `{}`",
+                        "{}: struct `{}` has a field of unknown struct type `{}`",
                         sd.line, sd.name, d
                     ));
                 }
@@ -366,7 +390,7 @@ fn validate_structs(
             }
             if has_unit(fty) {
                 return Err(format!(
-                    "{}: field `{}` of struct `{}` cannot contain Unit",
+                    "{}: field `{}` of struct `{}` cannot have type Unit",
                     sd.line, fname, sd.name
                 ));
             }
@@ -390,10 +414,13 @@ fn validate_enums(
         match t {
             Type::Int | Type::Float | Type::Bool | Type::Str => Ok(()),
             Type::Unit => Err("payload field cannot have type Unit".to_string()),
-            Type::Param(p) => Err(format!(
-                "unknown type `{}` (generic enums are not supported yet)",
-                p
-            )),
+            Type::Param(p) => Err(format!("unknown type `{}`", p)),
+            Type::Generic(_, args) => {
+                for a in args {
+                    check_type(a, structs, enums)?;
+                }
+                Ok(())
+            }
             Type::Struct(n) => {
                 if structs.contains_key(n) || enums.contains_key(n) {
                     Ok(())
@@ -516,6 +543,7 @@ fn synthetic_enum_def(name: &str, args: &[Type]) -> Option<EnumDef> {
     Some(EnumDef {
         name: name.to_string(),
         is_pub: false,
+        type_params: Vec::new(),
         variants: vs,
         line: 0,
     })
@@ -656,6 +684,7 @@ struct MatchValidator<'p, 'm> {
     fns: &'m HashMap<&'p str, &'p FnDef>,
     structs: &'m HashMap<String, &'p StructDef>,
     enums: &'m HashMap<String, &'p EnumDef>,
+    generic_enums: &'m HashMap<String, EnumDef>,
 }
 
 fn validate_matches<'p>(
@@ -663,11 +692,13 @@ fn validate_matches<'p>(
     fns: &HashMap<&'p str, &'p FnDef>,
     structs: &HashMap<String, &'p StructDef>,
     enums: &HashMap<String, &'p EnumDef>,
+    generic_enums: &HashMap<String, EnumDef>,
 ) -> Result<(), String> {
     let v = MatchValidator {
         fns,
         structs,
         enums,
+        generic_enums,
     };
     v.validate_program(prog)
 }
@@ -847,21 +878,47 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 self.validate_expr(scrutinee, env)?;
                 let enum_info: Option<(String, Vec<Type>)> = match self.infer_type(scrutinee, env) {
                     Some(Type::Struct(n)) if self.enums.contains_key(&n) => Some((n, vec![])),
+                    Some(Type::Generic(n, args)) => Some((n, args)),
                     Some(Type::Option(t)) => Some(("Option".to_string(), vec![*t])),
                     Some(Type::Result(ok, err)) => Some(("Result".to_string(), vec![*ok, *err])),
                     _ => None,
                 };
                 let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
                 if let Some((en, args)) = &enum_info {
-                    variants = enum_variants_for(self.enums, en, args).unwrap_or_default();
-                    let shapes: Vec<VariantShape<'_>> = variants
-                        .iter()
-                        .map(|(n, fs)| VariantShape {
-                            name: n.as_str(),
-                            fields: fs.iter().map(enum_field_kind).collect(),
-                        })
-                        .collect();
-                    check_match(en, &shapes, arms, *line)?;
+                    let generic_variants = self.generic_enums.get(en).and_then(|ed| {
+                        if ed.type_params.len() != args.len() {
+                            return None;
+                        }
+                        let map: HashMap<String, Type> = ed
+                            .type_params
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        Some(
+                            ed.variants
+                                .iter()
+                                .map(|v| {
+                                    (
+                                        v.name.clone(),
+                                        v.fields.iter().map(|t| subst_type(t, &map)).collect(),
+                                    )
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                    });
+                    let found = enum_variants_for(self.enums, en, args).or(generic_variants);
+                    if let Some(vs) = found {
+                        variants = vs;
+                        let shapes: Vec<VariantShape<'_>> = variants
+                            .iter()
+                            .map(|(n, fs)| VariantShape {
+                                name: n.as_str(),
+                                fields: fs.iter().map(enum_field_kind).collect(),
+                            })
+                            .collect();
+                        check_match(en, &shapes, arms, *line)?;
+                    }
                 }
                 for arm in arms {
                     env.push(HashMap::new());
@@ -960,7 +1017,15 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 Some(Type::Tuple(tys))
             }
-            Expr::StructLit { name, .. } => Some(Type::Struct(name.clone())),
+            Expr::StructLit {
+                name, type_args, ..
+            } => {
+                if type_args.is_empty() {
+                    Some(Type::Struct(name.clone()))
+                } else {
+                    Some(Type::Generic(name.clone(), type_args.clone()))
+                }
+            }
             Expr::EnumInit {
                 enum_name,
                 type_args,
@@ -983,7 +1048,11 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     }
                     return None;
                 }
-                Some(Type::Struct(enum_name.clone()))
+                if type_args.is_empty() {
+                    Some(Type::Struct(enum_name.clone()))
+                } else {
+                    Some(Type::Generic(enum_name.clone(), type_args.clone()))
+                }
             }
             Expr::MapNew { value_ty, .. } => value_ty.clone().map(|t| Type::Map(Box::new(t))),
             Expr::Try { expr, .. } => match self.infer_type(expr, env)? {
@@ -1011,12 +1080,28 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                         }
                     }
                 }
-                if let Some(Type::Struct(sname)) = self.infer_type(target, env) {
-                    if let Some(sd) = self.structs.get(&sname) {
-                        if let Some((_, fty)) = sd.fields.iter().find(|(n, _)| n == field) {
-                            return Some(fty.clone());
+                match self.infer_type(target, env) {
+                    Some(Type::Struct(sname)) => {
+                        if let Some(sd) = self.structs.get(&sname) {
+                            if let Some((_, fty)) = sd.fields.iter().find(|(n, _)| n == field) {
+                                return Some(fty.clone());
+                            }
                         }
                     }
+                    Some(Type::Generic(sname, args)) => {
+                        if let Some(sd) = self.structs.get(&sname) {
+                            if let Some((_, fty)) = sd.fields.iter().find(|(n, _)| n == field) {
+                                let map: HashMap<String, Type> = sd
+                                    .type_params
+                                    .iter()
+                                    .cloned()
+                                    .zip(args.iter().cloned())
+                                    .collect();
+                                return Some(subst_type(fty, &map));
+                            }
+                        }
+                    }
+                    _ => {}
                 }
                 None
             }
@@ -1048,12 +1133,25 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     }
                 }
             },
-            Expr::Call { name, args, .. } => {
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                ..
+            } => {
                 if let Some(f) = self.fns.get(name.as_str()) {
                     if f.type_params.is_empty() {
                         return f.ret.clone();
                     }
                     let mut map = HashMap::new();
+                    if !type_args.is_empty() {
+                        if type_args.len() != f.type_params.len() {
+                            return None;
+                        }
+                        for (tp, t) in f.type_params.iter().zip(type_args.iter()) {
+                            map.insert(tp.clone(), t.clone());
+                        }
+                    }
                     for (p, a) in f.params.iter().zip(args.iter()) {
                         let pt = p.ty.as_ref()?;
                         let at = self.infer_type(a, env)?;
@@ -1125,10 +1223,152 @@ fn lookup_env_type(env: &[HashMap<String, Type>], name: &str) -> Option<Type> {
     None
 }
 
-pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
+/// Detect by-value recursive struct cycles, including generic structs such as
+/// `struct Node<T> { next: Node<T> }`. Enums are heap-indirected and may recurse.
+fn check_struct_cycles(
+    structs: &HashMap<String, &StructDef>,
+    enums: &HashMap<String, &EnumDef>,
+    generic_structs: &HashMap<String, StructDef>,
+    generic_enums: &HashMap<String, EnumDef>,
+) -> Result<(), String> {
+    fn walk(
+        t: &Type,
+        stack: &mut Vec<String>,
+        structs: &HashMap<String, &StructDef>,
+        enums: &HashMap<String, &EnumDef>,
+        generic_structs: &HashMap<String, StructDef>,
+        generic_enums: &HashMap<String, EnumDef>,
+    ) -> Result<(), String> {
+        match t {
+            Type::Struct(n) => {
+                if enums.contains_key(n) {
+                    return Ok(());
+                }
+                if let Some(sd) = structs.get(n) {
+                    let sd = *sd;
+                    if stack.iter().any(|k| k == n) {
+                        return Err(format!(
+                            "recursive struct types are not supported (involving `{}`); use an enum for indirection",
+                            strip_module_prefixes(n)
+                        ));
+                    }
+                    stack.push(n.clone());
+                    let fields = sd.fields.clone();
+                    for (_, fty) in fields {
+                        walk(&fty, stack, structs, enums, generic_structs, generic_enums)?;
+                    }
+                    stack.pop();
+                }
+                Ok(())
+            }
+            Type::Generic(base, args) => {
+                if generic_enums.contains_key(base) {
+                    return Ok(());
+                }
+                if let Some(tmpl) = generic_structs.get(base) {
+                    if tmpl.type_params.len() != args.len() {
+                        // Arity errors are reported by the backends / runtime.
+                        return Ok(());
+                    }
+                    let key = mono_type_key(base, args);
+                    if stack.iter().any(|k| k == &key) {
+                        return Err(format!(
+                            "recursive struct types are not supported (involving `{}`); use an enum for indirection",
+                            display_source_name(base)
+                        ));
+                    }
+                    let map: HashMap<String, Type> = tmpl
+                        .type_params
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    stack.push(key);
+                    let fields: Vec<Type> = tmpl
+                        .fields
+                        .iter()
+                        .map(|(_, fty)| subst_type(fty, &map))
+                        .collect();
+                    for fty in fields {
+                        walk(&fty, stack, structs, enums, generic_structs, generic_enums)?;
+                    }
+                    stack.pop();
+                }
+                Ok(())
+            }
+            Type::Array(inner) | Type::Option(inner) | Type::Map(inner) => {
+                walk(inner, stack, structs, enums, generic_structs, generic_enums)
+            }
+            Type::Result(a, b) => {
+                walk(a, stack, structs, enums, generic_structs, generic_enums)?;
+                walk(b, stack, structs, enums, generic_structs, generic_enums)
+            }
+            Type::Tuple(ts) => {
+                for x in ts {
+                    walk(x, stack, structs, enums, generic_structs, generic_enums)?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+    let mut stack = Vec::new();
+    let mut names: Vec<&String> = structs.keys().collect();
+    names.sort();
+    for n in names {
+        walk(
+            &Type::Struct(n.clone()),
+            &mut stack,
+            structs,
+            enums,
+            generic_structs,
+            generic_enums,
+        )?;
+    }
+    let mut gnames: Vec<&String> = generic_structs.keys().collect();
+    gnames.sort();
+    for n in gnames {
+        let arity = generic_structs[n].type_params.len();
+        let args = vec![Type::Int; arity];
+        walk(
+            &Type::Generic(n.clone(), args),
+            &mut stack,
+            structs,
+            enums,
+            generic_structs,
+            generic_enums,
+        )?;
+    }
+    Ok(())
+}
+
+fn enum_names_all(
+    enums: &HashMap<String, &EnumDef>,
+    generic_enums: &HashMap<String, EnumDef>,
+) -> Vec<String> {
+    enums.keys().chain(generic_enums.keys()).cloned().collect()
+}
+
+struct Analysis<'p> {
+    fns: HashMap<&'p str, &'p FnDef>,
+    structs: HashMap<String, &'p StructDef>,
+    enums: HashMap<String, &'p EnumDef>,
+    generic_structs: HashMap<String, StructDef>,
+    generic_enums: HashMap<String, EnumDef>,
+}
+
+/// Parse-time declaration and exhaustiveness validation shared by
+/// `ram run`, `ram check`, `ram emit-c` and `ram build`.
+pub fn static_validate(prog: &[Stmt]) -> Result<(), String> {
+    analyze(prog).map(|_| ())
+}
+
+fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
     let mut fns: HashMap<&str, &FnDef> = HashMap::new();
     let mut structs: HashMap<String, &StructDef> = HashMap::new();
     let mut enums: HashMap<String, &EnumDef> = HashMap::new();
+    let mut generic_structs: HashMap<String, StructDef> = HashMap::new();
+    let mut generic_enums: HashMap<String, EnumDef> = HashMap::new();
     for s in prog {
         match s {
             Stmt::Fn(f) => {
@@ -1141,42 +1381,163 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
                 if sd.name == "Option" || sd.name == "Result" || sd.name == "Map" {
                     return Err(format!(
                         "{}: `{}` is reserved for the built-in type",
-                        sd.line, sd.name
+                        sd.line,
+                        strip_module_prefixes(&sd.name)
                     ));
                 }
-                if structs.insert(sd.name.clone(), sd).is_some() {
-                    return Err(format!("{}: duplicate struct `{}`", sd.line, sd.name));
+                if sd.type_params.is_empty() {
+                    if structs.insert(sd.name.clone(), sd).is_some() {
+                        return Err(format!(
+                            "{}: duplicate struct `{}`",
+                            sd.line,
+                            strip_module_prefixes(&sd.name)
+                        ));
+                    }
+                } else if generic_structs
+                    .insert(sd.name.clone(), sd.clone())
+                    .is_some()
+                {
+                    return Err(format!(
+                        "{}: duplicate struct `{}`",
+                        sd.line,
+                        strip_module_prefixes(&sd.name)
+                    ));
                 }
             }
             Stmt::EnumDef(ed) => {
                 if ed.name == "Option" || ed.name == "Result" || ed.name == "Map" {
                     return Err(format!(
                         "{}: `{}` is reserved for the built-in enum",
-                        ed.line, ed.name
+                        ed.line,
+                        strip_module_prefixes(&ed.name)
                     ));
                 }
-                if enums.insert(ed.name.clone(), ed).is_some() {
-                    return Err(format!("{}: duplicate enum `{}`", ed.line, ed.name));
+                if ed.type_params.is_empty() {
+                    if enums.insert(ed.name.clone(), ed).is_some() {
+                        return Err(format!(
+                            "{}: duplicate enum `{}`",
+                            ed.line,
+                            strip_module_prefixes(&ed.name)
+                        ));
+                    }
+                } else if generic_enums.insert(ed.name.clone(), ed.clone()).is_some() {
+                    return Err(format!(
+                        "{}: duplicate enum `{}`",
+                        ed.line,
+                        strip_module_prefixes(&ed.name)
+                    ));
                 }
             }
             _ => {}
         }
     }
-    for ed in enums.values() {
-        if structs.contains_key(&ed.name) {
+    for name in structs.keys() {
+        if enums.contains_key(name) || generic_enums.contains_key(name) {
             return Err(format!(
-                "{}: `{}` is defined as both a struct and an enum",
-                ed.line, ed.name
+                "`{}` is defined as both a struct and an enum",
+                strip_module_prefixes(name)
+            ));
+        }
+    }
+    for name in enum_names_all(&enums, &generic_enums) {
+        if generic_structs.contains_key(&name) {
+            return Err(format!(
+                "`{}` is defined as both a struct and an enum",
+                strip_module_prefixes(&name)
             ));
         }
     }
     validate_structs(&structs, &enums)?;
     validate_enums(&structs, &enums)?;
-    validate_matches(prog, &fns, &structs, &enums)?;
-    let mut it = Interp {
+    for ed in generic_enums.values() {
+        if ed.variants.is_empty() {
+            return Err(format!(
+                "{}: enum `{}` must have at least one variant",
+                ed.line,
+                strip_module_prefixes(&ed.name)
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for v in &ed.variants {
+            if !seen.insert(v.name.as_str()) {
+                return Err(format!(
+                    "{}: duplicate variant `{}` in enum `{}`",
+                    v.line,
+                    v.name,
+                    strip_module_prefixes(&ed.name)
+                ));
+            }
+            for fty in &v.fields {
+                if matches!(fty, Type::Unit) {
+                    return Err(format!(
+                        "{}: enum `{}`, variant `{}`: payload field cannot have type Unit",
+                        v.line,
+                        strip_module_prefixes(&ed.name),
+                        v.name
+                    ));
+                }
+            }
+        }
+    }
+    for sd in generic_structs.values() {
+        if sd.fields.is_empty() {
+            return Err(format!(
+                "{}: struct `{}` must have at least one field",
+                sd.line,
+                strip_module_prefixes(&sd.name)
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (fname, fty) in &sd.fields {
+            if !seen.insert(fname.as_str()) {
+                return Err(format!(
+                    "{}: duplicate field `{}` in struct `{}`",
+                    sd.line,
+                    fname,
+                    strip_module_prefixes(&sd.name)
+                ));
+            }
+            if matches!(fty, Type::Unit) {
+                return Err(format!(
+                    "{}: field `{}` of struct `{}` cannot have type Unit",
+                    sd.line,
+                    fname,
+                    strip_module_prefixes(&sd.name)
+                ));
+            }
+        }
+    }
+    check_struct_cycles(&structs, &enums, &generic_structs, &generic_enums)?;
+    validate_matches(prog, &fns, &structs, &enums, &generic_enums)?;
+    Ok(Analysis {
         fns,
         structs,
         enums,
+        generic_structs,
+        generic_enums,
+    })
+}
+
+pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
+    let info = analyze(prog)?;
+    let concrete_structs: HashMap<String, Rc<StructDef>> = info
+        .structs
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let concrete_enums: HashMap<String, Rc<EnumDef>> = info
+        .enums
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let mut it = Interp {
+        fns: info.fns,
+        structs: concrete_structs,
+        enums: concrete_enums,
+        generic_structs: info.generic_structs,
+        generic_enums: info.generic_enums,
+        mono_structs: RefCell::new(HashMap::new()),
+        mono_enums: RefCell::new(HashMap::new()),
         scopes: vec![Scope::new()],
         depth: 0,
         ret_stack: Vec::new(),
@@ -1263,7 +1624,22 @@ fn validate_pattern_types(
             }
             Ok(())
         }
-        BindingPattern::Struct { name, fields } => {
+        BindingPattern::Struct { name, fields, .. } => {
+            if let Some(Type::Generic(n, _)) = ty {
+                if n != name {
+                    return Err(format!(
+                        "struct pattern `{}` cannot destructure value of type {}",
+                        display_source_name(name),
+                        ty.unwrap().display()
+                    ));
+                }
+                // Generic instantiations are validated at runtime when their
+                // concrete field types are available.
+                for (_, q) in fields {
+                    validate_pattern_types(q, None, structs, out)?;
+                }
+                return Ok(());
+            }
             let sd = match structs.get(name.as_str()) {
                 Some(s) => *s,
                 None => {
@@ -1274,7 +1650,7 @@ fn validate_pattern_types(
                 }
             };
             if let Some(t) = ty {
-                if *t != Type::Struct(name.clone()) {
+                if t.display() != Type::Struct(name.clone()).display() {
                     return Err(format!(
                         "struct pattern `{}` cannot destructure value of type {}",
                         name,
@@ -1299,7 +1675,94 @@ fn validate_pattern_types(
     }
 }
 
+fn mono_type_key(name: &str, args: &[Type]) -> String {
+    format!(
+        "{}<{}>",
+        name,
+        args.iter().map(|a| a.key()).collect::<Vec<_>>().join(", ")
+    )
+}
+
 impl<'a> Interp<'a> {
+    /// Look up a concrete struct or instantiate a generic struct template on
+    /// demand. The cache is keyed by the canonical `Name<Args>` spelling.
+    fn struct_for(&self, name: &str, args: &[Type]) -> Option<Rc<StructDef>> {
+        if args.is_empty() {
+            return self.structs.get(name).cloned();
+        }
+        let key = mono_type_key(name, args);
+        if let Some(sd) = self.mono_structs.borrow().get(&key) {
+            return Some(sd.clone());
+        }
+        let tmpl = self.generic_structs.get(name)?;
+        if tmpl.type_params.len() != args.len() {
+            return None;
+        }
+        let map: HashMap<String, Type> = tmpl
+            .type_params
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        let fields = tmpl
+            .fields
+            .iter()
+            .map(|(n, t)| (n.clone(), subst_type(t, &map)))
+            .collect();
+        let sd = Rc::new(StructDef {
+            name: key.clone(),
+            is_pub: false,
+            type_params: Vec::new(),
+            fields,
+            line: tmpl.line,
+        });
+        self.mono_structs.borrow_mut().insert(key, sd.clone());
+        Some(sd)
+    }
+
+    /// Look up a non-generic enum, a built-in Option/Result, or instantiate a
+    /// generic user enum template on demand.
+    fn enum_for(&self, name: &str, args: &[Type]) -> Option<Rc<EnumDef>> {
+        if name == "Option" || name == "Result" {
+            return synthetic_enum_def(name, args).map(Rc::new);
+        }
+        if args.is_empty() {
+            return self.enums.get(name).cloned();
+        }
+        let key = mono_type_key(name, args);
+        if let Some(ed) = self.mono_enums.borrow().get(&key) {
+            return Some(ed.clone());
+        }
+        let tmpl = self.generic_enums.get(name)?;
+        if tmpl.type_params.len() != args.len() {
+            return None;
+        }
+        let map: HashMap<String, Type> = tmpl
+            .type_params
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        let variants = tmpl
+            .variants
+            .iter()
+            .map(|v| EnumVariant {
+                name: v.name.clone(),
+                fields: v.fields.iter().map(|t| subst_type(t, &map)).collect(),
+                line: v.line,
+            })
+            .collect();
+        let ed = Rc::new(EnumDef {
+            name: key.clone(),
+            is_pub: false,
+            type_params: Vec::new(),
+            variants,
+            line: tmpl.line,
+        });
+        self.mono_enums.borrow_mut().insert(key, ed.clone());
+        Some(ed)
+    }
+
     fn collect_pattern_bindings(
         &self,
         pattern: &BindingPattern,
@@ -1351,21 +1814,27 @@ impl<'a> Interp<'a> {
                 }
                 Ok(())
             }
-            BindingPattern::Struct { name, fields } => {
+            BindingPattern::Struct { name, fields, .. } => {
                 let sv = match value {
                     Value::Struct(s) if &s.name == name => s,
                     other => {
                         return err(format!(
                             "{}: struct pattern `{}` cannot destructure {}",
                             line,
-                            name,
+                            display_source_name(name),
                             other.ty_name()
                         ))
                     }
                 };
-                let sd = match self.structs.get(name.as_str()) {
-                    Some(sd) => *sd,
-                    None => return err(format!("{}: unknown struct `{}`", line, name)),
+                let sd = match self.struct_for(&sv.name, &sv.type_args) {
+                    Some(sd) => sd,
+                    None => {
+                        return err(format!(
+                            "{}: unknown struct `{}`",
+                            line,
+                            display_source_name(name)
+                        ))
+                    }
                 };
                 for (fname, p) in fields {
                     let fv = match sv.fields.iter().find(|(n, _)| n == fname) {
@@ -1373,7 +1842,9 @@ impl<'a> Interp<'a> {
                         None => {
                             return err(format!(
                                 "{}: struct `{}` has no field `{}`",
-                                line, name, fname
+                                line,
+                                display_source_name(name),
+                                fname
                             ))
                         }
                     };
@@ -1886,10 +2357,53 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Tuple(vals))
             }
-            Expr::StructLit { name, fields, line } => {
-                let sd = match self.structs.get(name.as_str()) {
-                    Some(s) => *s,
-                    None => return err(format!("{}: unknown struct `{}`", line, name)),
+            Expr::StructLit {
+                name,
+                type_args,
+                fields,
+                line,
+            } => {
+                let concrete_args: Vec<Type> = if self.generic_structs.contains_key(name.as_str()) {
+                    if !type_args.is_empty() {
+                        type_args.clone()
+                    } else if let Some(Type::Generic(base, args)) = expected {
+                        if base == name {
+                            args.clone()
+                        } else {
+                            return err(format!(
+                                "{}: struct `{}` cannot be used where {} is expected",
+                                line,
+                                display_source_name(name),
+                                type_name(expected.unwrap())
+                            ));
+                        }
+                    } else {
+                        return err(format!(
+                            "{}: cannot infer type arguments for struct `{}`; write `{}<...> {{ ... }}` or add a type annotation",
+                            line,
+                            display_source_name(name),
+                            display_source_name(name)
+                        ));
+                    }
+                } else {
+                    if !type_args.is_empty() {
+                        return err(format!(
+                            "{}: struct `{}` does not take type arguments",
+                            line,
+                            display_source_name(name)
+                        ));
+                    }
+                    Vec::new()
+                };
+                let sd = match self.struct_for(name, &concrete_args) {
+                    Some(s) => s,
+                    None => {
+                        return err(format!(
+                            "{}: unknown struct `{}` (or wrong number of type arguments)",
+                            line,
+                            display_source_name(name)
+                        ))
+                    }
                 };
                 // Check the supplied field names before evaluating values.
                 let mut seen: Vec<&str> = Vec::new();
@@ -1947,6 +2461,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Struct(StructVal {
                     name: name.clone(),
+                    type_args: concrete_args,
                     fields: out_fields,
                 }))
             }
@@ -2029,15 +2544,51 @@ impl<'a> Interp<'a> {
                         fields: vals,
                     }));
                 }
-                if !type_args.is_empty() {
-                    return err(format!(
-                        "{}: enum `{}` does not take type arguments",
-                        line, enum_name
-                    ));
-                }
-                let ed = match self.enums.get(enum_name.as_str()) {
-                    Some(e) => *e,
-                    None => return err(format!("{}: unknown enum `{}`", line, enum_name)),
+                let concrete_args: Vec<Type> = if self
+                    .generic_enums
+                    .contains_key(enum_name.as_str())
+                {
+                    if !type_args.is_empty() {
+                        type_args.clone()
+                    } else if let Some(Type::Generic(base, args)) = expected {
+                        if base == enum_name {
+                            args.clone()
+                        } else {
+                            return err(format!(
+                                "{}: enum `{}` cannot be used where {} is expected",
+                                line,
+                                display_source_name(enum_name),
+                                type_name(expected.unwrap())
+                            ));
+                        }
+                    } else {
+                        return err(format!(
+                            "{}: cannot infer type arguments for enum `{}`; write `{}<...>.{}` or add a type annotation",
+                            line,
+                            display_source_name(enum_name),
+                            display_source_name(enum_name),
+                            variant
+                        ));
+                    }
+                } else {
+                    if !type_args.is_empty() {
+                        return err(format!(
+                            "{}: enum `{}` does not take type arguments",
+                            line,
+                            display_source_name(enum_name)
+                        ));
+                    }
+                    Vec::new()
+                };
+                let ed = match self.enum_for(enum_name, &concrete_args) {
+                    Some(e) => e,
+                    None => {
+                        return err(format!(
+                            "{}: unknown enum `{}` (or wrong number of type arguments)",
+                            line,
+                            display_source_name(enum_name)
+                        ))
+                    }
                 };
                 let vd = match ed.variants.iter().find(|v| &v.name == variant) {
                     Some(v) => v,
@@ -2080,7 +2631,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Enum(EnumVal {
                     name: enum_name.clone(),
-                    type_args: Vec::new(),
+                    type_args: concrete_args,
                     variant: variant.clone(),
                     fields: vals,
                 }))
@@ -2101,19 +2652,14 @@ impl<'a> Interp<'a> {
                         ))
                     }
                 };
-                let synthetic;
-                let ed: &EnumDef = if ev.name == "Option" || ev.name == "Result" {
-                    synthetic = synthetic_enum_def(&ev.name, &ev.type_args).ok_or_else(|| {
-                        EvalErr::Error(format!(
-                            "{}: enum `{}` has invalid type arguments",
-                            line, ev.name
+                let ed: Rc<EnumDef> = match self.enum_for(&ev.name, &ev.type_args) {
+                    Some(e) => e,
+                    None => {
+                        return err(format!(
+                            "{}: unknown enum `{}` (or invalid type arguments)",
+                            line,
+                            display_source_name(&ev.name)
                         ))
-                    })?;
-                    &synthetic
-                } else {
-                    match self.enums.get(ev.name.as_str()) {
-                        Some(e) => *e,
-                        None => return err(format!("{}: unknown enum `{}`", line, ev.name)),
                     }
                 };
                 // Validate every arm and require exhaustive coverage before running.
@@ -2125,12 +2671,12 @@ impl<'a> Interp<'a> {
                         fields: v.fields.iter().map(enum_field_kind).collect(),
                     })
                     .collect();
-                if let Err(e) = check_match(&ev.name, &shapes, arms, *line) {
+                if let Err(e) = check_match(enum_base_name(&ev.name), &shapes, arms, *line) {
                     return err(e);
                 }
                 for arm in arms {
                     let mut bound: Vec<(String, Value, Type)> = Vec::new();
-                    let matched = match_enum_pattern(&arm.pattern, &ev, ed, &mut bound);
+                    let matched = match_enum_pattern(&arm.pattern, &ev, &ed, &mut bound);
                     if matched {
                         let mut scope = Scope::new();
                         for (name, val, ty) in bound {
@@ -2200,10 +2746,64 @@ impl<'a> Interp<'a> {
                         }));
                     }
                 }
+                // `Maybe<Int>.None` is normally an EnumInit; also allow the
+                // inferred form `Maybe.None` when the expected type supplies args.
+                if let Expr::Ident { name, line: iline } = target.as_ref() {
+                    if self.generic_enums.contains_key(name.as_str()) {
+                        let args = match expected {
+                            Some(Type::Generic(base, args)) if base == name => args.clone(),
+                            _ => {
+                                return err(format!(
+                                    "{}: cannot infer type arguments for enum `{}`; write `{}<...>.{}` or add a type annotation",
+                                    line,
+                                    display_source_name(name),
+                                    display_source_name(name),
+                                    field
+                                ))
+                            }
+                        };
+                        let ed = match self.enum_for(name, &args) {
+                            Some(e) => e,
+                            None => {
+                                return err(format!(
+                                    "{}: enum `{}` has wrong number of type arguments",
+                                    iline,
+                                    display_source_name(name)
+                                ))
+                            }
+                        };
+                        let vd = match ed.variants.iter().find(|v| &v.name == field) {
+                            Some(v) => v,
+                            None => {
+                                return err(format!(
+                                    "{}: enum `{}` has no variant `{}`",
+                                    iline,
+                                    display_source_name(name),
+                                    field
+                                ))
+                            }
+                        };
+                        if !vd.fields.is_empty() {
+                            return err(format!(
+                                "{}: variant `{}.{}` expects {} value(s)",
+                                line,
+                                display_source_name(name),
+                                field,
+                                vd.fields.len()
+                            ));
+                        }
+                        return Ok(Value::Enum(EnumVal {
+                            name: name.clone(),
+                            type_args: args,
+                            variant: field.clone(),
+                            fields: Vec::new(),
+                        }));
+                    }
+                }
                 // `Color.Red`: a unit enum variant when the target names an enum.
                 if let Expr::Ident { name, line: iline } = target.as_ref() {
                     if let Some(ed) = self.enums.get(name.as_str()) {
-                        let ed = *ed;
+                        let ed = ed.clone();
                         let vd = match ed.variants.iter().find(|v| &v.name == field) {
                             Some(v) => v,
                             None => {
@@ -2339,7 +2939,16 @@ impl<'a> Interp<'a> {
                     }
                 };
                 let dty = {
-                    let sd = self.structs[owner.as_str()];
+                    let sd = match self.struct_for(&cur.name, &cur.type_args) {
+                        Some(sd) => sd,
+                        None => {
+                            return err(format!(
+                                "{}: unknown struct `{}`",
+                                line,
+                                display_source_name(&owner)
+                            ))
+                        }
+                    };
                     sd.fields
                         .iter()
                         .find(|(n, _)| n == &field)
@@ -2414,7 +3023,12 @@ impl<'a> Interp<'a> {
                 let r = self.eval(rhs)?;
                 apply_binary(*op, l, r, *line)
             }
-            Expr::Call { name, args, line } => {
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                line,
+            } => {
                 // `push`/`pop` mutate their array in place; the array must be
                 // held in a mutable variable.
                 let canon = if self.fns.contains_key(name.as_str()) {
@@ -2493,6 +3107,17 @@ impl<'a> Interp<'a> {
                     self.fns.get(name.as_str()).map(|f| {
                         if f.type_params.is_empty() {
                             f.params.iter().map(|p| p.ty.clone()).collect()
+                        } else if !type_args.is_empty() && type_args.len() == f.type_params.len() {
+                            let map: HashMap<String, Type> = f
+                                .type_params
+                                .iter()
+                                .cloned()
+                                .zip(type_args.iter().cloned())
+                                .collect();
+                            f.params
+                                .iter()
+                                .map(|p| p.ty.as_ref().map(|t| subst_type(t, &map)))
+                                .collect()
                         } else {
                             vec![None; args.len()]
                         }
@@ -2504,7 +3129,7 @@ impl<'a> Interp<'a> {
                         .and_then(|v| v.get(i).cloned().flatten());
                     vals.push(self.eval_expected(a, exp.as_ref())?);
                 }
-                self.call(name, vals, *line)
+                self.call(name, type_args, vals, *line)
             }
             Expr::Index {
                 target,
@@ -2812,7 +3437,26 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn call(&mut self, name: &str, args: Vec<Value>, line: usize) -> EvalResult {
+    fn call(
+        &mut self,
+        name: &str,
+        type_args: &[Type],
+        args: Vec<Value>,
+        line: usize,
+    ) -> EvalResult {
+        if !type_args.is_empty()
+            && !self
+                .fns
+                .get(name)
+                .map(|f| !f.type_params.is_empty())
+                .unwrap_or(false)
+        {
+            return err(format!(
+                "{}: function `{}` is not generic and does not take type arguments",
+                line,
+                display_source_name(name)
+            ));
+        }
         // Builtins (user functions may shadow them). English, Sanskrit ASCII,
         // IAST and Devanagari spellings resolve to the same canonical builtin.
         let canon = if self.fns.contains_key(name) {
@@ -4198,6 +4842,20 @@ impl<'a> Interp<'a> {
             // Infer the concrete type arguments from the evaluated arguments,
             // substitute them into the function, and run that instance.
             let mut map: HashMap<String, Type> = HashMap::new();
+            if !type_args.is_empty() {
+                if type_args.len() != f.type_params.len() {
+                    return err(format!(
+                        "{}: generic function `{}` expects {} type argument(s), got {}",
+                        line,
+                        display_source_name(name),
+                        f.type_params.len(),
+                        type_args.len()
+                    ));
+                }
+                for (tp, t) in f.type_params.iter().zip(type_args.iter()) {
+                    map.insert(tp.clone(), t.clone());
+                }
+            }
             for (p, a) in f.params.iter().zip(args.iter()) {
                 let pt = match &p.ty {
                     Some(t) => t,
@@ -4407,6 +5065,7 @@ fn values_equal(a: &Value, b: &Value) -> bool {
         (Value::Enum(x), Value::Enum(y)) => enum_values_equal(x, y),
         (Value::Struct(x), Value::Struct(y)) => {
             x.name == y.name
+                && x.type_args == y.type_args
                 && x.fields.len() == y.fields.len()
                 && x.fields
                     .iter()

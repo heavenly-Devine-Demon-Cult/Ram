@@ -486,6 +486,7 @@ impl Loader {
                     out.push(Stmt::StructDef(StructDef {
                         name: canonical_name(id, &sd.name),
                         is_pub: sd.is_pub,
+                        type_params: sd.type_params.clone(),
                         fields,
                         line: sd.line,
                     }));
@@ -507,6 +508,7 @@ impl Loader {
                     out.push(Stmt::EnumDef(EnumDef {
                         name: canonical_name(id, &ed.name),
                         is_pub: ed.is_pub,
+                        type_params: ed.type_params.clone(),
                         variants,
                         line: ed.line,
                     }));
@@ -715,6 +717,14 @@ impl<'a> Resolver<'a> {
             ),
             Type::Map(inner) => Type::Map(Box::new(self.resolve_type(inner, line)?)),
             Type::Struct(name) => Type::Struct(self.resolve_type_name(name, line)?),
+            Type::Generic(name, args) => {
+                let base = self.resolve_type_name(name, line)?;
+                let args = args
+                    .iter()
+                    .map(|a| self.resolve_type(a, line))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Type::Generic(base, args)
+            }
             other => other.clone(),
         })
     }
@@ -929,6 +939,7 @@ impl<'a> Resolver<'a> {
                 Stmt::StructDef(StructDef {
                     name: sd.name.clone(),
                     is_pub: sd.is_pub,
+                    type_params: sd.type_params.clone(),
                     fields,
                     line: sd.line,
                 })
@@ -949,6 +960,7 @@ impl<'a> Resolver<'a> {
                 Stmt::EnumDef(EnumDef {
                     name: ed.name.clone(),
                     is_pub: ed.is_pub,
+                    type_params: ed.type_params.clone(),
                     variants,
                     line: ed.line,
                 })
@@ -1037,8 +1049,16 @@ impl<'a> Resolver<'a> {
                     .map(|q| self.resolve_binding_pattern(q, line))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            BindingPattern::Struct { name, fields } => BindingPattern::Struct {
+            BindingPattern::Struct {
+                name,
+                type_args,
+                fields,
+            } => BindingPattern::Struct {
                 name: self.resolve_struct_name(name, line)?,
+                type_args: type_args
+                    .iter()
+                    .map(|t| self.resolve_type(t, line))
+                    .collect::<Result<Vec<_>, _>>()?,
                 fields: fields
                     .iter()
                     .map(|(f, q)| Ok((f.clone(), self.resolve_binding_pattern(q, line)?)))
@@ -1090,14 +1110,24 @@ impl<'a> Resolver<'a> {
                     .map(|x| self.resolve_expr(x))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            Expr::StructLit { name, fields, line } => {
+            Expr::StructLit {
+                name,
+                type_args,
+                fields,
+                line,
+            } => {
                 let name = self.resolve_struct_name(name, *line)?;
+                let type_args = type_args
+                    .iter()
+                    .map(|t| self.resolve_type(t, *line))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let fields = fields
                     .iter()
                     .map(|(n, v)| Ok((n.clone(), self.resolve_expr(v)?)))
                     .collect::<Result<Vec<_>, String>>()?;
                 Expr::StructLit {
                     name,
+                    type_args,
                     fields,
                     line: *line,
                 }
@@ -1142,6 +1172,7 @@ impl<'a> Resolver<'a> {
                     }
                     return Ok(Expr::Call {
                         name: sym.canonical,
+                        type_args,
                         args,
                         line: *line,
                     });
@@ -1296,17 +1327,49 @@ impl<'a> Resolver<'a> {
                 rhs: Box::new(self.resolve_expr(rhs)?),
                 line: *line,
             },
-            Expr::Call { name, args, line } => {
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                line,
+            } => {
                 let args = args
                     .iter()
                     .map(|x| self.resolve_expr(x))
                     .collect::<Result<Vec<_>, _>>()?;
-                let canon = match self.visible.get(name) {
-                    Some(sym) if sym.kind == SymKind::Fn => sym.canonical.clone(),
-                    _ => name.clone(),
+                let type_args = type_args
+                    .iter()
+                    .map(|t| self.resolve_type(t, *line))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let canon = if let Some((first, rest)) = name.split_once('.') {
+                    match self.aliases.get(first).copied() {
+                        Some(target) => {
+                            if rest.contains('.') {
+                                return self.err(
+                                    *line,
+                                    &format!("nested module path `{}` is not supported yet", name),
+                                );
+                            }
+                            let sym = self.target_public(target, rest, first, *line)?;
+                            if sym.kind != SymKind::Fn {
+                                return self.err(
+                                    *line,
+                                    &format!("`{}` in module `{}` is not a function", rest, first),
+                                );
+                            }
+                            sym.canonical
+                        }
+                        None => name.clone(),
+                    }
+                } else {
+                    match self.visible.get(name) {
+                        Some(sym) if sym.kind == SymKind::Fn => sym.canonical.clone(),
+                        _ => name.clone(),
+                    }
                 };
                 Expr::Call {
                     name: canon,
+                    type_args,
                     args,
                     line: *line,
                 }

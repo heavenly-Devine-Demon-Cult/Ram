@@ -75,6 +75,7 @@ fn main() {
                 die("usage: ram check <file.ram>");
             }
             let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
+            interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
             codegen::generate(&prog).unwrap_or_else(|e| die(&e));
             println!("ok: {}", args[2]);
         }
@@ -83,6 +84,7 @@ fn main() {
                 die("usage: ram emit-c <file.ram>");
             }
             let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
+            interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
             let c = codegen::generate(&prog).unwrap_or_else(|e| die(&e));
             print!("{}", c);
         }
@@ -111,6 +113,7 @@ fn main() {
                 }
             }
             let prog = loader::load_program(&input).unwrap_or_else(|e| die(&e));
+            interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
             let c_code = codegen::generate(&prog).unwrap_or_else(|e| die(&e));
 
             let in_path = Path::new(&input);
