@@ -1,0 +1,109 @@
+// Option, Result, ? propagation, generic functions and non-scalar enum payloads.
+rachana bindu {
+    x: purnanka
+    y: purnanka
+}
+
+varga chitra {
+    bindu(bindu)
+    rekha([purnanka])
+    jodi((purnanka, vakya))
+}
+
+kriya vibhaj(a: purnanka, b: purnanka) -> Result<purnanka, vakya> {
+    yadi b == 0 {
+        phala Result<purnanka, vakya>.Err("shunya se vibhajan")
+    }
+    phala Result<purnanka, vakya>.Ok(a / b)
+}
+
+kriya panch_guna(r: Result<purnanka, vakya>) -> Result<purnanka, vakya> {
+    dhruva v = r?
+    phala Result<purnanka, vakya>.Ok(v * 5)
+}
+
+kriya khoj(x: purnanka) -> Option<purnanka> {
+    yadi x > 0 {
+        phala Option.Some(x * 2)
+    }
+    phala Option.None
+}
+
+kriya das_adhik(x: purnanka) -> Option<purnanka> {
+    dhruva v = khoj(x)?
+    phala Option.Some(v + 10)
+}
+
+kriya prathama<T>(xs: [T]) -> Option<T> {
+    yadi maap(xs) == 0 {
+        phala Option.None
+    }
+    phala Option.Some(xs[0])
+}
+
+kriya aakhiri_ya_default<T>(xs: [T], d: T) -> T {
+    yadi maap(xs) == 0 {
+        phala d
+    }
+    phala xs[maap(xs) - 1]
+}
+
+kriya pehchan<T, U>(x: T, y: U) -> T {
+    phala x
+}
+
+milana panch_guna(vibhaj(100, 4)) {
+    Result.Ok(v) => likh_pankti(fmt("accha phala: {}", v)),
+    Result.Err(e) => likh_pankti("bura:", e)
+}
+
+milana panch_guna(vibhaj(10, 0)) {
+    Result.Ok(v) => likh_pankti(fmt("accha phala: {}", v)),
+    Result.Err(e) => likh_pankti("bura:", e)
+}
+
+milana das_adhik(6) {
+    Option.Some(v) => likh_pankti(fmt("mila: {}", v)),
+    Option.None => likh_pankti("nahi mila")
+}
+
+milana das_adhik(-3) {
+    Option.Some(v) => likh_pankti(fmt("mila: {}", v)),
+    Option.None => likh_pankti("nahi mila")
+}
+
+dhruva andar: Option<Option<purnanka>> = Option.Some(Option.None)
+likh_pankti(andar)
+
+dhruva jodi_phala: (Result<purnanka, vakya>, purnanka) = (Result.Ok(11), 2)
+likh_pankti(jodi_phala)
+
+dhruva sankhyayah = [3, 5, 8]
+milana prathama(sankhyayah) {
+    Option.Some(v) => likh_pankti(fmt("prathama: {}", v)),
+    Option.None => likh_pankti("khali suchi")
+}
+
+dhruva khali: [purnanka] = []
+milana prathama(khali) {
+    Option.Some(v) => likh_pankti(fmt("prathama: {}", v)),
+    Option.None => likh_pankti("khali suchi")
+}
+
+likh_pankti(fmt("default: {} {}", aakhiri_ya_default(khali, 99), aakhiri_ya_default(["a", "b"], "z")))
+likh_pankti(fmt("pehchan: {} {} {}", pehchan(42, "x"), pehchan("ram", 1), pehchan(satya, 2.5)))
+
+dhruva p = bindu { x: 3, y: 4 }
+dhruva c1 = chitra.bindu(p)
+dhruva c2 = chitra.rekha([1, 2, 3])
+dhruva c3 = chitra.jodi((7, "saat"))
+likh_pankti(c1)
+likh_pankti(c2)
+likh_pankti(c3)
+likh_pankti(c1 == chitra.bindu(bindu { x: 3, y: 4 }))
+
+cara citrani = [c1, c2]
+yojay(citrani, c3)
+prati c madhye citrani {
+    likh_pankti(c)
+}

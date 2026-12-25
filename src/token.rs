@@ -68,6 +68,7 @@ pub enum Tok {
     AndAnd,
     OrOr,
     Pipe,
+    Question,
 
     PlusEq,
     MinusEq,
@@ -145,6 +146,7 @@ pub fn describe(k: &Tok) -> String {
         Tok::AndAnd => "`&&`".into(),
         Tok::OrOr => "`||`".into(),
         Tok::Pipe => "`|`".into(),
+        Tok::Question => "`?`".into(),
         Tok::PlusEq => "`+=`".into(),
         Tok::MinusEq => "`-=`".into(),
         Tok::StarEq => "`*=`".into(),

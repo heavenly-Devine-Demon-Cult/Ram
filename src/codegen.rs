@@ -77,7 +77,7 @@ fn ctype_field_kind(t: CType) -> FieldKind {
         CType::Float => FieldKind::Float,
         CType::Bool => FieldKind::Bool,
         CType::Str => FieldKind::Str,
-        _ => unreachable!("enum payloads are scalar"),
+        _ => FieldKind::NonScalar,
     }
 }
 
@@ -249,11 +249,14 @@ impl CType {
 }
 
 /// Convert an AST type into a backend type. `structs` only needs to contain the
-/// declared struct names (its value type is irrelevant).
-fn to_ctype<K, E>(
+/// declared struct names (its value type is irrelevant). Built-in `Option<T>`
+/// and `Result<T, E>` are registered as concrete enum instances in `enums` on
+/// demand, so their logical name (for example `Result<Int, Str>`) is also the
+/// key used by typedefs, helpers and diagnostics.
+fn to_ctype<K>(
     t: &Type,
     structs: &HashMap<String, K>,
-    enums: &HashMap<String, E>,
+    enums: &mut HashMap<String, EnumInfo>,
 ) -> Result<CType, String> {
     match t {
         Type::Int => Ok(CType::Int),
@@ -290,27 +293,61 @@ fn to_ctype<K, E>(
                 Err(format!("unknown struct type `{}`", name))
             }
         }
-    }
-}
-
-/// Source-level type name for diagnostics.
-fn ast_type_name(t: &Type) -> String {
-    match t {
-        Type::Int => "Int".to_string(),
-        Type::Float => "Float".to_string(),
-        Type::Bool => "Bool".to_string(),
-        Type::Str => "Str".to_string(),
-        Type::Unit => "Unit".to_string(),
-        Type::Array(inner) => format!("[{}]", ast_type_name(inner)),
-        Type::Tuple(elems) => {
-            let parts: Vec<String> = elems.iter().map(ast_type_name).collect();
-            if elems.len() == 1 {
-                format!("({},)", parts[0])
-            } else {
-                format!("({})", parts.join(", "))
+        Type::Param(name) => Err(format!(
+            "unresolved generic type parameter `{}` (generic structs and enums are not supported yet)",
+            name
+        )),
+        Type::Option(inner) => {
+            let it = to_ctype(inner, structs, enums)?;
+            if it == CType::Unit {
+                return Err("Option<Unit> is not supported (Unit cannot be stored in an enum)".to_string());
             }
+            let name = t.display();
+            if !enums.contains_key(&name) {
+                enums.insert(
+                    name.clone(),
+                    EnumInfo {
+                        variants: vec![
+                            VariantInfo {
+                                name: "Some".to_string(),
+                                fields: vec![it],
+                            },
+                            VariantInfo {
+                                name: "None".to_string(),
+                                fields: vec![],
+                            },
+                        ],
+                    },
+                );
+            }
+            Ok(enum_tag(&name))
         }
-        Type::Struct(n) => n.clone(),
+        Type::Result(ok, err) => {
+            let okt = to_ctype(ok, structs, enums)?;
+            let errt = to_ctype(err, structs, enums)?;
+            if okt == CType::Unit || errt == CType::Unit {
+                return Err("Result payload types cannot be Unit".to_string());
+            }
+            let name = t.display();
+            if !enums.contains_key(&name) {
+                enums.insert(
+                    name.clone(),
+                    EnumInfo {
+                        variants: vec![
+                            VariantInfo {
+                                name: "Ok".to_string(),
+                                fields: vec![okt],
+                            },
+                            VariantInfo {
+                                name: "Err".to_string(),
+                                fields: vec![errt],
+                            },
+                        ],
+                    },
+                );
+            }
+            Ok(enum_tag(&name))
+        }
     }
 }
 
@@ -1404,19 +1441,64 @@ fn load_from(ty: CType, arr_expr: &str, idx_expr: &str) -> String {
 }
 
 pub fn generate(prog: &[Stmt]) -> Result<String, String> {
-    // ---- collect and validate top-level enum definitions ----
+    // ---- collect top-level enum and struct names first ----
     let mut raw_enums: HashMap<String, &EnumDef> = HashMap::new();
     for s in prog {
         if let Stmt::EnumDef(ed) = s {
+            if ed.name == "Option" || ed.name == "Result" {
+                return Err(format!(
+                    "{}: `{}` is reserved for the built-in enum",
+                    ed.line, ed.name
+                ));
+            }
             if raw_enums.insert(ed.name.clone(), ed).is_some() {
                 return Err(format!("{}: duplicate enum `{}`", ed.line, ed.name));
             }
         }
     }
-    let mut enums: HashMap<String, EnumInfo> = HashMap::new();
-    let mut enum_order: Vec<String> = raw_enums.keys().cloned().collect();
-    enum_order.sort();
-    for name in &enum_order {
+    let mut raw: HashMap<String, &StructDef> = HashMap::new();
+    for s in prog {
+        if let Stmt::StructDef(sd) = s {
+            if sd.name == "Option" || sd.name == "Result" {
+                return Err(format!(
+                    "{}: `{}` is reserved for the built-in type",
+                    sd.line, sd.name
+                ));
+            }
+            if raw.insert(sd.name.clone(), sd).is_some() {
+                return Err(format!("{}: duplicate struct `{}`", sd.line, sd.name));
+            }
+        }
+    }
+    for (name, ed) in &raw_enums {
+        if raw.contains_key(name) {
+            return Err(format!(
+                "{}: `{}` is defined as both a struct and an enum",
+                ed.line, name
+            ));
+        }
+    }
+
+    let mut known: HashMap<String, ()> = HashMap::new();
+    for name in raw.keys() {
+        known.insert(name.clone(), ());
+    }
+    let mut enum_registry: HashMap<String, EnumInfo> = raw_enums
+        .keys()
+        .map(|n| {
+            (
+                n.clone(),
+                EnumInfo {
+                    variants: Vec::new(),
+                },
+            )
+        })
+        .collect();
+
+    // ---- validate user enums and convert their payload types ----
+    let mut enum_names: Vec<String> = raw_enums.keys().cloned().collect();
+    enum_names.sort();
+    for name in &enum_names {
         let ed = raw_enums[name];
         if ed.variants.is_empty() {
             return Err(format!(
@@ -1435,21 +1517,15 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
             }
             let mut fields = Vec::new();
             for fty in &v.fields {
-                let ct = match fty {
-                    Type::Int => CType::Int,
-                    Type::Float => CType::Float,
-                    Type::Bool => CType::Bool,
-                    Type::Str => CType::Str,
-                    other => {
-                        return Err(format!(
-                            "{}: enum `{}`, variant `{}`: payload fields must be Int, Float, Bool or Str, found {}",
-                            v.line,
-                            name,
-                            v.name,
-                            ast_type_name(other)
-                        ))
-                    }
-                };
+                if matches!(fty, Type::Unit) {
+                    return Err(format!(
+                        "{}: enum `{}`, variant `{}`: payload field cannot have type Unit",
+                        v.line, name, v.name
+                    ));
+                }
+                let ct = to_ctype(fty, &known, &mut enum_registry).map_err(|e| {
+                    format!("{}: enum `{}`, variant `{}`: {}", v.line, name, v.name, e)
+                })?;
                 fields.push(ct);
             }
             variants.push(VariantInfo {
@@ -1457,33 +1533,15 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
                 fields,
             });
         }
-        enums.insert(name.clone(), EnumInfo { variants });
+        enum_registry.insert(name.clone(), EnumInfo { variants });
     }
 
-    // ---- collect and validate top-level struct definitions ----
-    let mut raw: HashMap<String, &StructDef> = HashMap::new();
-    for s in prog {
-        if let Stmt::StructDef(sd) = s {
-            if raw.insert(sd.name.clone(), sd).is_some() {
-                return Err(format!("{}: duplicate struct `{}`", sd.line, sd.name));
-            }
-        }
-    }
-    for (name, ed) in &raw_enums {
-        if raw.contains_key(name) {
-            return Err(format!(
-                "{}: `{}` is defined as both a struct and an enum",
-                ed.line, name
-            ));
-        }
-    }
-    let mut known: HashMap<String, ()> = HashMap::new();
-    for name in raw.keys() {
-        known.insert(name.clone(), ());
-    }
-    let known_enums: HashMap<String, ()> = enums.keys().map(|k| (k.clone(), ())).collect();
+    // ---- validate structs and convert their field types ----
     let mut structs: HashMap<String, StructInfo> = HashMap::new();
-    for (name, sd) in &raw {
+    let mut snames: Vec<String> = raw.keys().cloned().collect();
+    snames.sort();
+    for name in &snames {
+        let sd = raw[name];
         if sd.fields.is_empty() {
             return Err(format!(
                 "{}: struct `{}` must have at least one field",
@@ -1505,7 +1563,7 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
                     sd.line, fname, name
                 ));
             }
-            let ct = to_ctype(fty, &known, &known_enums)
+            let ct = to_ctype(fty, &known, &mut enum_registry)
                 .map_err(|e| format!("{}: struct `{}`, field `{}`: {}", sd.line, name, fname, e))?;
             fields.push((fname.clone(), ct));
         }
@@ -1541,20 +1599,36 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
     }
     let mut struct_order: Vec<String> = Vec::new();
     let mut state: HashMap<String, u8> = HashMap::new();
-    let mut snames: Vec<String> = structs.keys().cloned().collect();
-    snames.sort();
     for n in &snames {
         visit_struct(n, &structs, &mut state, &mut struct_order)?;
     }
 
     // ---- collect function signatures ----
+    // Generic functions are kept as AST templates and monomorphized on demand.
     let mut fns: HashMap<String, FnInfo> = HashMap::new();
+    let mut generic_fns: HashMap<String, FnDef> = HashMap::new();
+    let mut seen_fns: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in prog {
         if let Stmt::Fn(f) = s {
+            if !seen_fns.insert(f.name.clone()) {
+                return Err(format!("{}: duplicate function `{}`", f.line, f.name));
+            }
+            if !f.type_params.is_empty() {
+                for p in &f.params {
+                    if p.ty.is_none() {
+                        return Err(format!(
+                            "{}: parameter `{}` of generic function `{}` needs a type annotation",
+                            f.line, p.name, f.name
+                        ));
+                    }
+                }
+                generic_fns.insert(f.name.clone(), f.clone());
+                continue;
+            }
             let mut params = Vec::new();
             for p in &f.params {
                 let ty = match &p.ty {
-                    Some(t) => to_ctype(t, &structs, &enums)?,
+                    Some(t) => to_ctype(t, &known, &mut enum_registry)?,
                     None => {
                         return Err(format!(
                             "{}: parameter `{}` of function `{}` needs a type annotation in compiled mode (e.g. `{}: Int` or `{}: purnanka`)",
@@ -1565,20 +1639,20 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
                 params.push((p.name.clone(), ty));
             }
             let ret = match &f.ret {
-                Some(t) => to_ctype(t, &structs, &enums)?,
+                Some(t) => to_ctype(t, &known, &mut enum_registry)?,
                 None => CType::Unit,
             };
-            if fns.insert(f.name.clone(), FnInfo { params, ret }).is_some() {
-                return Err(format!("{}: duplicate function `{}`", f.line, f.name));
-            }
+            fns.insert(f.name.clone(), FnInfo { params, ret });
         }
     }
     let mut cg = Cg {
         fns,
+        generic_fns,
+        pending_instances: Vec::new(),
+        generated_instances: std::collections::HashSet::new(),
         structs,
         struct_order,
-        enums,
-        enum_order,
+        enums: enum_registry,
         scopes: Vec::new(),
         loop_stack: Vec::new(),
         fn_ret: None,
@@ -1588,11 +1662,17 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
 }
 
 struct Cg {
+    /// Non-generic functions by source name, plus monomorphized generic
+    /// instances keyed by their unique C function key.
     fns: HashMap<String, FnInfo>,
+    generic_fns: HashMap<String, FnDef>,
+    /// Generic instances discovered during emission and emitted afterwards.
+    pending_instances: Vec<(String, FnDef)>,
+    generated_instances: std::collections::HashSet<String>,
     structs: HashMap<String, StructInfo>,
     struct_order: Vec<String>,
+    /// User enums plus concrete built-in `Option<T>` / `Result<T, E>` instances.
     enums: HashMap<String, EnumInfo>,
-    enum_order: Vec<String>,
     scopes: Vec<HashMap<String, Var>>,
     loop_stack: Vec<LoopCtx>,
     fn_ret: Option<CType>,
@@ -1644,7 +1724,7 @@ fn stmt_has_return(s: &Stmt) -> bool {
 
 fn expr_has_return(e: &Expr) -> bool {
     match e {
-        Expr::Unary { expr, .. } => expr_has_return(expr),
+        Expr::Try { expr, .. } | Expr::Unary { expr, .. } => expr_has_return(expr),
         Expr::Binary { lhs, rhs, .. } => expr_has_return(lhs) || expr_has_return(rhs),
         Expr::Call { args, .. } => args.iter().any(expr_has_return),
         Expr::Array(elems) | Expr::Tuple(elems) => elems.iter().any(expr_has_return),
@@ -1740,326 +1820,60 @@ fn c_escape(s: &str) -> String {
 
 impl Cg {
     fn gen_program(&mut self, prog: &[Stmt]) -> Result<String, String> {
+        // Emit all code first. While doing so, generic calls register concrete
+        // instances and inferred Option/Result constructors register enum
+        // instances, so helper/typedef emission afterwards sees every type.
+        let mut body = String::new();
+        for s in prog {
+            if let Stmt::Fn(f) = s {
+                if f.type_params.is_empty() {
+                    self.emit_fn(f, &mut body)?;
+                    body.push('\n');
+                }
+            }
+        }
+
+        // Top-level statements become `main`.
+        let mut main_buf = String::new();
+        line(&mut main_buf, 0, "int main(int argc, char** argv) {");
+        line(
+            &mut main_buf,
+            1,
+            "ram_gc_init((char*)__builtin_frame_address(0) + 64);",
+        );
+        line(&mut main_buf, 1, "ram_argc = argc;");
+        line(&mut main_buf, 1, "ram_argv = argv;");
+        self.scopes.push(HashMap::new());
+        self.loop_stack.clear();
+        self.fn_ret = None;
+        for s in prog {
+            if !matches!(s, Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_)) {
+                self.emit_stmt(s, &mut main_buf, 1)?;
+            }
+        }
+        self.scopes.pop();
+        line(&mut main_buf, 1, "return 0;");
+        line(&mut main_buf, 0, "}");
+
+        // Emit generic instances, including instances discovered by other
+        // instances or by top-level code.
+        let mut idx = 0;
+        while idx < self.pending_instances.len() {
+            let (key, f) = self.pending_instances[idx].clone();
+            idx += 1;
+            self.emit_fn_instance(&f, &key, &mut body)?;
+            body.push('\n');
+        }
+
         let mut out = String::new();
         out.push_str(HEADER);
+        self.emit_enum_typedefs(&mut out);
+        self.emit_struct_typedefs(&mut out);
+        self.emit_enum_helper_defs(&mut out)?;
+        self.emit_struct_helper_defs(&mut out)?;
 
-        // ---- enum typedefs and print helpers ----
-        if !self.enum_order.is_empty() {
-            out.push_str("/* ---- enums ---- */\n");
-            for name in self.enum_order.clone() {
-                let info = self.enums.get(&name).unwrap().clone();
-                let max_arity = info
-                    .variants
-                    .iter()
-                    .map(|v| v.fields.len())
-                    .max()
-                    .unwrap_or(0);
-                let mut body = String::from("    int64_t tag;\n");
-                for i in 0..max_arity {
-                    body.push_str(&format!("    uint64_t p{};\n", i));
-                }
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "typedef struct {{\n{}}} {};",
-                        body,
-                        enum_tag(&name).c_name()
-                    ),
-                );
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "static void {}({} v) {{",
-                        enum_print_fn(&name),
-                        enum_tag(&name).c_name()
-                    ),
-                );
-                line(&mut out, 1, "switch (v.tag) {");
-                for (tag, v) in info.variants.iter().enumerate() {
-                    line(&mut out, 2, &format!("case {}:", tag));
-                    if v.fields.is_empty() {
-                        line(
-                            &mut out,
-                            3,
-                            &format!(
-                                "printf(\"%s\", {}); break;",
-                                c_escape(&format!("{}.{}", name, v.name))
-                            ),
-                        );
-                    } else {
-                        line(
-                            &mut out,
-                            3,
-                            &format!(
-                                "printf(\"%s\", {});",
-                                c_escape(&format!("{}.{}(", name, v.name))
-                            ),
-                        );
-                        for (i, ft) in v.fields.iter().enumerate() {
-                            if i > 0 {
-                                line(&mut out, 3, "printf(\", \");");
-                            }
-                            let slot = format!("v.p{}", i);
-                            match ft {
-                                CType::Int => line(
-                                    &mut out,
-                                    3,
-                                    &format!("printf(\"%lld\", (long long)(int64_t)({}));", slot),
-                                ),
-                                CType::Float => line(
-                                    &mut out,
-                                    3,
-                                    &format!("printf(\"%.15g\", ram_u2f({}));", slot),
-                                ),
-                                CType::Bool => line(
-                                    &mut out,
-                                    3,
-                                    &format!("printf(\"%s\", ({}) ? \"true\" : \"false\");", slot),
-                                ),
-                                CType::Str => line(
-                                    &mut out,
-                                    3,
-                                    &format!("printf(\"%s\", (const char*)(uintptr_t)({}));", slot),
-                                ),
-                                _ => unreachable!("enum payloads are scalar"),
-                            }
-                        }
-                        line(&mut out, 3, "printf(\")\"); break;");
-                    }
-                }
-                line(&mut out, 1, "}");
-                line(&mut out, 0, "}");
-
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "static bool {}({} a, {} b) {{",
-                        enum_eq_fn(&name),
-                        enum_tag(&name).c_name(),
-                        enum_tag(&name).c_name()
-                    ),
-                );
-                line(&mut out, 1, "if (a.tag != b.tag) return false;");
-                line(&mut out, 1, "switch (a.tag) {");
-                for (tag, v) in info.variants.iter().enumerate() {
-                    line(&mut out, 2, &format!("case {}:", tag));
-                    if v.fields.is_empty() {
-                        line(&mut out, 3, "return true;");
-                    } else {
-                        let mut expr = String::from("return ");
-                        for (i, ft) in v.fields.iter().enumerate() {
-                            if i > 0 {
-                                expr.push_str(" && ");
-                            }
-                            let lhs = decode_u64(*ft, &format!("a.p{}", i));
-                            let rhs = decode_u64(*ft, &format!("b.p{}", i));
-                            if *ft == CType::Str {
-                                expr.push_str(&format!("(strcmp({}, {}) == 0)", lhs, rhs));
-                            } else {
-                                expr.push_str(&format!("({} == {})", lhs, rhs));
-                            }
-                        }
-                        expr.push(';');
-                        line(&mut out, 3, &expr);
-                    }
-                }
-                line(&mut out, 1, "}");
-                line(&mut out, 1, "return false;");
-                line(&mut out, 0, "}");
-
-                line(
-                    &mut out,
-                    0,
-                    &format!("static void {}(RamArr* a) {{", enum_arr_print_fn(&name)),
-                );
-                line(&mut out, 1, "printf(\"[\");");
-                line(&mut out, 1, "for (int64_t i = 0; i < a->len; i++) {");
-                line(&mut out, 2, "if (i) printf(\", \");");
-                let etag = enum_tag(&name).c_name();
-                line(
-                    &mut out,
-                    2,
-                    &format!("{} v = *(({}*)(uintptr_t)a->data[i]);", etag, etag),
-                );
-                line(&mut out, 2, &format!("{}(v);", enum_print_fn(&name)));
-                line(&mut out, 1, "}");
-                line(&mut out, 1, "printf(\"]\");");
-                line(&mut out, 0, "}");
-
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "static int64_t {}(RamArr* a, {} v) {{",
-                        enum_arr_index_fn(&name),
-                        etag
-                    ),
-                );
-                line(&mut out, 1, "for (int64_t i = 0; i < a->len; i++) {");
-                line(
-                    &mut out,
-                    2,
-                    &format!("{} x = *(({}*)(uintptr_t)a->data[i]);", etag, etag),
-                );
-                line(
-                    &mut out,
-                    2,
-                    &format!("if ({}(x, v)) return i;", enum_eq_fn(&name)),
-                );
-                line(&mut out, 1, "}");
-                line(&mut out, 1, "return -1;");
-                line(&mut out, 0, "}");
-            }
-            out.push('\n');
-        }
-
-        // ---- struct typedefs and print helpers (dependency order) ----
-        if !self.struct_order.is_empty() {
-            out.push_str("/* ---- structs ---- */\n");
-            for name in self.struct_order.clone() {
-                let info = self.structs.get(&name).unwrap().clone();
-                let mut body = String::new();
-                for (fname, ft) in &info.fields {
-                    body.push_str(&format!("    {} f_{};\n", ft.c_name(), mangle(fname)));
-                }
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "typedef struct {{\n{}}} {};",
-                        body,
-                        struct_tag(&name).c_name()
-                    ),
-                );
-            }
-            out.push('\n');
-            // Print helper prototypes (structs may print nested structs and
-            // arrays of structs, and vice versa).
-            for name in &self.struct_order {
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "static void {}({} v);",
-                        struct_print_fn(name),
-                        struct_tag(name).c_name()
-                    ),
-                );
-                line(
-                    &mut out,
-                    0,
-                    &format!("static void ram_print_arr_s_{}(RamArr* a);", mangle(name)),
-                );
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "static bool {}({} a, {} b);",
-                        struct_eq_fn(name),
-                        struct_tag(name).c_name(),
-                        struct_tag(name).c_name()
-                    ),
-                );
-            }
-            out.push('\n');
-            for name in self.struct_order.clone() {
-                let info = self.structs.get(&name).unwrap().clone();
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "static void {}({} v) {{",
-                        struct_print_fn(&name),
-                        struct_tag(&name).c_name()
-                    ),
-                );
-                line(
-                    &mut out,
-                    1,
-                    &format!("printf(\"%s\", {});", c_escape(&name)),
-                );
-                line(&mut out, 1, "printf(\" { \");");
-                for (i, (fname, ft)) in info.fields.iter().enumerate() {
-                    if i > 0 {
-                        line(&mut out, 1, "printf(\", \");");
-                    }
-                    line(
-                        &mut out,
-                        1,
-                        &format!("printf(\"%s\", {});", c_escape(&format!("{}: ", fname))),
-                    );
-                    let fe = c_field("v", fname);
-                    let pc = self.print_code(*ft, &fe);
-                    line(&mut out, 1, &pc);
-                }
-                line(&mut out, 1, "printf(\" }\");");
-                line(&mut out, 0, "}");
-                out.push('\n');
-            }
-            // Array-of-struct print helpers.
-            for name in self.struct_order.clone() {
-                let tag = struct_tag(&name).c_name();
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "static void ram_print_arr_s_{}(RamArr* a) {{",
-                        mangle(&name)
-                    ),
-                );
-                line(&mut out, 1, "printf(\"[\");");
-                line(&mut out, 1, "for (int64_t i = 0; i < a->len; i++) {");
-                line(&mut out, 2, "if (i) printf(\", \");");
-                line(
-                    &mut out,
-                    2,
-                    &format!(
-                        "{}(*({}*)(uintptr_t)a->data[i]);",
-                        struct_print_fn(&name),
-                        tag
-                    ),
-                );
-                line(&mut out, 1, "}");
-                line(&mut out, 1, "printf(\"]\");");
-                line(&mut out, 0, "}");
-                out.push('\n');
-            }
-            // Struct equality helpers (deep equality for fields, including
-            // nested structs, enums and arrays).
-            for name in self.struct_order.clone() {
-                let info = self.structs.get(&name).unwrap().clone();
-                let tag = struct_tag(&name).c_name();
-                line(
-                    &mut out,
-                    0,
-                    &format!(
-                        "static bool {}({} a, {} b) {{",
-                        struct_eq_fn(&name),
-                        tag,
-                        tag
-                    ),
-                );
-                let mut conds: Vec<String> = Vec::new();
-                for (fname, ft) in &info.fields {
-                    let a = c_field("a", fname);
-                    let b = c_field("b", fname);
-                    conds.push(self.eq_code(*ft, &a, &b));
-                }
-                let cond = if conds.is_empty() {
-                    "true".to_string()
-                } else {
-                    conds.join(" && ")
-                };
-                line(&mut out, 1, &format!("return {};", cond));
-                line(&mut out, 0, "}");
-                out.push('\n');
-            }
-        }
-
-        // Forward declarations so functions can call each other in any order.
+        // Forward declarations so functions (and generic instances) can call
+        // each other in any order.
         let mut names: Vec<String> = self.fns.keys().cloned().collect();
         names.sort();
         for name in &names {
@@ -2076,47 +1890,327 @@ impl Cg {
             );
         }
         out.push('\n');
-
-        // Function definitions.
-        for s in prog {
-            if let Stmt::Fn(f) = s {
-                self.emit_fn(f, &mut out)?;
-                out.push('\n');
-            }
-        }
-
-        // Top-level statements become `main`.
-        line(&mut out, 0, "int main(int argc, char** argv) {");
-        line(
-            &mut out,
-            1,
-            "ram_gc_init((char*)__builtin_frame_address(0) + 64);",
-        );
-        line(&mut out, 1, "ram_argc = argc;");
-        line(&mut out, 1, "ram_argv = argv;");
-        self.scopes.push(HashMap::new());
-        self.loop_stack.clear();
-        self.fn_ret = None;
-        for s in prog {
-            if !matches!(s, Stmt::Fn(_) | Stmt::StructDef(_) | Stmt::EnumDef(_)) {
-                self.emit_stmt(s, &mut out, 1)?;
-            }
-        }
-        self.scopes.pop();
-        line(&mut out, 1, "return 0;");
-        line(&mut out, 0, "}");
+        out.push_str(&body);
+        out.push_str(&main_buf);
         Ok(out)
     }
 
+    fn enum_names_sorted(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.enums.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    fn emit_enum_typedefs(&self, out: &mut String) {
+        let names = self.enum_names_sorted();
+        if names.is_empty() {
+            return;
+        }
+        out.push_str("/* ---- enums ---- */\n");
+        for name in &names {
+            let info = &self.enums[name];
+            let max_arity = info
+                .variants
+                .iter()
+                .map(|v| v.fields.len())
+                .max()
+                .unwrap_or(0);
+            let mut body = String::from("    int64_t tag;\n");
+            for i in 0..max_arity {
+                body.push_str(&format!("    uint64_t p{};\n", i));
+            }
+            let tag = enum_tag(name).c_name();
+            line(out, 0, &format!("typedef struct {{\n{}}} {};", body, tag));
+            line(
+                out,
+                0,
+                &format!("static void {}({} v);", enum_print_fn(name), tag),
+            );
+            line(
+                out,
+                0,
+                &format!("static bool {}({} a, {} b);", enum_eq_fn(name), tag, tag),
+            );
+            line(
+                out,
+                0,
+                &format!("static void {}(RamArr* a);", enum_arr_print_fn(name)),
+            );
+            line(
+                out,
+                0,
+                &format!(
+                    "static int64_t {}(RamArr* a, {} v);",
+                    enum_arr_index_fn(name),
+                    tag
+                ),
+            );
+        }
+        out.push('\n');
+    }
+
+    fn emit_enum_helper_defs(&mut self, out: &mut String) -> Result<(), String> {
+        let names = self.enum_names_sorted();
+        for name in &names {
+            let info = self.enums[name].clone();
+            let tag = enum_tag(name).c_name();
+            let eprint = enum_print_fn(name);
+            line(out, 0, &format!("static void {}({} v) {{", eprint, tag));
+            line(out, 1, "switch (v.tag) {");
+            for (idx, v) in info.variants.iter().enumerate() {
+                line(out, 2, &format!("case {}:", idx));
+                if v.fields.is_empty() {
+                    line(
+                        out,
+                        3,
+                        &format!(
+                            "printf(\"%s\", {}); break;",
+                            c_escape(&format!("{}.{}", enum_base_name(name), v.name))
+                        ),
+                    );
+                } else {
+                    line(
+                        out,
+                        3,
+                        &format!(
+                            "printf(\"%s\", {});",
+                            c_escape(&format!("{}.{}(", enum_base_name(name), v.name))
+                        ),
+                    );
+                    for (i, ft) in v.fields.iter().enumerate() {
+                        if i > 0 {
+                            line(out, 3, "printf(\", \");");
+                        }
+                        let slot = format!("v.p{}", i);
+                        let decoded = decode_u64(*ft, &slot);
+                        let pc = self.print_code(*ft, &decoded);
+                        line(out, 3, &pc);
+                    }
+                    line(out, 3, "printf(\")\"); break;");
+                }
+            }
+            line(out, 1, "}");
+            line(out, 0, "}");
+
+            let eqf = enum_eq_fn(name);
+            line(
+                out,
+                0,
+                &format!("static bool {}({} a, {} b) {{", eqf, tag, tag),
+            );
+            line(out, 1, "if (a.tag != b.tag) return false;");
+            line(out, 1, "switch (a.tag) {");
+            for (idx, v) in info.variants.iter().enumerate() {
+                line(out, 2, &format!("case {}:", idx));
+                if v.fields.is_empty() {
+                    line(out, 3, "return true;");
+                } else {
+                    let mut conds = Vec::new();
+                    for (i, ft) in v.fields.iter().enumerate() {
+                        let lhs = decode_u64(*ft, &format!("a.p{}", i));
+                        let rhs = decode_u64(*ft, &format!("b.p{}", i));
+                        conds.push(self.eq_code(*ft, &lhs, &rhs));
+                    }
+                    line(out, 3, &format!("return {};", conds.join(" && ")));
+                }
+            }
+            line(out, 1, "}");
+            line(out, 1, "return false;");
+            line(out, 0, "}");
+
+            line(
+                out,
+                0,
+                &format!("static void {}(RamArr* a) {{", enum_arr_print_fn(name)),
+            );
+            line(out, 1, "printf(\"[\");");
+            line(out, 1, "for (int64_t i = 0; i < a->len; i++) {");
+            line(out, 2, "if (i) printf(\", \");");
+            line(
+                out,
+                2,
+                &format!("{} v = *(({}*)(uintptr_t)a->data[i]);", tag, tag),
+            );
+            line(out, 2, &format!("{}(v);", eprint));
+            line(out, 1, "}");
+            line(out, 1, "printf(\"]\");");
+            line(out, 0, "}");
+
+            let eidx = enum_arr_index_fn(name);
+            line(
+                out,
+                0,
+                &format!("static int64_t {}(RamArr* a, {} v) {{", eidx, tag),
+            );
+            line(out, 1, "for (int64_t i = 0; i < a->len; i++) {");
+            line(
+                out,
+                2,
+                &format!("{} x = *(({}*)(uintptr_t)a->data[i]);", tag, tag),
+            );
+            line(out, 2, &format!("if ({}(x, v)) return i;", eqf));
+            line(out, 1, "}");
+            line(out, 1, "return -1;");
+            line(out, 0, "}");
+        }
+        out.push('\n');
+        Ok(())
+    }
+
+    fn emit_struct_typedefs(&self, out: &mut String) {
+        if self.struct_order.is_empty() {
+            return;
+        }
+        out.push_str("/* ---- structs ---- */\n");
+        for name in &self.struct_order {
+            let info = &self.structs[name];
+            let mut body = String::new();
+            for (fname, ft) in &info.fields {
+                body.push_str(&format!("    {} f_{};\n", ft.c_name(), mangle(fname)));
+            }
+            line(
+                out,
+                0,
+                &format!(
+                    "typedef struct {{\n{}}} {};",
+                    body,
+                    struct_tag(name).c_name()
+                ),
+            );
+        }
+        out.push('\n');
+        for name in &self.struct_order {
+            let tag = struct_tag(name).c_name();
+            line(
+                out,
+                0,
+                &format!("static void {}({} v);", struct_print_fn(name), tag),
+            );
+            line(
+                out,
+                0,
+                &format!("static void ram_print_arr_s_{}(RamArr* a);", mangle(name)),
+            );
+            line(
+                out,
+                0,
+                &format!("static bool {}({} a, {} b);", struct_eq_fn(name), tag, tag),
+            );
+        }
+        out.push('\n');
+    }
+
+    fn emit_struct_helper_defs(&mut self, out: &mut String) -> Result<(), String> {
+        for name in self.struct_order.clone() {
+            let info = self.structs.get(&name).unwrap().clone();
+            line(
+                out,
+                0,
+                &format!(
+                    "static void {}({} v) {{",
+                    struct_print_fn(&name),
+                    struct_tag(&name).c_name()
+                ),
+            );
+            line(out, 1, &format!("printf(\"%s\", {});", c_escape(&name)));
+            line(out, 1, "printf(\" { \");");
+            for (i, (fname, ft)) in info.fields.iter().enumerate() {
+                if i > 0 {
+                    line(out, 1, "printf(\", \");");
+                }
+                line(
+                    out,
+                    1,
+                    &format!("printf(\"%s\", {});", c_escape(&format!("{}: ", fname))),
+                );
+                let fe = c_field("v", fname);
+                let pc = self.print_code(*ft, &fe);
+                line(out, 1, &pc);
+            }
+            line(out, 1, "printf(\" }\");");
+            line(out, 0, "}");
+            out.push('\n');
+        }
+        for name in self.struct_order.clone() {
+            let tag = struct_tag(&name).c_name();
+            line(
+                out,
+                0,
+                &format!(
+                    "static void ram_print_arr_s_{}(RamArr* a) {{",
+                    mangle(&name)
+                ),
+            );
+            line(out, 1, "printf(\"[\");");
+            line(out, 1, "for (int64_t i = 0; i < a->len; i++) {");
+            line(out, 2, "if (i) printf(\", \");");
+            line(
+                out,
+                2,
+                &format!(
+                    "{}(*({}*)(uintptr_t)a->data[i]);",
+                    struct_print_fn(&name),
+                    tag
+                ),
+            );
+            line(out, 1, "}");
+            line(out, 1, "printf(\"]\");");
+            line(out, 0, "}");
+            out.push('\n');
+        }
+        for name in self.struct_order.clone() {
+            let info = self.structs.get(&name).unwrap().clone();
+            let tag = struct_tag(&name).c_name();
+            line(
+                out,
+                0,
+                &format!(
+                    "static bool {}({} a, {} b) {{",
+                    struct_eq_fn(&name),
+                    tag,
+                    tag
+                ),
+            );
+            let mut conds: Vec<String> = Vec::new();
+            for (fname, ft) in &info.fields {
+                let a = c_field("a", fname);
+                let b = c_field("b", fname);
+                conds.push(self.eq_code(*ft, &a, &b));
+            }
+            let cond = if conds.is_empty() {
+                "true".to_string()
+            } else {
+                conds.join(" && ")
+            };
+            line(out, 1, &format!("return {};", cond));
+            line(out, 0, "}");
+            out.push('\n');
+        }
+        Ok(())
+    }
+
+    fn ctype_of(&mut self, t: &Type) -> Result<CType, String> {
+        to_ctype(t, &self.structs, &mut self.enums)
+    }
+
     fn emit_fn(&mut self, f: &FnDef, buf: &mut String) -> Result<(), String> {
-        let info = self.fns.get(&f.name).unwrap().clone();
+        let key = f.name.clone();
+        self.emit_fn_with_key(f, &key, buf)
+    }
+
+    fn emit_fn_instance(&mut self, f: &FnDef, key: &str, buf: &mut String) -> Result<(), String> {
+        self.emit_fn_with_key(f, key, buf)
+    }
+
+    fn emit_fn_with_key(&mut self, f: &FnDef, key: &str, buf: &mut String) -> Result<(), String> {
+        let info = self.fns.get(key).unwrap().clone();
         line(
             buf,
             0,
             &format!(
                 "static {} {}({}) {{",
                 info.ret.c_name(),
-                c_fn(&f.name),
+                c_fn(key),
                 params_sig(&info)
             ),
         );
@@ -2157,7 +2251,7 @@ impl Cg {
                         self.emit_stmt(&body[i], buf, 1)?;
                         tail_handled = !returns_inside;
                     } else {
-                        let (code, ty) = self.emit_expr(expr)?;
+                        let (code, ty) = self.emit_expr_expected(expr, Some(ret))?;
                         if ty != ret {
                             return Err(format!(
                                 "function returns {} but its tail expression has type {}",
@@ -2348,7 +2442,7 @@ impl Cg {
                     if elems.is_empty() {
                         let ct = match ty {
                             Some(t) => {
-                                let ct = to_ctype(t, &self.structs, &self.enums)?;
+                                let ct = self.ctype_of(t)?;
                                 if ct.elem().is_none() {
                                     return Err(format!(
                                         "{}: `{}` is annotated as {}, which cannot be initialised with an array literal",
@@ -2382,10 +2476,13 @@ impl Cg {
                         return Ok(());
                     }
                 }
-                let (code, vt) = self.emit_expr(value)?;
-                let final_ty = match ty {
-                    Some(t) => {
-                        let ct = to_ctype(t, &self.structs, &self.enums)?;
+                let ann_ty = match ty {
+                    Some(t) => Some(self.ctype_of(t)?),
+                    None => None,
+                };
+                let (code, vt) = self.emit_expr_expected(value, ann_ty)?;
+                let final_ty = match ann_ty {
+                    Some(ct) => {
                         if ct != vt {
                             return Err(format!(
                                 "{}: `{}` is annotated as {} but the value has type {}",
@@ -2659,7 +2756,7 @@ impl Cg {
                 };
                 match opt {
                     Some(e) => {
-                        let (c, t) = self.emit_expr(e)?;
+                        let (c, t) = self.emit_expr_expected(e, Some(ret))?;
                         if ret == CType::Unit {
                             return Err(
                                 "cannot return a value from a function with no return type".into(),
@@ -2756,7 +2853,94 @@ impl Cg {
 
     // ---------------- expressions ----------------
 
+    /// Return the concrete built-in enum type for `Option<T>` / `Result<T, E>`
+    /// given already-converted payload types, registering its variant info.
+    fn builtin_enum_ct(&mut self, base: &str, args: &[CType]) -> CType {
+        let name = match (base, args) {
+            ("Option", [t]) => format!("Option<{}>", t.name()),
+            ("Result", [ok, err]) => format!("Result<{}, {}>", ok.name(), err.name()),
+            _ => unreachable!("invalid built-in enum type arguments"),
+        };
+        if !self.enums.contains_key(&name) {
+            let variants = match (base, args) {
+                ("Option", [t]) => vec![
+                    VariantInfo {
+                        name: "Some".into(),
+                        fields: vec![*t],
+                    },
+                    VariantInfo {
+                        name: "None".into(),
+                        fields: vec![],
+                    },
+                ],
+                ("Result", [ok, err]) => vec![
+                    VariantInfo {
+                        name: "Ok".into(),
+                        fields: vec![*ok],
+                    },
+                    VariantInfo {
+                        name: "Err".into(),
+                        fields: vec![*err],
+                    },
+                ],
+                _ => unreachable!(),
+            };
+            self.enums.insert(name.clone(), EnumInfo { variants });
+        }
+        enum_tag(&name)
+    }
+
+    /// Recover an AST type from a backend type so generic parameters can be
+    /// inferred from argument values.
+    fn ctype_to_ast(&self, t: CType) -> Result<Type, String> {
+        Ok(match t {
+            CType::Int => Type::Int,
+            CType::Float => Type::Float,
+            CType::Bool => Type::Bool,
+            CType::Str => Type::Str,
+            CType::Unit => Type::Unit,
+            CType::Struct(n) => Type::Struct(n.to_string()),
+            CType::Enum(n) => {
+                if is_builtin_enum_instance(n) {
+                    let info = self.enums.get(n).ok_or_else(|| {
+                        format!("internal error: missing built-in enum info `{}`", n)
+                    })?;
+                    let base = enum_base_name(n);
+                    if base == "Option" {
+                        Type::Option(Box::new(self.ctype_to_ast(info.variants[0].fields[0])?))
+                    } else if base == "Result" {
+                        Type::Result(
+                            Box::new(self.ctype_to_ast(info.variants[0].fields[0])?),
+                            Box::new(self.ctype_to_ast(info.variants[1].fields[0])?),
+                        )
+                    } else {
+                        Type::Struct(n.to_string())
+                    }
+                } else {
+                    Type::Struct(n.to_string())
+                }
+            }
+            CType::Tuple(elems) => {
+                let mut out = Vec::new();
+                for e in elems {
+                    out.push(self.ctype_to_ast(*e)?);
+                }
+                Type::Tuple(out)
+            }
+            _ if t.is_array() => Type::Array(Box::new(self.ctype_to_ast(t.elem().unwrap())?)),
+            _ => return Err(format!("cannot map type {} back to source type", t.name())),
+        })
+    }
+
     fn emit_expr(&mut self, expr: &Expr) -> Result<(String, CType), String> {
+        self.emit_expr_expected(expr, None)
+    }
+
+    fn emit_expr_expected(
+        &mut self,
+        expr: &Expr,
+        expected: Option<CType>,
+    ) -> Result<(String, CType), String> {
         match expr {
             Expr::Int(v) => Ok((format!("INT64_C({})", v), CType::Int)),
             Expr::Float(v) => {
@@ -2778,9 +2962,9 @@ impl Cg {
                     );
                 }
                 let mut codes: Vec<(String, CType)> = Vec::with_capacity(elems.len());
-                let mut elem_ty: Option<CType> = None;
+                let mut elem_ty: Option<CType> = expected.and_then(|t| t.elem());
                 for e in elems {
-                    let (c, t) = self.emit_expr(e)?;
+                    let (c, t) = self.emit_expr_expected(e, elem_ty)?;
                     if t == CType::Unit {
                         return Err("array elements cannot be Unit".to_string());
                     }
@@ -2814,9 +2998,14 @@ impl Cg {
                 Ok((s, at))
             }
             Expr::Tuple(elems) => {
+                let expected_elems: Option<&'static [CType]> = match expected {
+                    Some(CType::Tuple(ts)) if ts.len() == elems.len() => Some(ts),
+                    _ => None,
+                };
                 let mut codes: Vec<(String, CType)> = Vec::with_capacity(elems.len());
-                for e in elems {
-                    let (c, t) = self.emit_expr(e)?;
+                for (i, e) in elems.iter().enumerate() {
+                    let exp = expected_elems.and_then(|ts| ts.get(i).copied());
+                    let (c, t) = self.emit_expr_expected(e, exp)?;
                     if t == CType::Unit {
                         return Err("tuple elements cannot be Unit".to_string());
                     }
@@ -2913,13 +3102,13 @@ impl Cg {
                 let mut decls = String::new();
                 let mut vals: Vec<(String, String)> = Vec::new();
                 for (fname, fexpr) in fields {
-                    let (code, vt) = self.emit_expr(fexpr)?;
                     let dt = info
                         .fields
                         .iter()
                         .find(|(n, _)| n == fname)
                         .map(|(_, t)| *t)
                         .unwrap();
+                    let (code, vt) = self.emit_expr_expected(fexpr, Some(dt))?;
                     if vt != dt {
                         return Err(format!(
                             "{}: field `{}` of struct `{}` expects {}, found {}",
@@ -2949,10 +3138,157 @@ impl Cg {
             }
             Expr::EnumInit {
                 enum_name,
+                type_args,
                 variant,
                 args,
                 line: line_no,
             } => {
+                if enum_name == "Option" || enum_name == "Result" {
+                    // Resolve concrete type arguments either from explicit
+                    // `Option<Int>.None` / `Result<Int, Str>.Ok(1)` syntax, from
+                    // the expected type, or (for `Option.Some(1)`) the payload.
+                    let explicit: Option<Vec<CType>> = if type_args.is_empty() {
+                        None
+                    } else {
+                        let mut v = Vec::new();
+                        for t in type_args {
+                            v.push(self.ctype_of(t)?);
+                        }
+                        Some(v)
+                    };
+                    let mut concrete: Option<Vec<CType>> = explicit.clone();
+                    if concrete.is_none() {
+                        if let Some(CType::Enum(n)) = expected {
+                            if enum_base_name(n) == enum_name {
+                                let info = self.enums.get(n).cloned().ok_or_else(|| {
+                                    format!("{}: unknown built-in enum `{}`", line_no, n)
+                                })?;
+                                if enum_name == "Option" {
+                                    concrete = Some(vec![info.variants[0].fields[0]]);
+                                } else {
+                                    concrete = Some(vec![
+                                        info.variants[0].fields[0],
+                                        info.variants[1].fields[0],
+                                    ]);
+                                }
+                            }
+                        }
+                    }
+                    if concrete.is_none() && enum_name == "Option" && variant == "Some" {
+                        // Evaluate the payload once to infer T; expected payload
+                        // type is not known before that.
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "{}: variant `Option.Some` expects 1 value, got {}",
+                                line_no,
+                                args.len()
+                            ));
+                        }
+                        let (code, vt) = self.emit_expr(&args[0])?;
+                        if vt == CType::Unit {
+                            return Err(format!("{}: Option.Some cannot hold Unit", line_no));
+                        }
+                        let etag = self.builtin_enum_ct("Option", &[vt]);
+                        let tmp = self.fresh("en");
+                        return Ok((
+                            format!(
+                                "({{ {} {} = {{0}}; {}.tag = 0; {}.p0 = {}; {}; }})",
+                                etag.c_name(),
+                                tmp,
+                                tmp,
+                                tmp,
+                                store_u64(vt, &code),
+                                tmp
+                            ),
+                            etag,
+                        ));
+                    }
+                    let concrete = match concrete {
+                        Some(c) => c,
+                        None => {
+                            if enum_name == "Option" {
+                                return Err(format!(
+                                    "{}: cannot infer the type of `Option.{}`; write `Option<Int>.{}` (for example `Option<Int>.None`) or add a type annotation",
+                                    line_no, variant, variant
+                                ));
+                            }
+                            return Err(format!(
+                                "{}: cannot infer the type of `Result.{}`; write `Result<T, E>.{}` (for example `Result<Int, Str>.Ok(1)`) or add a type annotation",
+                                line_no, variant, variant
+                            ));
+                        }
+                    };
+                    if enum_name == "Option" && concrete.len() != 1 {
+                        return Err(format!(
+                            "{}: `Option` expects 1 type argument, got {}",
+                            line_no,
+                            concrete.len()
+                        ));
+                    }
+                    if enum_name == "Result" && concrete.len() != 2 {
+                        return Err(format!(
+                            "{}: `Result` expects 2 type arguments, got {}",
+                            line_no,
+                            concrete.len()
+                        ));
+                    }
+                    let (fields, tag): (Vec<CType>, usize) =
+                        match (enum_name.as_str(), variant.as_str()) {
+                            ("Option", "Some") => (vec![concrete[0]], 0),
+                            ("Option", "None") => (vec![], 1),
+                            ("Result", "Ok") => (vec![concrete[0]], 0),
+                            ("Result", "Err") => (vec![concrete[1]], 1),
+                            _ => {
+                                return Err(format!(
+                                    "{}: enum `{}` has no variant `{}`",
+                                    line_no, enum_name, variant
+                                ))
+                            }
+                        };
+                    if args.len() != fields.len() {
+                        return Err(format!(
+                            "{}: variant `{}.{}` expects {} value(s), got {}",
+                            line_no,
+                            enum_name,
+                            variant,
+                            fields.len(),
+                            args.len()
+                        ));
+                    }
+                    let etag = self.builtin_enum_ct(enum_name, &concrete);
+                    let tmp = self.fresh("en");
+                    let mut code = format!(
+                        "({{ {} {} = {{0}}; {}.tag = {}; ",
+                        etag.c_name(),
+                        tmp,
+                        tmp,
+                        tag
+                    );
+                    for (i, a) in args.iter().enumerate() {
+                        let ft = fields[i];
+                        let (ac, vt) = self.emit_expr_expected(a, Some(ft))?;
+                        if vt != ft {
+                            return Err(format!(
+                                "{}: value for `{}.{}` field {} expects {}, found {}",
+                                line_no,
+                                enum_name,
+                                variant,
+                                i + 1,
+                                ft.name(),
+                                vt.name()
+                            ));
+                        }
+                        code.push_str(&format!("{}.p{} = {}; ", tmp, i, store_u64(ft, &ac)));
+                    }
+                    code.push_str(&format!("{}; }})", tmp));
+                    return Ok((code, etag));
+                }
+                if !type_args.is_empty() {
+                    return Err(format!(
+                        "{}: enum `{}` does not take type arguments",
+                        line_no, enum_name
+                    ));
+                }
                 let info = self
                     .enums
                     .get(enum_name.as_str())
@@ -2989,8 +3325,8 @@ impl Cg {
                     tag
                 );
                 for (i, a) in args.iter().enumerate() {
-                    let (code, vt) = self.emit_expr(a)?;
                     let ft = vinfo.fields[i];
+                    let (code, vt) = self.emit_expr_expected(a, Some(ft))?;
                     if vt != ft {
                         return Err(format!(
                             "{}: value for `{}.{}` field {} expects {}, found {}",
@@ -3036,7 +3372,7 @@ impl Cg {
                         fields: v.fields.iter().map(|t| ctype_field_kind(*t)).collect(),
                     })
                     .collect();
-                check_match(&ename, &shapes, arms, *line_no)?;
+                check_match(enum_base_name(&ename), &shapes, arms, *line_no)?;
                 let mtmp = self.fresh("m");
                 let mut compiled: Vec<(String, String, String, String, CType)> = Vec::new();
                 let mut result_ty: Option<CType> = None;
@@ -3052,7 +3388,8 @@ impl Cg {
                             ..
                         } => {
                             if let Some(q) = enum_name {
-                                if q != &ename {
+                                let base = enum_base_name(&ename);
+                                if q != &ename && q != base {
                                     self.scopes.pop();
                                     return Err(format!(
                                         "{}: pattern enum `{}` does not match value of enum `{}`",
@@ -3252,7 +3589,7 @@ impl Cg {
                             return Err(e);
                         }
                     };
-                    let body_res = self.emit_expr(&arm.body);
+                    let body_res = self.emit_expr_expected(&arm.body, expected);
                     self.scopes.pop();
                     let (bc, bt) = body_res?;
                     match result_ty {
@@ -3313,6 +3650,44 @@ impl Cg {
                 field,
                 line: line_no,
             } => {
+                // `Option.None`: built-in unit variant, resolved from context.
+                if let Expr::Ident { name, .. } = target.as_ref() {
+                    if name == "Option" || name == "Result" {
+                        if name != "Option" || field != "None" {
+                            return Err(format!(
+                                "{}: `{}.{}` is not a unit variant; write its payload arguments, e.g. `{}.{}(...)`, and give explicit type arguments when needed",
+                                line_no, name, field, name, field
+                            ));
+                        }
+                        let resolved = match expected {
+                            Some(CType::Enum(n)) if enum_base_name(n) == "Option" => {
+                                self.enums.get(n).map(|_| n)
+                            }
+                            _ => None,
+                        };
+                        let ename = match resolved {
+                            Some(n) => n.to_string(),
+                            None => {
+                                return Err(format!(
+                                    "{}: cannot infer the type of `Option.None`; write `Option<Int>.None` (for example) or add a type annotation",
+                                    line_no
+                                ))
+                            }
+                        };
+                        let etag = enum_tag(&ename);
+                        let tmp = self.fresh("en");
+                        return Ok((
+                            format!(
+                                "({{ {} {} = {{0}}; {}.tag = 1; {}; }})",
+                                etag.c_name(),
+                                tmp,
+                                tmp,
+                                tmp
+                            ),
+                            etag,
+                        ));
+                    }
+                }
                 // `Color.Red`: a unit enum variant when the target names an enum.
                 if let Expr::Ident { name, line: iline } = target.as_ref() {
                     if let Some(info) = self.enums.get(name.as_str()).cloned() {
@@ -3574,7 +3949,7 @@ impl Cg {
                 name,
                 args,
                 line: line_no,
-            } => self.emit_call(name, args, *line_no),
+            } => self.emit_call(name, args, *line_no, expected),
             Expr::Index {
                 target,
                 index,
@@ -3800,6 +4175,73 @@ impl Cg {
                     }
                 }
             }
+            Expr::Try {
+                expr,
+                line: line_no,
+            } => {
+                let ret = match self.fn_ret {
+                    Some(r) => r,
+                    None => {
+                        return Err(format!(
+                            "{}: `?` can only be used inside a function returning Option or Result",
+                            line_no
+                        ))
+                    }
+                };
+                let (inner, it) = self.emit_expr_expected(expr, Some(ret))?;
+                if it != ret {
+                    return Err(format!(
+                        "{}: `?` operand has type {}, but the function returns {}; they must match exactly",
+                        line_no,
+                        it.name(),
+                        ret.name()
+                    ));
+                }
+                let base = match ret {
+                    CType::Enum(n) => enum_base_name(n).to_string(),
+                    _ => return Err(format!(
+                        "{}: `?` can only be used in a function returning Option or Result, not {}",
+                        line_no,
+                        ret.name()
+                    )),
+                };
+                if base != "Option" && base != "Result" {
+                    return Err(format!(
+                        "{}: `?` can only be used in a function returning Option or Result, not {}",
+                        line_no,
+                        ret.name()
+                    ));
+                }
+                let ename = match ret {
+                    CType::Enum(n) => n.to_string(),
+                    _ => unreachable!(),
+                };
+                let info = self
+                    .enums
+                    .get(&ename)
+                    .cloned()
+                    .ok_or_else(|| format!("{}: unknown built-in enum `{}`", line_no, ename))?;
+                let ok_fields = info.variants[0].fields.clone();
+                let payload = if ok_fields.is_empty() {
+                    CType::Unit
+                } else {
+                    ok_fields[0]
+                };
+                let tmp = self.fresh("tryv");
+                let decoded = decode_u64(payload, &format!("{}.p0", tmp));
+                Ok((
+                    format!(
+                        "({{ {} {} = {}; if ({}.tag != 0) return {}; {}; }})",
+                        ret.c_name(),
+                        tmp,
+                        inner,
+                        tmp,
+                        tmp,
+                        decoded
+                    ),
+                    payload,
+                ))
+            }
             Expr::If {
                 cond,
                 then_body,
@@ -3809,10 +4251,10 @@ impl Cg {
                 if ct != CType::Bool {
                     return Err(format!("`if` condition must be Bool, found {}", ct.name()));
                 }
-                let (then_code, then_ty) = self.emit_block_expr(then_body)?;
+                let (then_code, then_ty) = self.emit_block_expr_expected(then_body, expected)?;
                 match else_branch {
                     Some(eb) => {
-                        let (else_code, else_ty) = self.emit_expr(eb)?;
+                        let (else_code, else_ty) = self.emit_expr_expected(eb, expected)?;
                         if then_ty != else_ty {
                             return Err(format!(
                                 "`if` branches have different types: {} and {}",
@@ -3852,11 +4294,15 @@ impl Cg {
                     )),
                 }
             }
-            Expr::Block(stmts) => self.emit_block_expr(stmts),
+            Expr::Block(stmts) => self.emit_block_expr_expected(stmts, expected),
         }
     }
 
-    fn emit_block_expr(&mut self, stmts: &[Stmt]) -> Result<(String, CType), String> {
+    fn emit_block_expr_expected(
+        &mut self,
+        stmts: &[Stmt],
+        expected: Option<CType>,
+    ) -> Result<(String, CType), String> {
         self.scopes.push(HashMap::new());
         let mut buf = String::new();
         let n = stmts.len();
@@ -3874,7 +4320,7 @@ impl Cg {
             i += 1;
         }
         let res = if let Some(t) = tail {
-            let (code, ty) = self.emit_expr(t)?;
+            let (code, ty) = self.emit_expr_expected(t, expected)?;
             let tmp = self.fresh("blk");
             Ok((
                 format!(
@@ -4114,7 +4560,11 @@ impl Cg {
         name: &str,
         args: &[Expr],
         line_no: usize,
+        _expected: Option<CType>,
     ) -> Result<(String, CType), String> {
+        if self.generic_fns.contains_key(name) {
+            return self.emit_generic_call(name, args, line_no);
+        }
         if !self.fns.contains_key(name) {
             if let Some(canon) = builtins::canonical(name) {
                 return self.emit_builtin(canon, args, line_no);
@@ -4134,13 +4584,14 @@ impl Cg {
             ));
         }
         let mut codes = Vec::new();
-        for (a, (_, pt)) in args.iter().zip(info.params.iter()) {
-            let (c, t) = self.emit_expr(a)?;
+        for (a, (pname, pt)) in args.iter().zip(info.params.iter()) {
+            let (c, t) = self.emit_expr_expected(a, Some(*pt))?;
             if t != *pt {
                 return Err(format!(
-                    "{}: argument of type {} passed to function `{}`, which expects {}",
+                    "{}: argument of type {} passed to parameter `{}` of function `{}`, which expects {}",
                     line_no,
                     t.name(),
+                    pname,
                     name,
                     pt.name()
                 ));
@@ -4148,6 +4599,92 @@ impl Cg {
             codes.push(c);
         }
         Ok((format!("{}({})", c_fn(name), codes.join(", ")), info.ret))
+    }
+
+    fn emit_generic_call(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        let f = match self.generic_fns.get(name) {
+            Some(f) => f.clone(),
+            None => {
+                return Err(format!(
+                    "{}: undefined generic function `{}`",
+                    line_no, name
+                ))
+            }
+        };
+        if args.len() != f.params.len() {
+            return Err(format!(
+                "{}: function `{}` expects {} argument(s), got {}",
+                line_no,
+                name,
+                f.params.len(),
+                args.len()
+            ));
+        }
+        let mut codes = Vec::new();
+        let mut ctypes = Vec::new();
+        for a in args {
+            let (c, t) = self.emit_expr(a)?;
+            codes.push(c);
+            ctypes.push(t);
+        }
+        let mut map: HashMap<String, Type> = HashMap::new();
+        for (p, ct) in f.params.iter().zip(ctypes.iter()) {
+            let pt =
+                p.ty.as_ref()
+                    .expect("generic parameter annotation validated");
+            let at = self.ctype_to_ast(*ct)?;
+            unify_type(pt, &at, &mut map).map_err(|e| {
+                format!(
+                    "{}: argument of type {} passed to parameter `{}` of function `{}`: {}",
+                    line_no,
+                    ct.name(),
+                    p.name,
+                    name,
+                    e
+                )
+            })?;
+        }
+        let missing: Vec<String> = f
+            .type_params
+            .iter()
+            .filter(|tp| !map.contains_key(*tp))
+            .map(|tp| format!("`{}`", tp))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "{}: cannot infer type parameter(s) {} for function `{}`; use a parameter whose type mentions them",
+                line_no,
+                missing.join(", "),
+                name
+            ));
+        }
+        let suffix: Vec<String> = f.type_params.iter().map(|tp| map[tp].display()).collect();
+        let key = format!("{}#{}", name, suffix.join("_"));
+        if !self.generated_instances.contains(&key) {
+            let concrete = subst_fn_def(&f, &map);
+            let mut params = Vec::new();
+            for p in &concrete.params {
+                let t = match &p.ty {
+                    Some(t) => self.ctype_of(t)?,
+                    None => unreachable!(),
+                };
+                params.push((p.name.clone(), t));
+            }
+            let ret = match &concrete.ret {
+                Some(t) => self.ctype_of(t)?,
+                None => CType::Unit,
+            };
+            self.generated_instances.insert(key.clone());
+            self.fns.insert(key.clone(), FnInfo { params, ret });
+            self.pending_instances.push((key.clone(), concrete));
+        }
+        let ret = self.fns[&key].ret;
+        Ok((format!("{}({})", c_fn(&key), codes.join(", ")), ret))
     }
 
     /// Resolve the first argument of `push`/`pop` to a mutable array variable.

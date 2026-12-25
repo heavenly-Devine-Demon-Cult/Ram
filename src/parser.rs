@@ -4,7 +4,11 @@ use crate::ast::*;
 use crate::token::{describe, Tok, Token};
 
 pub fn parse(toks: Vec<Token>) -> Result<Vec<Stmt>, String> {
-    let mut p = Parser { toks, pos: 0 };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        type_params: Vec::new(),
+    };
     let mut stmts = Vec::new();
     while !p.at_eof() {
         stmts.push(p.parse_stmt()?);
@@ -15,6 +19,8 @@ pub fn parse(toks: Vec<Token>) -> Result<Vec<Stmt>, String> {
 struct Parser {
     toks: Vec<Token>,
     pos: usize,
+    /// Type parameters in scope while parsing a generic function signature/body.
+    type_params: Vec<String>,
 }
 
 impl Parser {
@@ -145,6 +151,57 @@ impl Parser {
             return Ok(Type::Tuple(elems));
         }
         let t = self.peek().clone();
+        if let Tok::Ident(name) = &t.kind {
+            if name == "Option" || name == "Result" {
+                self.advance();
+                if !self.eat(&Tok::Lt) {
+                    return Err(format!(
+                        "{}:{}: `{}` needs type arguments, e.g. `{}<...>`",
+                        t.line, t.col, name, name
+                    ));
+                }
+                let mut args = Vec::new();
+                if self.is(&Tok::Gt) {
+                    return self.err(&format!("`{}` needs at least one type argument", name));
+                }
+                loop {
+                    args.push(self.parse_type()?);
+                    if self.eat(&Tok::Comma) {
+                        continue;
+                    }
+                    break;
+                }
+                self.expect(&Tok::Gt, "`>`")?;
+                let want = if name == "Option" { 1 } else { 2 };
+                if args.len() != want {
+                    return Err(format!(
+                        "{}:{}: `{}` expects {} type argument(s), got {}",
+                        t.line,
+                        t.col,
+                        name,
+                        want,
+                        args.len()
+                    ));
+                }
+                if name == "Option" {
+                    return Ok(Type::Option(Box::new(args.remove(0))));
+                }
+                let err_ty = args.pop().unwrap();
+                let ok_ty = args.pop().unwrap();
+                return Ok(Type::Result(Box::new(ok_ty), Box::new(err_ty)));
+            }
+            if self.type_params.iter().any(|p| p == name) {
+                let name = name.clone();
+                self.advance();
+                return Ok(Type::Param(name));
+            }
+            if matches!(self.toks.get(self.pos + 1).map(|x| &x.kind), Some(Tok::Lt)) {
+                return Err(format!(
+                    "{}:{}: generic `{}` types are not supported yet; only built-in `Option<T>` / `Result<T, E>` and generic functions are",
+                    t.line, t.col, name
+                ));
+            }
+        }
         let ty = match t.kind {
             Tok::TyInt => Type::Int,
             Tok::TyFloat => Type::Float,
@@ -154,7 +211,7 @@ impl Parser {
             Tok::Ident(name) => Type::Struct(name),
             _ => {
                 return Err(format!(
-                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name or [T] / purnanka, dashamsha, tarka, vakya, shunya), found {}",
+                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name, Option<T>, Result<T, E> or [T] / purnanka, dashamsha, tarka, vakya, shunya), found {}",
                     t.line,
                     t.col,
                     describe(&t.kind)
@@ -293,37 +350,61 @@ impl Parser {
 
     fn parse_fn_def(&mut self, line: usize) -> Result<FnDef, String> {
         let name = self.expect_ident("function name")?;
-        self.expect(&Tok::LParen, "`(`")?;
-        let mut params = Vec::new();
-        if !self.is(&Tok::RParen) {
+        let mut type_params = Vec::new();
+        if self.eat(&Tok::Lt) {
+            if self.is(&Tok::Gt) {
+                return self.err("generic function needs at least one type parameter");
+            }
             loop {
-                let pname = self.expect_ident("parameter name")?;
-                let ty = if self.eat(&Tok::Colon) {
-                    Some(self.parse_type()?)
-                } else {
-                    None
-                };
-                params.push(Param { name: pname, ty });
+                let p = self.expect_ident("type parameter name")?;
+                if type_params.contains(&p) {
+                    return self.err(&format!("duplicate type parameter `{}`", p));
+                }
+                type_params.push(p);
                 if self.eat(&Tok::Comma) {
                     continue;
                 }
                 break;
             }
+            self.expect(&Tok::Gt, "`>`")?;
         }
-        self.expect(&Tok::RParen, "`)`")?;
-        let ret = if self.eat(&Tok::Arrow) {
-            Some(self.parse_type()?)
-        } else {
-            None
-        };
-        let body = self.parse_block()?;
-        Ok(FnDef {
-            name,
-            params,
-            ret,
-            body,
-            line,
-        })
+        let saved_type_params = std::mem::replace(&mut self.type_params, type_params.clone());
+        let parsed = (|| -> Result<FnDef, String> {
+            self.expect(&Tok::LParen, "`(`")?;
+            let mut params = Vec::new();
+            if !self.is(&Tok::RParen) {
+                loop {
+                    let pname = self.expect_ident("parameter name")?;
+                    let ty = if self.eat(&Tok::Colon) {
+                        Some(self.parse_type()?)
+                    } else {
+                        None
+                    };
+                    params.push(Param { name: pname, ty });
+                    if self.eat(&Tok::Comma) {
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect(&Tok::RParen, "`)`")?;
+            let ret = if self.eat(&Tok::Arrow) {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            let body = self.parse_block()?;
+            Ok(FnDef {
+                name,
+                type_params,
+                params,
+                ret,
+                body,
+                line,
+            })
+        })();
+        self.type_params = saved_type_params;
+        parsed
     }
 
     fn parse_struct_def(&mut self, line: usize) -> Result<StructDef, String> {
@@ -761,6 +842,7 @@ impl Parser {
                             self.expect(&Tok::RParen, "`)`")?;
                             expr = Expr::EnumInit {
                                 enum_name,
+                                type_args: Vec::new(),
                                 variant: field,
                                 args,
                                 line: iline.max(fline).max(t.line),
@@ -771,6 +853,12 @@ impl Parser {
                     }
                     _ => return self.err("unexpected `(` after expression"),
                 }
+            } else if let Tok::Question = self.peek().kind {
+                let t = self.advance();
+                expr = Expr::Try {
+                    expr: Box::new(expr),
+                    line: t.line,
+                };
             } else {
                 break;
             }
@@ -815,6 +903,56 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.advance();
+                // `Option<Int>.None`, `Result<Int, Str>.Ok(1)`: explicit type
+                // arguments on a built-in enum constructor.
+                if (name == "Option" || name == "Result") && matches!(self.peek().kind, Tok::Lt) {
+                    let lt = self.advance();
+                    let mut type_args = Vec::new();
+                    if self.is(&Tok::Gt) {
+                        return self.err(&format!("`{}` needs type arguments", name));
+                    }
+                    loop {
+                        type_args.push(self.parse_type()?);
+                        if self.eat(&Tok::Comma) {
+                            continue;
+                        }
+                        break;
+                    }
+                    self.expect(&Tok::Gt, "`>`")?;
+                    let want = if name == "Option" { 1 } else { 2 };
+                    if type_args.len() != want {
+                        return Err(format!(
+                            "{}:{}: `{}` expects {} type argument(s), got {}",
+                            lt.line,
+                            lt.col,
+                            name,
+                            want,
+                            type_args.len()
+                        ));
+                    }
+                    self.expect(&Tok::Dot, "`.` before a variant name")?;
+                    let variant = self.expect_ident("variant name")?;
+                    let mut args = Vec::new();
+                    if self.eat(&Tok::LParen) {
+                        if !self.is(&Tok::RParen) {
+                            loop {
+                                args.push(self.parse_expr()?);
+                                if self.eat(&Tok::Comma) {
+                                    continue;
+                                }
+                                break;
+                            }
+                        }
+                        self.expect(&Tok::RParen, "`)`")?;
+                    }
+                    return Ok(Expr::EnumInit {
+                        enum_name: name,
+                        type_args,
+                        variant,
+                        args,
+                        line: t.line,
+                    });
+                }
                 if self.eat(&Tok::LParen) {
                     let mut args = Vec::new();
                     if !self.is(&Tok::RParen) {

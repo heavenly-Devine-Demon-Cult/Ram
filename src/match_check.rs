@@ -10,6 +10,8 @@ pub enum FieldKind {
     Float,
     Bool,
     Str,
+    /// A struct, enum, array, tuple or another non-scalar payload type.
+    NonScalar,
 }
 
 impl FieldKind {
@@ -19,6 +21,7 @@ impl FieldKind {
             FieldKind::Float => "Float",
             FieldKind::Bool => "Bool",
             FieldKind::Str => "Str",
+            FieldKind::NonScalar => "a non-scalar type",
         }
     }
 }
@@ -88,7 +91,11 @@ fn validate_pattern(
             line,
         } => {
             if let Some(q) = qualifier {
-                if q != enum_name {
+                let base = match enum_name.find('<') {
+                    Some(i) => &enum_name[..i],
+                    None => enum_name,
+                };
+                if q != enum_name && q != base {
                     return Err(format!(
                         "{}: pattern enum `{}` does not match value of enum `{}`",
                         line, q, enum_name

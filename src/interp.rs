@@ -36,6 +36,8 @@ pub struct StructVal {
 #[derive(Clone, Debug)]
 pub struct EnumVal {
     pub name: String,
+    /// Type arguments for built-in `Option<T>` / `Result<T, E>`; empty for user enums.
+    pub type_args: Vec<Type>,
     pub variant: String,
     pub fields: Vec<Value>,
 }
@@ -104,7 +106,11 @@ impl Value {
             Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
             Value::Tuple(elems) => Type::Tuple(elems.iter().map(|v| v.type_of()).collect()),
             Value::Struct(s) => Type::Struct(s.name.clone()),
-            Value::Enum(e) => Type::Struct(e.name.clone()),
+            Value::Enum(e) => match (e.name.as_str(), e.type_args.as_slice()) {
+                ("Option", [t]) => Type::Option(Box::new(t.clone())),
+                ("Result", [ok, err]) => Type::Result(Box::new(ok.clone()), Box::new(err.clone())),
+                _ => Type::Struct(e.name.clone()),
+            },
         }
     }
 
@@ -129,7 +135,9 @@ pub fn type_name(t: &Type) -> String {
                 format!("({})", parts.join(", "))
             }
         }
-        Type::Struct(name) => name.clone(),
+        Type::Struct(name) | Type::Param(name) => name.clone(),
+        Type::Option(inner) => format!("Option<{}>", type_name(inner)),
+        Type::Result(ok, err) => format!("Result<{}, {}>", type_name(ok), type_name(err)),
     }
 }
 
@@ -239,6 +247,8 @@ pub struct Interp<'a> {
     enums: HashMap<String, &'a EnumDef>,
     scopes: Vec<Scope>,
     depth: usize,
+    /// Return types of active user-function calls, used for `?` and `return`.
+    ret_stack: Vec<Type>,
     /// Command-line arguments after the program name (`args()` / `yukti()`).
     cli_args: Vec<String>,
 }
@@ -254,12 +264,26 @@ fn validate_structs(
         match t {
             Type::Struct(n) if !enums.contains_key(n) => out.push(n.clone()),
             Type::Array(inner) => collect_deps(inner, enums, out),
+            Type::Option(inner) => collect_deps(inner, enums, out),
+            Type::Result(ok, err) => {
+                collect_deps(ok, enums, out);
+                collect_deps(err, enums, out);
+            }
             Type::Tuple(elems) => {
                 for inner in elems {
                     collect_deps(inner, enums, out);
                 }
             }
             _ => {}
+        }
+    }
+    fn has_unit(t: &Type) -> bool {
+        match t {
+            Type::Unit => true,
+            Type::Array(i) | Type::Option(i) => has_unit(i),
+            Type::Result(a, b) => has_unit(a) || has_unit(b),
+            Type::Tuple(elems) => elems.iter().any(has_unit),
+            _ => false,
         }
     }
     fn visit(
@@ -312,9 +336,9 @@ fn validate_structs(
                     sd.line, fname, sd.name
                 ));
             }
-            if matches!(fty, Type::Unit) {
+            if has_unit(fty) {
                 return Err(format!(
-                    "{}: field `{}` of struct `{}` cannot have type Unit",
+                    "{}: field `{}` of struct `{}` cannot contain Unit",
                     sd.line, fname, sd.name
                 ));
             }
@@ -326,7 +350,53 @@ fn validate_structs(
 
 /// Validates enum declarations: at least one variant, unique variant names,
 /// and scalar payload fields only (Int, Float, Bool, Str).
-fn validate_enums(enums: &HashMap<String, &EnumDef>) -> Result<(), String> {
+fn validate_enums(
+    structs: &HashMap<String, &StructDef>,
+    enums: &HashMap<String, &EnumDef>,
+) -> Result<(), String> {
+    fn check_type(
+        t: &Type,
+        structs: &HashMap<String, &StructDef>,
+        enums: &HashMap<String, &EnumDef>,
+    ) -> Result<(), String> {
+        match t {
+            Type::Int | Type::Float | Type::Bool | Type::Str => Ok(()),
+            Type::Unit => Err("payload field cannot have type Unit".to_string()),
+            Type::Param(p) => Err(format!(
+                "unknown type `{}` (generic enums are not supported yet)",
+                p
+            )),
+            Type::Struct(n) => {
+                if structs.contains_key(n) || enums.contains_key(n) {
+                    Ok(())
+                } else {
+                    Err(format!("unknown type `{}`", n))
+                }
+            }
+            Type::Array(inner) | Type::Option(inner) => {
+                if matches!(inner.as_ref(), Type::Unit) {
+                    return Err("Option/array payload cannot contain Unit".to_string());
+                }
+                check_type(inner, structs, enums)
+            }
+            Type::Result(a, b) => {
+                if matches!(a.as_ref(), Type::Unit) || matches!(b.as_ref(), Type::Unit) {
+                    return Err("Result payload types cannot be Unit".to_string());
+                }
+                check_type(a, structs, enums)?;
+                check_type(b, structs, enums)
+            }
+            Type::Tuple(elems) => {
+                for e in elems {
+                    if matches!(e, Type::Unit) {
+                        return Err("tuple payload cannot contain Unit".to_string());
+                    }
+                    check_type(e, structs, enums)?;
+                }
+                Ok(())
+            }
+        }
+    }
     let mut names: Vec<&EnumDef> = enums.values().copied().collect();
     names.sort_by(|a, b| a.name.cmp(&b.name));
     for ed in names {
@@ -345,19 +415,202 @@ fn validate_enums(enums: &HashMap<String, &EnumDef>) -> Result<(), String> {
                 ));
             }
             for fty in &v.fields {
-                if !matches!(fty, Type::Int | Type::Float | Type::Bool | Type::Str) {
-                    return Err(format!(
-                        "{}: enum `{}`, variant `{}`: payload fields must be Int, Float, Bool or Str, found {}",
-                        v.line,
-                        ed.name,
-                        v.name,
-                        type_name(fty)
-                    ));
-                }
+                check_type(fty, structs, enums).map_err(|e| {
+                    format!(
+                        "{}: enum `{}`, variant `{}`: {}",
+                        v.line, ed.name, v.name, e
+                    )
+                })?;
             }
         }
     }
     Ok(())
+}
+
+/// Variant shapes for user enums and for built-in Option/Result instances.
+fn enum_variants_for(
+    enums: &HashMap<String, &EnumDef>,
+    name: &str,
+    args: &[Type],
+) -> Option<Vec<(String, Vec<Type>)>> {
+    match (name, args) {
+        ("Option", [t]) => Some(vec![
+            ("Some".to_string(), vec![t.clone()]),
+            ("None".to_string(), vec![]),
+        ]),
+        ("Result", [ok, err]) => Some(vec![
+            ("Ok".to_string(), vec![ok.clone()]),
+            ("Err".to_string(), vec![err.clone()]),
+        ]),
+        _ => enums.get(name).map(|ed| {
+            ed.variants
+                .iter()
+                .map(|v| (v.name.clone(), v.fields.clone()))
+                .collect()
+        }),
+    }
+}
+
+fn synthetic_enum_def(name: &str, args: &[Type]) -> Option<EnumDef> {
+    let vs = match (name, args) {
+        ("Option", [t]) => vec![
+            EnumVariant {
+                name: "Some".into(),
+                fields: vec![t.clone()],
+                line: 0,
+            },
+            EnumVariant {
+                name: "None".into(),
+                fields: vec![],
+                line: 0,
+            },
+        ],
+        ("Result", [ok, err]) => vec![
+            EnumVariant {
+                name: "Ok".into(),
+                fields: vec![ok.clone()],
+                line: 0,
+            },
+            EnumVariant {
+                name: "Err".into(),
+                fields: vec![err.clone()],
+                line: 0,
+            },
+        ],
+        _ => return None,
+    };
+    Some(EnumDef {
+        name: name.to_string(),
+        variants: vs,
+        line: 0,
+    })
+}
+
+/// Validate a built-in enum variant and return its payload field types.
+fn builtin_variant_fields(
+    enum_name: &str,
+    variant: &str,
+    concrete: &[Type],
+    arg_count: usize,
+    line: usize,
+) -> Result<Vec<Type>, String> {
+    let (fields, good): (Vec<Type>, bool) = match (enum_name, variant, concrete) {
+        ("Option", "Some", [t]) => (vec![t.clone()], true),
+        ("Option", "None", [_]) => (vec![], true),
+        ("Result", "Ok", [ok, _]) => (vec![ok.clone()], true),
+        ("Result", "Err", [_, err]) => (vec![err.clone()], true),
+        ("Option", _, _) => {
+            return Err(format!(
+                "{}: `Option` has no variant `{}` (expected `Some` or `None`)",
+                line, variant
+            ))
+        }
+        ("Result", _, _) => {
+            return Err(format!(
+                "{}: `Result` has no variant `{}` (expected `Ok` or `Err`)",
+                line, variant
+            ))
+        }
+        _ => (vec![], false),
+    };
+    if !good {
+        return Err(format!("{}: invalid built-in enum type", line));
+    }
+    if fields.len() != arg_count {
+        return Err(format!(
+            "{}: variant `{}.{}` expects {} value(s), got {}",
+            line,
+            enum_name,
+            variant,
+            fields.len(),
+            arg_count
+        ));
+    }
+    Ok(fields)
+}
+
+/// Resolve the concrete type arguments and payload field types of a built-in
+/// `Option` / `Result` constructor. `args` are already evaluated.
+fn resolve_builtin_init(
+    enum_name: &str,
+    type_args: &[Type],
+    variant: &str,
+    args: &[Value],
+    expected: Option<&Type>,
+    line: usize,
+) -> Result<(Vec<Type>, Vec<Type>), String> {
+    match enum_name {
+        "Option" => {
+            let t = if let [t] = type_args {
+                t.clone()
+            } else if let Some(Type::Option(t)) = expected {
+                (**t).clone()
+            } else if variant == "Some" && args.len() == 1 {
+                args[0].type_of()
+            } else {
+                return Err(format!(
+                    "{}: cannot infer the type of `Option.{}`; write `Option<Int>.{}` (for example `Option<Int>.None`) or add a type annotation",
+                    line, variant, variant
+                ));
+            };
+            if matches!(t, Type::Unit) {
+                return Err(format!("{}: Option<Unit> is not supported", line));
+            }
+            let fields = match variant {
+                "Some" => vec![t.clone()],
+                "None" => vec![],
+                _ => {
+                    return Err(format!(
+                        "{}: `Option` has no variant `{}` (expected `Some` or `None`)",
+                        line, variant
+                    ))
+                }
+            };
+            if args.len() != fields.len() {
+                return Err(format!(
+                    "{}: variant `Option.{}` expects {} value(s), got {}",
+                    line,
+                    variant,
+                    fields.len(),
+                    args.len()
+                ));
+            }
+            Ok((vec![t], fields))
+        }
+        "Result" => {
+            let (ok, err) = if let [ok, err] = type_args {
+                (ok.clone(), err.clone())
+            } else if let Some(Type::Result(ok, err)) = expected {
+                ((**ok).clone(), (**err).clone())
+            } else {
+                return Err(format!(
+                    "{}: cannot infer the type of `Result.{}`; write `Result<T, E>.{}` (for example `Result<Int, Str>.Ok(1)`) or add a type annotation",
+                    line, variant, variant
+                ));
+            };
+            let fields = match variant {
+                "Ok" => vec![ok.clone()],
+                "Err" => vec![err.clone()],
+                _ => {
+                    return Err(format!(
+                        "{}: `Result` has no variant `{}` (expected `Ok` or `Err`)",
+                        line, variant
+                    ))
+                }
+            };
+            if args.len() != fields.len() {
+                return Err(format!(
+                    "{}: variant `Result.{}` expects {} value(s), got {}",
+                    line,
+                    variant,
+                    fields.len(),
+                    args.len()
+                ));
+            }
+            Ok((vec![ok, err], fields))
+        }
+        _ => unreachable!("not a built-in enum"),
+    }
 }
 
 /// Walks the whole program (including functions that are never called) and
@@ -438,7 +691,12 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
             Stmt::Let {
                 name, ty, value, ..
             } => {
-                self.validate_expr(value, env)?;
+                // An annotation gives the expected type for `Option.None` etc.
+                if ty.is_some() {
+                    self.validate_expr(value, env)?;
+                } else {
+                    self.validate_expr(value, env)?;
+                }
                 let bind_ty = ty.clone().or_else(|| self.infer_type(value, env));
                 if let Some(t) = bind_ty {
                     env.last_mut().unwrap().insert(name.clone(), t);
@@ -517,24 +775,27 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 Ok(())
             }
+            Expr::Try { expr, .. } => self.validate_expr(expr, env),
             Expr::Match {
                 scrutinee,
                 arms,
                 line,
             } => {
                 self.validate_expr(scrutinee, env)?;
-                let enum_name = match self.infer_type(scrutinee, env) {
-                    Some(Type::Struct(n)) if self.enums.contains_key(&n) => Some(n),
+                let enum_info: Option<(String, Vec<Type>)> = match self.infer_type(scrutinee, env) {
+                    Some(Type::Struct(n)) if self.enums.contains_key(&n) => Some((n, vec![])),
+                    Some(Type::Option(t)) => Some(("Option".to_string(), vec![*t])),
+                    Some(Type::Result(ok, err)) => Some(("Result".to_string(), vec![*ok, *err])),
                     _ => None,
                 };
-                if let Some(en) = &enum_name {
-                    let ed = self.enums[en];
-                    let shapes: Vec<VariantShape<'_>> = ed
-                        .variants
+                let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
+                if let Some((en, args)) = &enum_info {
+                    variants = enum_variants_for(self.enums, en, args).unwrap_or_default();
+                    let shapes: Vec<VariantShape<'_>> = variants
                         .iter()
-                        .map(|v| VariantShape {
-                            name: &v.name,
-                            fields: v.fields.iter().map(enum_field_kind).collect(),
+                        .map(|(n, fs)| VariantShape {
+                            name: n.as_str(),
+                            fields: fs.iter().map(enum_field_kind).collect(),
                         })
                         .collect();
                     check_match(en, &shapes, arms, *line)?;
@@ -542,18 +803,16 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 for arm in arms {
                     env.push(HashMap::new());
                     if let (
-                        Some(en),
+                        Some(_),
                         Pattern::Variant {
                             variant, fields, ..
                         },
-                    ) = (&enum_name, &arm.pattern)
+                    ) = (&enum_info, &arm.pattern)
                     {
-                        if let Some(vd) =
-                            self.enums[en].variants.iter().find(|v| &v.name == variant)
-                        {
+                        if let Some((_, vfields)) = variants.iter().find(|(n, _)| n == variant) {
                             for (i, fp) in fields.iter().enumerate() {
                                 if let (PayloadPattern::Binding(name), Some(fty)) =
-                                    (fp, vd.fields.get(i))
+                                    (fp, vfields.get(i))
                                 {
                                     env.last_mut().unwrap().insert(name.clone(), fty.clone());
                                 }
@@ -639,7 +898,35 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 Some(Type::Tuple(tys))
             }
             Expr::StructLit { name, .. } => Some(Type::Struct(name.clone())),
-            Expr::EnumInit { enum_name, .. } => Some(Type::Struct(enum_name.clone())),
+            Expr::EnumInit {
+                enum_name,
+                type_args,
+                args,
+                ..
+            } => {
+                if enum_name == "Option" || enum_name == "Result" {
+                    if !type_args.is_empty() {
+                        return match (enum_name.as_str(), type_args.as_slice()) {
+                            ("Option", [t]) => Some(Type::Option(Box::new(t.clone()))),
+                            ("Result", [ok, err]) => {
+                                Some(Type::Result(Box::new(ok.clone()), Box::new(err.clone())))
+                            }
+                            _ => None,
+                        };
+                    }
+                    if enum_name == "Option" && args.len() == 1 {
+                        let t = self.infer_type(&args[0], env)?;
+                        return Some(Type::Option(Box::new(t)));
+                    }
+                    return None;
+                }
+                Some(Type::Struct(enum_name.clone()))
+            }
+            Expr::Try { expr, .. } => match self.infer_type(expr, env)? {
+                Type::Option(inner) => Some(*inner),
+                Type::Result(ok, _) => Some(*ok),
+                _ => None,
+            },
             Expr::Match { arms, .. } => {
                 let mut result: Option<Type> = None;
                 for arm in arms {
@@ -697,7 +984,19 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     }
                 }
             },
-            Expr::Call { name, .. } => self.fns.get(name.as_str()).and_then(|f| f.ret.clone()),
+            Expr::Call { name, args, .. } => {
+                let f = self.fns.get(name.as_str())?;
+                if f.type_params.is_empty() {
+                    return f.ret.clone();
+                }
+                let mut map = HashMap::new();
+                for (p, a) in f.params.iter().zip(args.iter()) {
+                    let pt = p.ty.as_ref()?;
+                    let at = self.infer_type(a, env)?;
+                    unify_type(pt, &at, &mut map).ok()?;
+                }
+                f.ret.as_ref().map(|t| subst_type(t, &map))
+            }
             Expr::Index { target, .. } => match self.infer_type(target, env)? {
                 Type::Array(inner) => Some(*inner),
                 Type::Str => Some(Type::Str),
@@ -754,11 +1053,23 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
                 fns.insert(f.name.as_str(), f);
             }
             Stmt::StructDef(sd) => {
+                if sd.name == "Option" || sd.name == "Result" {
+                    return Err(format!(
+                        "{}: `{}` is reserved for the built-in type",
+                        sd.line, sd.name
+                    ));
+                }
                 if structs.insert(sd.name.clone(), sd).is_some() {
                     return Err(format!("{}: duplicate struct `{}`", sd.line, sd.name));
                 }
             }
             Stmt::EnumDef(ed) => {
+                if ed.name == "Option" || ed.name == "Result" {
+                    return Err(format!(
+                        "{}: `{}` is reserved for the built-in enum",
+                        ed.line, ed.name
+                    ));
+                }
                 if enums.insert(ed.name.clone(), ed).is_some() {
                     return Err(format!("{}: duplicate enum `{}`", ed.line, ed.name));
                 }
@@ -775,7 +1086,7 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
         }
     }
     validate_structs(&structs, &enums)?;
-    validate_enums(&enums)?;
+    validate_enums(&structs, &enums)?;
     validate_matches(prog, &fns, &structs, &enums)?;
     let mut it = Interp {
         fns,
@@ -783,6 +1094,7 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
         enums,
         scopes: vec![Scope::new()],
         depth: 0,
+        ret_stack: Vec::new(),
         cli_args: cli_args.to_vec(),
     };
     for s in prog {
@@ -883,10 +1195,10 @@ impl<'a> Interp<'a> {
                             }
                         }
                     } else {
-                        self.eval(value)?
+                        self.eval_expected(value, ty.as_ref())?
                     }
                 } else {
-                    self.eval(value)?
+                    self.eval_expected(value, ty.as_ref())?
                 };
                 if matches!(v, Value::Unit) {
                     return err(format!("{}: cannot bind `{}` to a Unit value", line, name));
@@ -1112,8 +1424,9 @@ impl<'a> Interp<'a> {
                 }
             }
             Stmt::Return(opt) => {
+                let expected = self.ret_stack.last().cloned();
                 let v = match opt {
-                    Some(e) => self.eval(e)?,
+                    Some(e) => self.eval_expected(e, expected.as_ref())?,
                     None => Value::Unit,
                 };
                 Err(EvalErr::Return(v))
@@ -1125,6 +1438,15 @@ impl<'a> Interp<'a> {
 
     /// Executes a block. Returns the value of its tail expression (or Unit).
     fn exec_block(&mut self, stmts: &[Stmt], new_scope: bool) -> EvalResult {
+        self.exec_block_expected(stmts, new_scope, None)
+    }
+
+    fn exec_block_expected(
+        &mut self,
+        stmts: &[Stmt],
+        new_scope: bool,
+        expected: Option<&Type>,
+    ) -> EvalResult {
         if new_scope {
             self.scopes.push(Scope::new());
         }
@@ -1134,7 +1456,7 @@ impl<'a> Interp<'a> {
         for (i, stmt) in stmts.iter().enumerate() {
             if i + 1 == n {
                 if let Stmt::Expr { expr, semi: false } = stmt {
-                    match self.eval(expr) {
+                    match self.eval_expected(expr, expected) {
                         Ok(v) => result = v,
                         Err(e) => outcome = Err(e),
                     }
@@ -1154,6 +1476,10 @@ impl<'a> Interp<'a> {
     }
 
     fn eval(&mut self, expr: &Expr) -> EvalResult {
+        self.eval_expected(expr, None)
+    }
+
+    fn eval_expected(&mut self, expr: &Expr, expected: Option<&Type>) -> EvalResult {
         match expr {
             Expr::Int(v) => Ok(Value::Int(*v)),
             Expr::Float(v) => Ok(Value::Float(*v)),
@@ -1164,9 +1490,12 @@ impl<'a> Interp<'a> {
                     return err("empty array literal needs a type annotation, e.g. `[Int]`");
                 }
                 let mut vals = Vec::with_capacity(elems.len());
-                let mut elem: Option<Type> = None;
+                let mut elem: Option<Type> = match expected {
+                    Some(Type::Array(inner)) => Some(inner.as_ref().clone()),
+                    _ => None,
+                };
                 for e in elems {
-                    let v = self.eval(e)?;
+                    let v = self.eval_expected(e, elem.as_ref())?;
                     let t = v.type_of();
                     match &elem {
                         None => {
@@ -1193,9 +1522,14 @@ impl<'a> Interp<'a> {
                 }))))
             }
             Expr::Tuple(elems) => {
+                let expected_elems: Option<Vec<Type>> = match expected {
+                    Some(Type::Tuple(ts)) if ts.len() == elems.len() => Some(ts.clone()),
+                    _ => None,
+                };
                 let mut vals = Vec::with_capacity(elems.len());
-                for e in elems {
-                    let v = self.eval(e)?;
+                for (i, e) in elems.iter().enumerate() {
+                    let v =
+                        self.eval_expected(e, expected_elems.as_ref().and_then(|ts| ts.get(i)))?;
                     if matches!(v, Value::Unit) {
                         return err("tuple elements cannot be Unit");
                     }
@@ -1233,10 +1567,12 @@ impl<'a> Interp<'a> {
                         ));
                     }
                 }
-                // Evaluate values in source order.
+                // Evaluate values in source order, using each declared field
+                // type as the expected type for `Option.None` / `Result.Ok`.
                 let mut given: Vec<(String, Value)> = Vec::new();
                 for (fname, fexpr) in fields {
-                    let v = self.eval(fexpr)?;
+                    let expected_fty = sd.fields.iter().find(|(n, _)| n == fname).map(|(_, t)| t);
+                    let v = self.eval_expected(fexpr, expected_fty)?;
                     given.push((fname.clone(), v));
                 }
                 // Store in definition order and check field types.
@@ -1267,10 +1603,89 @@ impl<'a> Interp<'a> {
             }
             Expr::EnumInit {
                 enum_name,
+                type_args,
                 variant,
                 args,
                 line,
             } => {
+                if enum_name == "Option" || enum_name == "Result" {
+                    // Resolve concrete type arguments from explicit syntax or
+                    // the expected type before evaluating payloads, so nested
+                    // `Option.None` values inherit the right type.
+                    let known: Option<Vec<Type>> = if !type_args.is_empty() {
+                        Some(type_args.clone())
+                    } else {
+                        match (enum_name.as_str(), expected) {
+                            ("Option", Some(Type::Option(t))) => Some(vec![(**t).clone()]),
+                            ("Result", Some(Type::Result(ok, err))) => {
+                                Some(vec![(**ok).clone(), (**err).clone()])
+                            }
+                            _ => None,
+                        }
+                    };
+                    let (concrete_args, fields, vals) = if let Some(concrete) = known {
+                        let fields = builtin_variant_fields(
+                            enum_name,
+                            variant,
+                            &concrete,
+                            args.len(),
+                            *line,
+                        )
+                        .map_err(EvalErr::Error)?;
+                        let mut vals = Vec::with_capacity(args.len());
+                        for (a, ft) in args.iter().zip(fields.iter()) {
+                            vals.push(self.eval_expected(a, Some(ft))?);
+                        }
+                        (concrete, fields, vals)
+                    } else if enum_name == "Option" && variant == "Some" && args.len() == 1 {
+                        let v = self.eval(&args[0])?;
+                        let t = v.type_of();
+                        if t == Type::Unit {
+                            return err(format!(
+                                "{}: value for `Option.Some` cannot be Unit",
+                                line
+                            ));
+                        }
+                        (vec![t.clone()], vec![t], vec![v])
+                    } else {
+                        if enum_name == "Option" {
+                            return err(format!(
+                                "{}: cannot infer the type of `Option.{}`; write `Option<Int>.{}` (for example `Option<Int>.None`) or add a type annotation",
+                                line, variant, variant
+                            ));
+                        }
+                        return err(format!(
+                            "{}: cannot infer the type of `Result.{}`; write `Result<T, E>.{}` (for example `Result<Int, Str>.Ok(1)`) or add a type annotation",
+                            line, variant, variant
+                        ));
+                    };
+                    for (i, (v, ft)) in vals.iter().zip(fields.iter()).enumerate() {
+                        let vt = v.type_of();
+                        if vt != *ft {
+                            return err(format!(
+                                "{}: value for `{}.{}` field {} expects {}, found {}",
+                                line,
+                                enum_name,
+                                variant,
+                                i + 1,
+                                type_name(ft),
+                                type_name(&vt)
+                            ));
+                        }
+                    }
+                    return Ok(Value::Enum(EnumVal {
+                        name: enum_name.clone(),
+                        type_args: concrete_args,
+                        variant: variant.clone(),
+                        fields: vals,
+                    }));
+                }
+                if !type_args.is_empty() {
+                    return err(format!(
+                        "{}: enum `{}` does not take type arguments",
+                        line, enum_name
+                    ));
+                }
                 let ed = match self.enums.get(enum_name.as_str()) {
                     Some(e) => *e,
                     None => return err(format!("{}: unknown enum `{}`", line, enum_name)),
@@ -1294,10 +1709,11 @@ impl<'a> Interp<'a> {
                         args.len()
                     ));
                 }
-                // Evaluate arguments in source order.
+                // Evaluate arguments in source order, using field types as
+                // expected types so `Option.None` payloads work.
                 let mut vals = Vec::with_capacity(args.len());
-                for a in args {
-                    vals.push(self.eval(a)?);
+                for (a, ft) in args.iter().zip(vd.fields.iter()) {
+                    vals.push(self.eval_expected(a, Some(ft))?);
                 }
                 for (i, (v, expected)) in vals.iter().zip(vd.fields.iter()).enumerate() {
                     let vt = v.type_of();
@@ -1315,6 +1731,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Enum(EnumVal {
                     name: enum_name.clone(),
+                    type_args: Vec::new(),
                     variant: variant.clone(),
                     fields: vals,
                 }))
@@ -1335,9 +1752,20 @@ impl<'a> Interp<'a> {
                         ))
                     }
                 };
-                let ed = match self.enums.get(ev.name.as_str()) {
-                    Some(e) => *e,
-                    None => return err(format!("{}: unknown enum `{}`", line, ev.name)),
+                let synthetic;
+                let ed: &EnumDef = if ev.name == "Option" || ev.name == "Result" {
+                    synthetic = synthetic_enum_def(&ev.name, &ev.type_args).ok_or_else(|| {
+                        EvalErr::Error(format!(
+                            "{}: enum `{}` has invalid type arguments",
+                            line, ev.name
+                        ))
+                    })?;
+                    &synthetic
+                } else {
+                    match self.enums.get(ev.name.as_str()) {
+                        Some(e) => *e,
+                        None => return err(format!("{}: unknown enum `{}`", line, ev.name)),
+                    }
                 };
                 // Validate every arm and require exhaustive coverage before running.
                 let shapes: Vec<VariantShape<'_>> = ed
@@ -1381,7 +1809,7 @@ impl<'a> Interp<'a> {
                         };
                         match guard_ok {
                             Ok(true) => {
-                                let r = self.eval(&arm.body);
+                                let r = self.eval_expected(&arm.body, expected);
                                 self.scopes.pop();
                                 return r;
                             }
@@ -1402,6 +1830,27 @@ impl<'a> Interp<'a> {
                 field,
                 line,
             } => {
+                // `Option.None` / `Result...`: a built-in unit variant with no payload.
+                if let Expr::Ident { name, line: iline } = target.as_ref() {
+                    if name == "Option" || name == "Result" {
+                        if field != "None" {
+                            return err(format!(
+                                "{}: `{}.{}` needs payload arguments or is not a unit variant (use `{}.{}(...)` or explicit type arguments)",
+                                line, name, field, name, field
+                            ));
+                        }
+                        let (concrete_args, _fields) =
+                            resolve_builtin_init(name, &[], field, &[], expected, *line)
+                                .map_err(EvalErr::Error)?;
+                        let _ = iline;
+                        return Ok(Value::Enum(EnumVal {
+                            name: name.clone(),
+                            type_args: concrete_args,
+                            variant: field.clone(),
+                            fields: Vec::new(),
+                        }));
+                    }
+                }
                 // `Color.Red`: a unit enum variant when the target names an enum.
                 if let Expr::Ident { name, line: iline } = target.as_ref() {
                     if let Some(ed) = self.enums.get(name.as_str()) {
@@ -1426,6 +1875,7 @@ impl<'a> Interp<'a> {
                         }
                         return Ok(Value::Enum(EnumVal {
                             name: name.clone(),
+                            type_args: Vec::new(),
                             variant: field.clone(),
                             fields: Vec::new(),
                         }));
@@ -1652,9 +2102,23 @@ impl<'a> Interp<'a> {
                         }
                     }
                 }
+                // For non-generic user functions, pass declared parameter
+                // types as expected types so `Option.None` / `Result` literals
+                // can infer their type arguments.
+                let expected_params: Option<Vec<Option<Type>>> =
+                    self.fns.get(name.as_str()).map(|f| {
+                        if f.type_params.is_empty() {
+                            f.params.iter().map(|p| p.ty.clone()).collect()
+                        } else {
+                            vec![None; args.len()]
+                        }
+                    });
                 let mut vals = Vec::with_capacity(args.len());
-                for a in args {
-                    vals.push(self.eval(a)?);
+                for (i, a) in args.iter().enumerate() {
+                    let exp = expected_params
+                        .as_ref()
+                        .and_then(|v| v.get(i).cloned().flatten());
+                    vals.push(self.eval_expected(a, exp.as_ref())?);
                 }
                 self.call(name, vals, *line)
             }
@@ -1859,6 +2323,68 @@ impl<'a> Interp<'a> {
                 arr.borrow_mut().items[i as usize] = newv.clone();
                 Ok(newv)
             }
+            Expr::Try { expr, line } => {
+                let ret = match self.ret_stack.last().cloned() {
+                    Some(t) => t,
+                    None => {
+                        return err(format!("{}: `?` can only be used inside a function", line))
+                    }
+                };
+                // The operand must have the same Option/Result type as the
+                // enclosing function's return type, so it can be returned early.
+                let v = self.eval_expected(expr, Some(&ret))?;
+                let vty = v.type_of();
+                let ev = match v {
+                    Value::Enum(e) => e,
+                    other => {
+                        return err(format!(
+                            "{}: `?` expects Option or Result, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                match &ret {
+                    Type::Option(t) => {
+                        if ev.name != "Option"
+                            || ev.type_args.len() != 1
+                            || &ev.type_args[0] != t.as_ref()
+                        {
+                            return err(format!(
+                                "{}: `?` operand has type {}, but function returns {}",
+                                line,
+                                type_name(&vty),
+                                type_name(&ret)
+                            ));
+                        }
+                        match ev.variant.as_str() {
+                            "Some" => Ok(ev.fields.into_iter().next().unwrap()),
+                            "None" => Err(EvalErr::Return(Value::Enum(ev))),
+                            _ => err(format!("{}: invalid Option variant", line)),
+                        }
+                    }
+                    Type::Result(ok, err_ty) => {
+                        let expected_args = [ok.as_ref().clone(), err_ty.as_ref().clone()];
+                        if ev.name != "Result" || ev.type_args != expected_args {
+                            return err(format!(
+                                "{}: `?` operand does not have the function's Result type {}",
+                                line,
+                                type_name(&ret)
+                            ));
+                        }
+                        match ev.variant.as_str() {
+                            "Ok" => Ok(ev.fields.into_iter().next().unwrap()),
+                            "Err" => Err(EvalErr::Return(Value::Enum(ev))),
+                            _ => err(format!("{}: invalid Result variant", line)),
+                        }
+                    }
+                    other => err(format!(
+                        "{}: `?` can only be used in a function returning Option or Result, not {}",
+                        line,
+                        type_name(other)
+                    )),
+                }
+            }
             Expr::If {
                 cond,
                 then_body,
@@ -1866,9 +2392,9 @@ impl<'a> Interp<'a> {
             } => {
                 let c = self.eval(cond)?;
                 match c {
-                    Value::Bool(true) => self.exec_block(then_body, true),
+                    Value::Bool(true) => self.exec_block_expected(then_body, true, expected),
                     Value::Bool(false) => match else_branch {
-                        Some(e) => self.eval(e),
+                        Some(e) => self.eval_expected(e, expected),
                         None => Ok(Value::Unit),
                     },
                     other => err(format!(
@@ -1877,7 +2403,7 @@ impl<'a> Interp<'a> {
                     )),
                 }
             }
-            Expr::Block(stmts) => self.exec_block(stmts, true),
+            Expr::Block(stmts) => self.exec_block_expected(stmts, true, expected),
         }
     }
 
@@ -3066,6 +3592,52 @@ impl<'a> Interp<'a> {
                 args.len()
             ));
         }
+        if !f.type_params.is_empty() {
+            // Infer the concrete type arguments from the evaluated arguments,
+            // substitute them into the function, and run that instance.
+            let mut map: HashMap<String, Type> = HashMap::new();
+            for (p, a) in f.params.iter().zip(args.iter()) {
+                let pt = match &p.ty {
+                    Some(t) => t,
+                    None => {
+                        return err(format!(
+                            "{}: generic function `{}` needs a type annotation on parameter `{}`",
+                            line, name, p.name
+                        ))
+                    }
+                };
+                unify_type(pt, &a.type_of(), &mut map).map_err(|e| {
+                    EvalErr::Error(format!(
+                        "{}: argument of type {} passed to parameter `{}` of function `{}`: {}",
+                        line,
+                        a.ty_name(),
+                        p.name,
+                        name,
+                        e
+                    ))
+                })?;
+            }
+            let missing: Vec<&str> = f
+                .type_params
+                .iter()
+                .filter(|tp| !map.contains_key(*tp))
+                .map(|s| s.as_str())
+                .collect();
+            if !missing.is_empty() {
+                return err(format!(
+                    "{}: cannot infer type parameter(s) {} for function `{}`; use a parameter whose type mentions them",
+                    line,
+                    missing.iter().map(|m| format!("`{}`", m)).collect::<Vec<_>>().join(", "),
+                    name
+                ));
+            }
+            let concrete = subst_fn_def(f, &map);
+            return self.invoke_fn(&concrete, name, args, line);
+        }
+        self.invoke_fn(f, name, args, line)
+    }
+
+    fn invoke_fn(&mut self, f: &FnDef, name: &str, args: Vec<Value>, line: usize) -> EvalResult {
         if self.depth >= MAX_DEPTH {
             return err(format!("{}: maximum recursion depth exceeded", line));
         }
@@ -3097,9 +3669,12 @@ impl<'a> Interp<'a> {
                 },
             );
         }
+        let expected_ret = f.ret.clone().unwrap_or(Type::Unit);
         self.scopes.push(scope);
         self.depth += 1;
-        let r = self.exec_block(&f.body, false);
+        self.ret_stack.push(expected_ret.clone());
+        let r = self.exec_block_expected(&f.body, false, Some(&expected_ret));
+        self.ret_stack.pop();
         self.depth -= 1;
         self.scopes.pop();
         let got = match r {
@@ -3117,7 +3692,6 @@ impl<'a> Interp<'a> {
             }
             Err(EvalErr::Error(e)) => return Err(EvalErr::Error(e)),
         };
-        let expected_ret = f.ret.clone().unwrap_or(Type::Unit);
         let got_ty = got.type_of();
         if got_ty != expected_ret {
             return err(format!(
@@ -3156,7 +3730,7 @@ fn enum_field_kind(t: &Type) -> FieldKind {
         Type::Float => FieldKind::Float,
         Type::Bool => FieldKind::Bool,
         Type::Str => FieldKind::Str,
-        _ => unreachable!("enum payloads are validated as scalar types"),
+        _ => FieldKind::NonScalar,
     }
 }
 
@@ -3256,7 +3830,11 @@ fn values_equal(a: &Value, b: &Value) -> bool {
 }
 
 fn enum_values_equal(a: &EnumVal, b: &EnumVal) -> bool {
-    if a.name != b.name || a.variant != b.variant || a.fields.len() != b.fields.len() {
+    if a.name != b.name
+        || a.type_args != b.type_args
+        || a.variant != b.variant
+        || a.fields.len() != b.fields.len()
+    {
         return false;
     }
     a.fields
@@ -3336,7 +3914,7 @@ fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
             return Ok(res);
         }
         (Enum(a), Enum(b)) => {
-            if a.name != b.name {
+            if a.name != b.name || a.type_args != b.type_args {
                 return type_error(op, &l, &r, line);
             }
             let equal = enum_values_equal(a, b);

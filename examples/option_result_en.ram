@@ -1,0 +1,109 @@
+// Option, Result, ? propagation, generic functions and non-scalar enum payloads.
+struct Point {
+    x: Int
+    y: Int
+}
+
+enum Shape {
+    Dot(Point)
+    Line([Int])
+    Pair((Int, Str))
+}
+
+fn divide(a: Int, b: Int) -> Result<Int, Str> {
+    if b == 0 {
+        return Result<Int, Str>.Err("division by zero")
+    }
+    return Result<Int, Str>.Ok(a / b)
+}
+
+fn times_five(r: Result<Int, Str>) -> Result<Int, Str> {
+    let v = r?
+    return Result<Int, Str>.Ok(v * 5)
+}
+
+fn find(x: Int) -> Option<Int> {
+    if x > 0 {
+        return Option.Some(x * 2)
+    }
+    return Option.None
+}
+
+fn plus_ten(x: Int) -> Option<Int> {
+    let v = find(x)?
+    return Option.Some(v + 10)
+}
+
+fn first<T>(xs: [T]) -> Option<T> {
+    if len(xs) == 0 {
+        return Option.None
+    }
+    return Option.Some(xs[0])
+}
+
+fn last_or<T>(xs: [T], d: T) -> T {
+    if len(xs) == 0 {
+        return d
+    }
+    return xs[len(xs) - 1]
+}
+
+fn identity<T, U>(x: T, y: U) -> T {
+    return x
+}
+
+match times_five(divide(100, 4)) {
+    Result.Ok(v) => println(fmt("good result: {}", v)),
+    Result.Err(e) => println("error:", e)
+}
+
+match times_five(divide(10, 0)) {
+    Result.Ok(v) => println(fmt("good result: {}", v)),
+    Result.Err(e) => println("error:", e)
+}
+
+match plus_ten(6) {
+    Option.Some(v) => println(fmt("found: {}", v)),
+    Option.None => println("not found")
+}
+
+match plus_ten(-3) {
+    Option.Some(v) => println(fmt("found: {}", v)),
+    Option.None => println("not found")
+}
+
+let nested: Option<Option<Int>> = Option.Some(Option.None)
+println(nested)
+
+let pair_result: (Result<Int, Str>, Int) = (Result.Ok(11), 2)
+println(pair_result)
+
+let numbers = [3, 5, 8]
+match first(numbers) {
+    Option.Some(v) => println(fmt("first: {}", v)),
+    Option.None => println("empty array")
+}
+
+let empty: [Int] = []
+match first(empty) {
+    Option.Some(v) => println(fmt("first: {}", v)),
+    Option.None => println("empty array")
+}
+
+println(fmt("defaults: {} {}", last_or(empty, 99), last_or(["a", "b"], "z")))
+println(fmt("identity: {} {} {}", identity(42, "x"), identity("ram", 1), identity(true, 2.5)))
+
+let p = Point { x: 3, y: 4 }
+let c1 = Shape.Dot(p)
+let c2 = Shape.Line([1, 2, 3])
+let c3 = Shape.Pair((7, "seven"))
+println(c1)
+println(c2)
+println(c3)
+println(c1 == Shape.Dot(Point { x: 3, y: 4 }))
+
+let mut shapes = [c1, c2]
+push(shapes, c3)
+for shape in shapes {
+    println(shape)
+}

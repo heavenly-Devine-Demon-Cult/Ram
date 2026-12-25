@@ -10,7 +10,14 @@ pub enum Type {
     Array(Box<Type>),
     /// Tuple type: `(Int, Str)` or the one-element `(Int,)`.
     Tuple(Vec<Type>),
+    /// Named struct or enum type with no type arguments.
     Struct(String),
+    /// Built-in optional value: `Option<T>`.
+    Option(Box<Type>),
+    /// Built-in result value: `Result<T, E>`.
+    Result(Box<Type>, Box<Type>),
+    /// A type parameter inside a generic function, e.g. `T` in `fn id<T>(x: T) -> T`.
+    Param(String),
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +91,7 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct FnDef {
     pub name: String,
+    pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub body: Vec<Stmt>,
@@ -204,8 +212,15 @@ pub enum Expr {
     /// Enum variant with payload: `Shape.Circle(2.0)`.
     EnumInit {
         enum_name: String,
+        /// Explicit type arguments, e.g. `Option<Int>.None` or `Result<Int, Str>.Ok(1)`.
+        type_args: Vec<Type>,
         variant: String,
         args: Vec<Expr>,
+        line: usize,
+    },
+    /// `expr?`: unwrap `Option.Some` / `Result.Ok`, or return `Option.None` / `Result.Err` early.
+    Try {
+        expr: Box<Expr>,
         line: usize,
     },
     /// Pattern matching expression: `match x { Variant(a) => ..., _ => ... }`.
@@ -288,4 +303,376 @@ pub enum Expr {
         else_branch: Option<Box<Expr>>,
     },
     Block(Vec<Stmt>),
+}
+
+// ---- shared type helpers -------------------------------------------------
+
+use std::collections::HashMap;
+
+impl Type {
+    /// Human-readable source spelling used in diagnostics and type names.
+    pub fn display(&self) -> String {
+        match self {
+            Type::Int => "Int".to_string(),
+            Type::Float => "Float".to_string(),
+            Type::Bool => "Bool".to_string(),
+            Type::Str => "Str".to_string(),
+            Type::Unit => "Unit".to_string(),
+            Type::Array(inner) => format!("[{}]", inner.display()),
+            Type::Tuple(elems) => {
+                let parts: Vec<String> = elems.iter().map(|t| t.display()).collect();
+                if elems.len() == 1 {
+                    format!("({},)", parts[0])
+                } else {
+                    format!("({})", parts.join(", "))
+                }
+            }
+            Type::Struct(n) | Type::Param(n) => n.clone(),
+            Type::Option(inner) => format!("Option<{}>", inner.display()),
+            Type::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
+        }
+    }
+}
+
+/// Source enum base name (before `<...>`) for a logical enum instance name.
+pub fn enum_base_name(name: &str) -> &str {
+    match name.find('<') {
+        Some(i) => &name[..i],
+        None => name,
+    }
+}
+
+/// True when `name` is a concrete built-in enum instance (`Option<T>` or `Result<T, E>`).
+pub fn is_builtin_enum_instance(name: &str) -> bool {
+    name.starts_with("Option<") || name.starts_with("Result<")
+}
+
+pub fn subst_type(t: &Type, map: &HashMap<String, Type>) -> Type {
+    match t {
+        Type::Param(n) => map
+            .get(n)
+            .cloned()
+            .unwrap_or_else(|| Type::Param(n.clone())),
+        Type::Array(inner) => Type::Array(Box::new(subst_type(inner, map))),
+        Type::Tuple(elems) => Type::Tuple(elems.iter().map(|e| subst_type(e, map)).collect()),
+        Type::Option(inner) => Type::Option(Box::new(subst_type(inner, map))),
+        Type::Result(ok, err) => Type::Result(
+            Box::new(subst_type(ok, map)),
+            Box::new(subst_type(err, map)),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Match a declared parameter type containing type parameters against a
+/// concrete argument type, filling `map`. Non-generic parts must match exactly.
+pub fn unify_type(
+    pattern: &Type,
+    actual: &Type,
+    map: &mut HashMap<String, Type>,
+) -> Result<(), String> {
+    match pattern {
+        Type::Param(name) => match map.get(name) {
+            Some(bound) if bound != actual => Err(format!(
+                "type parameter `{}` cannot be both {} and {}",
+                name,
+                bound.display(),
+                actual.display()
+            )),
+            Some(_) => Ok(()),
+            None => {
+                map.insert(name.clone(), actual.clone());
+                Ok(())
+            }
+        },
+        Type::Array(p) => match actual {
+            Type::Array(a) => unify_type(p, a, map),
+            _ => Err(format!(
+                "expected [{}], found {}",
+                p.display(),
+                actual.display()
+            )),
+        },
+        Type::Tuple(ps) => match actual {
+            Type::Tuple(as_) if ps.len() == as_.len() => {
+                for (p, a) in ps.iter().zip(as_.iter()) {
+                    unify_type(p, a, map)?;
+                }
+                Ok(())
+            }
+            _ => Err(format!(
+                "expected {}, found {}",
+                pattern.display(),
+                actual.display()
+            )),
+        },
+        Type::Option(p) => match actual {
+            Type::Option(a) => unify_type(p, a, map),
+            _ => Err(format!(
+                "expected Option<{}>, found {}",
+                p.display(),
+                actual.display()
+            )),
+        },
+        Type::Result(pok, perr) => match actual {
+            Type::Result(aok, aerr) => {
+                unify_type(pok, aok, map)?;
+                unify_type(perr, aerr, map)
+            }
+            _ => Err(format!(
+                "expected Result<{}, {}>, found {}",
+                pok.display(),
+                perr.display(),
+                actual.display()
+            )),
+        },
+        _ => {
+            if pattern == actual {
+                Ok(())
+            } else {
+                Err(format!(
+                    "expected {}, found {}",
+                    pattern.display(),
+                    actual.display()
+                ))
+            }
+        }
+    }
+}
+
+fn subst_enum_init(enum_name: &str, type_args: &[Type], map: &HashMap<String, Type>) -> Vec<Type> {
+    let _ = enum_name;
+    type_args.iter().map(|t| subst_type(t, map)).collect()
+}
+
+pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
+    if map.is_empty() {
+        return e.clone();
+    }
+    match e {
+        Expr::Array(es) => Expr::Array(es.iter().map(|x| subst_expr(x, map)).collect()),
+        Expr::Tuple(es) => Expr::Tuple(es.iter().map(|x| subst_expr(x, map)).collect()),
+        Expr::StructLit { name, fields, line } => Expr::StructLit {
+            name: name.clone(),
+            fields: fields
+                .iter()
+                .map(|(n, x)| (n.clone(), subst_expr(x, map)))
+                .collect(),
+            line: *line,
+        },
+        Expr::EnumInit {
+            enum_name,
+            type_args,
+            variant,
+            args,
+            line,
+        } => Expr::EnumInit {
+            enum_name: enum_name.clone(),
+            type_args: subst_enum_init(enum_name, type_args, map),
+            variant: variant.clone(),
+            args: args.iter().map(|x| subst_expr(x, map)).collect(),
+            line: *line,
+        },
+        Expr::Match {
+            scrutinee,
+            arms,
+            line,
+        } => Expr::Match {
+            scrutinee: Box::new(subst_expr(scrutinee, map)),
+            arms: arms
+                .iter()
+                .map(|a| MatchArm {
+                    pattern: a.pattern.clone(),
+                    guard: a.guard.as_ref().map(|(g, l)| (subst_expr(g, map), *l)),
+                    body: subst_expr(&a.body, map),
+                })
+                .collect(),
+            line: *line,
+        },
+        Expr::Field {
+            target,
+            field,
+            line,
+        } => Expr::Field {
+            target: Box::new(subst_expr(target, map)),
+            field: field.clone(),
+            line: *line,
+        },
+        Expr::TupleIndex {
+            target,
+            index,
+            line,
+        } => Expr::TupleIndex {
+            target: Box::new(subst_expr(target, map)),
+            index: *index,
+            line: *line,
+        },
+        Expr::FieldAssign {
+            name,
+            path,
+            op,
+            value,
+            line,
+        } => Expr::FieldAssign {
+            name: name.clone(),
+            path: path.clone(),
+            op: *op,
+            value: Box::new(subst_expr(value, map)),
+            line: *line,
+        },
+        Expr::Unary { op, expr, line } => Expr::Unary {
+            op: *op,
+            expr: Box::new(subst_expr(expr, map)),
+            line: *line,
+        },
+        Expr::Binary { op, lhs, rhs, line } => Expr::Binary {
+            op: *op,
+            lhs: Box::new(subst_expr(lhs, map)),
+            rhs: Box::new(subst_expr(rhs, map)),
+            line: *line,
+        },
+        Expr::Call { name, args, line } => Expr::Call {
+            name: name.clone(),
+            args: args.iter().map(|x| subst_expr(x, map)).collect(),
+            line: *line,
+        },
+        Expr::Index {
+            target,
+            index,
+            line,
+        } => Expr::Index {
+            target: Box::new(subst_expr(target, map)),
+            index: Box::new(subst_expr(index, map)),
+            line: *line,
+        },
+        Expr::Slice {
+            target,
+            start,
+            end,
+            line,
+        } => Expr::Slice {
+            target: Box::new(subst_expr(target, map)),
+            start: Box::new(subst_expr(start, map)),
+            end: Box::new(subst_expr(end, map)),
+            line: *line,
+        },
+        Expr::Assign {
+            name,
+            op,
+            value,
+            line,
+        } => Expr::Assign {
+            name: name.clone(),
+            op: *op,
+            value: Box::new(subst_expr(value, map)),
+            line: *line,
+        },
+        Expr::IndexAssign {
+            name,
+            index,
+            op,
+            value,
+            line,
+        } => Expr::IndexAssign {
+            name: name.clone(),
+            index: Box::new(subst_expr(index, map)),
+            op: *op,
+            value: Box::new(subst_expr(value, map)),
+            line: *line,
+        },
+        Expr::If {
+            cond,
+            then_body,
+            else_branch,
+        } => Expr::If {
+            cond: Box::new(subst_expr(cond, map)),
+            then_body: subst_stmts(then_body, map),
+            else_branch: else_branch.as_ref().map(|b| Box::new(subst_expr(b, map))),
+        },
+        Expr::Block(stmts) => Expr::Block(subst_stmts(stmts, map)),
+        Expr::Try { expr, line } => Expr::Try {
+            expr: Box::new(subst_expr(expr, map)),
+            line: *line,
+        },
+        other => other.clone(),
+    }
+}
+
+pub fn subst_stmts(stmts: &[Stmt], map: &HashMap<String, Type>) -> Vec<Stmt> {
+    if map.is_empty() {
+        return stmts.to_vec();
+    }
+    stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Let {
+                name,
+                mutable,
+                ty,
+                value,
+                line,
+            } => Stmt::Let {
+                name: name.clone(),
+                mutable: *mutable,
+                ty: ty.as_ref().map(|t| subst_type(t, map)),
+                value: subst_expr(value, map),
+                line: *line,
+            },
+            Stmt::Expr { expr, semi } => Stmt::Expr {
+                expr: subst_expr(expr, map),
+                semi: *semi,
+            },
+            Stmt::While {
+                label,
+                cond,
+                body,
+                line,
+            } => Stmt::While {
+                label: label.clone(),
+                cond: subst_expr(cond, map),
+                body: subst_stmts(body, map),
+                line: *line,
+            },
+            Stmt::For {
+                label,
+                var,
+                iter,
+                body,
+                line,
+            } => Stmt::For {
+                label: label.clone(),
+                var: var.clone(),
+                iter: match iter {
+                    ForIter::Range { start, end } => ForIter::Range {
+                        start: subst_expr(start, map),
+                        end: subst_expr(end, map),
+                    },
+                    ForIter::Array(e) => ForIter::Array(subst_expr(e, map)),
+                },
+                body: subst_stmts(body, map),
+                line: *line,
+            },
+            Stmt::Return(Some(e)) => Stmt::Return(Some(subst_expr(e, map))),
+            Stmt::Block(body) => Stmt::Block(subst_stmts(body, map)),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
+    FnDef {
+        name: f.name.clone(),
+        type_params: Vec::new(),
+        params: f
+            .params
+            .iter()
+            .map(|p| Param {
+                name: p.name.clone(),
+                ty: p.ty.as_ref().map(|t| subst_type(t, map)),
+            })
+            .collect(),
+        ret: f.ret.as_ref().map(|t| subst_type(t, map)),
+        body: subst_stmts(&f.body, map),
+        line: f.line,
+    }
 }
