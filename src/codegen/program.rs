@@ -62,6 +62,10 @@ impl Cg {
             pending_code.push_str(l);
             pending_code.push('\n');
         }
+        for v in &self.pending_vtables {
+            pending_code.push_str(v);
+            pending_code.push('\n');
+        }
 
         let mut out = String::new();
         out.push_str(HEADER);
@@ -417,6 +421,7 @@ impl Cg {
             };
             ctx.resolve(t)?
         };
+        crate::interp::validate_dyn_type(&resolved, &self.traits, 0)?;
         to_ctype(&resolved, &self.structs, &mut self.enums)
     }
 

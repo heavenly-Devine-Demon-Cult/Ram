@@ -386,7 +386,9 @@ impl<'a> Interp<'a> {
                     return match &args[0] {
                         Value::Array(a) => {
                             let elem_ty = a.borrow().elem.clone();
-                            let vty = args[1].type_of();
+                            let val =
+                                self.coerce_value_to_expected(args[1].clone(), Some(&elem_ty))?;
+                            let vty = val.type_of();
                             if vty != elem_ty {
                                 return err(format!(
                                     "{}: cannot push {} into array of {}",
@@ -395,7 +397,7 @@ impl<'a> Interp<'a> {
                                     type_name(&elem_ty)
                                 ));
                             }
-                            a.borrow_mut().items.push(args[1].clone());
+                            a.borrow_mut().items.push(val);
                             Ok(Value::Unit)
                         }
                         other => err(format!(
@@ -1611,7 +1613,8 @@ impl<'a> Interp<'a> {
                             ))
                         }
                     };
-                    let val = args[2].clone();
+                    let expected_ty = m.borrow().val.clone();
+                    let val = self.coerce_value_to_expected(args[2].clone(), Some(&expected_ty))?;
                     let mut b = m.borrow_mut();
                     if val.type_of() != b.val {
                         let expected = type_name(&b.val);

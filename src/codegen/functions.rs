@@ -177,6 +177,11 @@ impl Cg {
                 )
             }
             CType::Func(_, _) => format!("printf(\"<fn>\"); (void)({});", code),
+            CType::Dyn(trait_name) => format!(
+                "printf(\"%s\", {}); (void)({});",
+                c_escape(&format!("<dyn {}>", strip_module_prefixes(trait_name))),
+                code
+            ),
             _ if ty.is_array() => {
                 let inner = ty.elem().unwrap();
                 let atmp = self.fresh("pa");
@@ -235,7 +240,7 @@ impl Cg {
                     "({{ bool {res} = true; RamMap* {atmp} = {a}; RamMap* {btmp} = {b}; if ({atmp}->len != {btmp}->len) {res} = false; else for (int64_t {itmp} = 0; {itmp} < {atmp}->len; {itmp}++) {{ RamMapEntry {etmp} = {atmp}->data[{itmp}]; int64_t {jtmp} = ram_map_find({btmp}, {etmp}.key); if ({jtmp} < 0) {{ {res} = false; break; }} if (!({cmp})) {{ {res} = false; break; }} }} {res}; }})"
                 )
             }
-            CType::Func(_, _) => format!("(({}) == ({}))", a, b),
+            CType::Func(_, _) | CType::Dyn(_) => format!("(({}) == ({}))", a, b),
             _ if ty.is_array() => {
                 let elem = ty.elem().unwrap();
                 let atmp = self.fresh("ea");

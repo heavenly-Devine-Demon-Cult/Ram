@@ -1,0 +1,75 @@
+// Operator traits: explicit Add/Sub/Mul/Neg/Eq/Ord implementations (English style).
+// Primitive operators and default structural equality remain unchanged.
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+impl Display for Point {
+    fn show(self) -> Str {
+        return "Point(" + to_str(self.x) + "," + to_str(self.y) + ")"
+    }
+}
+
+impl Add for Point {
+    fn add(self, other: Point) -> Point {
+        return Point { x: self.x + other.x, y: self.y + other.y }
+    }
+}
+
+impl Sub for Point {
+    fn sub(self, other: Point) -> Point {
+        return Point { x: self.x - other.x, y: self.y - other.y }
+    }
+}
+
+impl Mul for Point {
+    fn mul(self, other: Point) -> Point {
+        return Point { x: self.x * other.x, y: self.y * other.y }
+    }
+}
+
+impl Neg for Point {
+    fn neg(self) -> Point {
+        return Point { x: -self.x, y: -self.y }
+    }
+}
+
+impl Eq for Point {
+    fn eq(self, other: Point) -> Bool {
+        return self.x == other.x && self.y == other.y
+    }
+}
+
+impl Ord for Point {
+    fn cmp(self, other: Point) -> Int {
+        if self.x != other.x {
+            if self.x < other.x { return -1 }
+            return 1
+        }
+        if self.y < other.y { return -1 }
+        if self.y > other.y { return 1 }
+        return 0
+    }
+}
+
+let p = Point { x: 1, y: 2 }
+let q = Point { x: 3, y: 4 }
+println("add=", (p + q).show())
+println("sub=", (q - p).show())
+println("mul=", (p * q).show())
+println("neg=", (-p).show())
+println("eq=", p == Point { x: 1, y: 2 }, " ", p != q)
+println("ord=", p < q, " ", q >= p)
+let mut total = Point { x: 10, y: 20 }
+total += p
+println("compound=", total.show())
+
+// Default structural equality still works when no Eq impl is declared.
+struct Pair {
+    a: Int,
+    b: Int,
+}
+println("structural=", Pair { a: 1, b: 2 } == Pair { a: 1, b: 2 })
+println("primitive=", 2 + 3 * 4, " ", "ra" + "ma")

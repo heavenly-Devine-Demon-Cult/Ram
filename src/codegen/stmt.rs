@@ -158,6 +158,9 @@ impl Cg {
                 line: line_no,
                 ..
             } => {
+                if let Some(t) = ty {
+                    crate::interp::validate_dyn_type(t, &self.traits, *line_no)?;
+                }
                 // Empty array literal: element type comes from the annotation.
                 if let Expr::Array(elems) = value {
                     if elems.is_empty() {
@@ -851,6 +854,7 @@ impl Cg {
             }
             CType::Map(inner) => Type::Map(Box::new(self.ctype_to_ast(*inner)?)),
             CType::Iter(inner) => Type::Iter(Box::new(self.ctype_to_ast(*inner)?)),
+            CType::Dyn(trait_name) => Type::Dyn(trait_name.to_string()),
             CType::Func(params, ret) => {
                 let mut ps = Vec::with_capacity(params.len());
                 for p in params {

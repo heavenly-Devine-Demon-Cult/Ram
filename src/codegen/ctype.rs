@@ -19,6 +19,8 @@ pub(crate) enum CType {
     Map(&'static CType),
     /// Built-in lazy iterator with a statically known item type (`RamIter*`).
     Iter(&'static CType),
+    /// Explicit trait object (`dyn Trait`), represented as a heap handle.
+    Dyn(&'static str),
     /// User-defined struct type; carries the source name (interned for the
     /// lifetime of the compiler process).
     Struct(&'static str),
@@ -116,6 +118,7 @@ impl CType {
             | CType::ArrNested(_) => "RamArr*".to_string(),
             CType::Map(_) => "RamMap*".to_string(),
             CType::Iter(_) => "RamIter*".to_string(),
+            CType::Dyn(_) => "RamDyn*".to_string(),
             CType::Struct(n) => format!("RamS_{}", mangle(n)),
             CType::Enum(n) => format!("RamE_{}", mangle(n)),
             CType::Tuple(_) => "RamTuple*".to_string(),
@@ -139,6 +142,7 @@ impl CType {
             CType::ArrNested(inner) => format!("[{}]", inner.name()),
             CType::Map(inner) => format!("Map<{}>", inner.name()),
             CType::Iter(inner) => format!("Iterator<{}>", inner.name()),
+            CType::Dyn(trait_name) => format!("dyn {}", strip_module_prefixes(trait_name)),
             CType::Struct(n) => n.to_string(),
             CType::Enum(n) => n.to_string(),
             CType::Tuple(elems) => {
@@ -212,6 +216,7 @@ impl CType {
             | CType::ArrEnum(_)
             | CType::Map(_)
             | CType::Iter(_)
+            | CType::Dyn(_)
             | CType::Tuple(_)
             | CType::Func(_, _) => Some(CType::ArrNested(Box::leak(Box::new(e)))),
             _ => None,
@@ -234,6 +239,7 @@ impl CType {
             | CType::ArrNested(_) => "((RamArr*)0)".to_string(),
             CType::Map(_) => "((RamMap*)0)".to_string(),
             CType::Iter(_) => "((RamIter*)0)".to_string(),
+            CType::Dyn(_) => "((RamDyn*)0)".to_string(),
             CType::Struct(_) | CType::Enum(_) => format!("({}){{0}}", self.c_name()),
             CType::Tuple(_) => "((RamTuple*)0)".to_string(),
             CType::Func(_, _) => "((RamClosure*)0)".to_string(),
@@ -389,6 +395,7 @@ pub(crate) fn to_ctype<K>(
             }
             Ok(CType::Iter(Box::leak(Box::new(it))))
         }
+        Type::Dyn(trait_name) => Ok(CType::Dyn(Box::leak(trait_name.clone().into_boxed_str()))),
     }
 }
 

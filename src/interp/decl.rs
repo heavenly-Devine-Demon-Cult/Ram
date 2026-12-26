@@ -90,7 +90,7 @@ pub(crate) fn validate_structs(
                 }
                 Ok(())
             }
-            Type::Associated { .. } => Ok(()),
+            Type::Associated { .. } | Type::Dyn(_) => Ok(()),
             Type::Param(_) => Ok(()),
         }
     }
@@ -194,7 +194,7 @@ pub(crate) fn validate_enums(
         match t {
             Type::Int | Type::Float | Type::Bool | Type::Str => Ok(()),
             Type::Unit => Err("payload field cannot have type Unit".to_string()),
-            Type::Associated { .. } => Ok(()),
+            Type::Associated { .. } | Type::Dyn(_) => Ok(()),
             Type::Param(p) => Err(format!("unknown type `{}`", p)),
             Type::Func(params, ret) => {
                 for p in params {

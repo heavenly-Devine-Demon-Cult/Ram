@@ -1,0 +1,75 @@
+// Operator traits: explicit Add/Sub/Mul/Neg/Eq/Ord implementations (Romanized Sanskrit style).
+// Primitive operators and default structural equality remain unchanged.
+
+rachana Bindu {
+    x: purnanka,
+    y: purnanka,
+}
+
+anushthana Display for Bindu {
+    kriya show(self) -> vakya {
+        phala "Point(" + to_str(self.x) + "," + to_str(self.y) + ")"
+    }
+}
+
+anushthana Add for Bindu {
+    kriya add(self, anya: Bindu) -> Bindu {
+        phala Bindu { x: self.x + anya.x, y: self.y + anya.y }
+    }
+}
+
+anushthana Sub for Bindu {
+    kriya sub(self, anya: Bindu) -> Bindu {
+        phala Bindu { x: self.x - anya.x, y: self.y - anya.y }
+    }
+}
+
+anushthana Mul for Bindu {
+    kriya mul(self, anya: Bindu) -> Bindu {
+        phala Bindu { x: self.x * anya.x, y: self.y * anya.y }
+    }
+}
+
+anushthana Neg for Bindu {
+    kriya neg(self) -> Bindu {
+        phala Bindu { x: -self.x, y: -self.y }
+    }
+}
+
+anushthana Eq for Bindu {
+    kriya eq(self, anya: Bindu) -> tarka {
+        phala self.x == anya.x && self.y == anya.y
+    }
+}
+
+anushthana Ord for Bindu {
+    kriya cmp(self, anya: Bindu) -> purnanka {
+        yadi self.x != anya.x {
+            yadi self.x < anya.x { phala -1 }
+            phala 1
+        }
+        yadi self.y < anya.y { phala -1 }
+        yadi self.y > anya.y { phala 1 }
+        phala 0
+    }
+}
+
+dhruva p = Bindu { x: 1, y: 2 }
+dhruva q = Bindu { x: 3, y: 4 }
+likh_pankti("add=", (p + q).show())
+likh_pankti("sub=", (q - p).show())
+likh_pankti("mul=", (p * q).show())
+likh_pankti("neg=", (-p).show())
+likh_pankti("eq=", p == Bindu { x: 1, y: 2 }, " ", p != q)
+likh_pankti("ord=", p < q, " ", q >= p)
+cara total = Bindu { x: 10, y: 20 }
+total += p
+likh_pankti("compound=", total.show())
+
+// Default structural equality still works when no Eq impl is declared.
+rachana Dvaya {
+    a: purnanka,
+    b: purnanka,
+}
+likh_pankti("structural=", Dvaya { a: 1, b: 2 } == Dvaya { a: 1, b: 2 })
+likh_pankti("primitive=", 2 + 3 * 4, " ", "ra" + "ma")

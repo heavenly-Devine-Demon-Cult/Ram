@@ -1,5 +1,25 @@
 use super::*;
 
+/// Trait/method and lowering kind for a user-definable binary operator.
+/// Kind 0 returns the method result, 1/2 are Eq and negated Eq, and 3..=6 map
+/// Ord.cmp's Int result to `<`, `<=`, `>`, `>=`.
+pub(crate) fn operator_trait_info(op: BinOp) -> Option<(&'static str, &'static str, u8)> {
+    use BinOp::*;
+    Some(match op {
+        Add => ("Add", "add", 0),
+        Sub => ("Sub", "sub", 0),
+        Mul => ("Mul", "mul", 0),
+        Div => ("Div", "div", 0),
+        Eq => ("Eq", "eq", 1),
+        Ne => ("Eq", "eq", 2),
+        Lt => ("Ord", "cmp", 3),
+        Le => ("Ord", "cmp", 4),
+        Gt => ("Ord", "cmp", 5),
+        Ge => ("Ord", "cmp", 6),
+        Mod | And | Or => return None,
+    })
+}
+
 impl Cg {
     pub(crate) fn type_implements_cg(&self, ty: &Type, tref: &TraitRef, depth: usize) -> bool {
         if depth > 32 {
@@ -7,6 +27,14 @@ impl Cg {
         }
         if builtin_implements_trait(ty, tref) {
             return true;
+        }
+        if let Type::Dyn(object_trait) = ty {
+            if strip_module_prefixes(object_trait) == strip_module_prefixes(&tref.name)
+                && tref.args.is_empty()
+                && tref.assoc.is_empty()
+            {
+                return true;
+            }
         }
         for im in &self.impls {
             if im.trait_name != tref.name {
@@ -374,6 +402,287 @@ impl Cg {
         }
     }
 
+    /// Return the C vtable symbol for `actual_ast` implementing `trait_name`,
+    /// generating thunks and the static vtable on first use.
+    fn dyn_vtable_for(
+        &mut self,
+        actual_ast: &Type,
+        trait_name: &str,
+        line_no: usize,
+    ) -> Result<String, String> {
+        let td = self.traits.get(trait_name).cloned().ok_or_else(|| {
+            format!(
+                "{}: unknown trait `{}` in `dyn {}`",
+                line_no,
+                strip_module_prefixes(trait_name),
+                strip_module_prefixes(trait_name)
+            )
+        })?;
+        if let Some(why) = crate::interp::trait_object_safety_error(&td) {
+            return Err(format!("{}: {}", line_no, why));
+        }
+        let key = format!("{}|{}", trait_name, actual_ast.key());
+        let vt_sym = format!(
+            "__ram_vt_{}_{}",
+            mangle(trait_name),
+            mangle(&actual_ast.key())
+        );
+        if !self.generated_vtables.insert(key) {
+            return Ok(vt_sym);
+        }
+        let tref = TraitRef {
+            name: trait_name.to_string(),
+            args: Vec::new(),
+            assoc: Vec::new(),
+        };
+        let mut code = String::new();
+        let mut thunk_names = Vec::new();
+        for (slot, sig) in td.methods.iter().enumerate() {
+            let (fn_key, info) =
+                self.resolve_impl_method(Some(&tref), &sig.name, actual_ast, line_no)?;
+            if info.mutable_receiver {
+                return Err(format!(
+                    "{}: dynamic dispatch cannot call mutable-receiver method `{}::{}`",
+                    line_no,
+                    strip_module_prefixes(trait_name),
+                    sig.name
+                ));
+            }
+            if info.params.len() != sig.params.len() {
+                return Err(format!(
+                    "{}: method `{}::{}` has an invalid signature for dynamic dispatch",
+                    line_no,
+                    strip_module_prefixes(trait_name),
+                    sig.name
+                ));
+            }
+            let thunk = format!(
+                "__ram_dyn_{}_{}_{}",
+                mangle(trait_name),
+                mangle(&actual_ast.key()),
+                slot
+            );
+            thunk_names.push(thunk.clone());
+            line(
+                &mut code,
+                0,
+                &format!(
+                    "static uint64_t {thunk}(RamDyn* __dyn_self, int64_t __dyn_argc, uint64_t* __dyn_argv) {{",
+                ),
+            );
+            line(&mut code, 1, "(void)__dyn_argv;");
+            line(
+                &mut code,
+                1,
+                &format!(
+                    "if (__dyn_argc != {}) ram_fatal(\"trait method called with wrong argument count\");",
+                    sig.params.len().saturating_sub(1)
+                ),
+            );
+            let recv_ct = info.params[0].1;
+            line(
+                &mut code,
+                1,
+                &format!(
+                    "{} __dyn_recv = *(({}*)__dyn_self->payload);",
+                    recv_ct.c_name(),
+                    recv_ct.c_name()
+                ),
+            );
+            let mut call_args = vec!["__dyn_recv".to_string()];
+            for (i, (pname, pct)) in info.params.iter().skip(1).enumerate() {
+                let name = format!("__dyn_p{}", i);
+                line(
+                    &mut code,
+                    1,
+                    &format!(
+                        "{} {} = {};",
+                        pct.c_name(),
+                        name,
+                        decode_u64(*pct, &format!("__dyn_argv[{}]", i))
+                    ),
+                );
+                let _ = pname;
+                call_args.push(name);
+            }
+            let call = format!("{}({})", c_fn(&fn_key), call_args.join(", "));
+            if info.ret == CType::Unit {
+                line(&mut code, 1, &format!("{};", call));
+                line(&mut code, 1, "return 0;");
+            } else {
+                line(
+                    &mut code,
+                    1,
+                    &format!("return {};", store_u64(info.ret, &call)),
+                );
+            }
+            line(&mut code, 0, "}");
+            code.push('\n');
+        }
+        line(
+            &mut code,
+            0,
+            &format!(
+                "static RamDynMethod __ram_dyn_methods_{}_{}[] = {{ {} }};",
+                mangle(trait_name),
+                mangle(&actual_ast.key()),
+                thunk_names.join(", ")
+            ),
+        );
+        line(
+            &mut code,
+            0,
+            &format!(
+                "static RamDynVtable {vt_sym} = {{ {}, {}, __ram_dyn_methods_{}_{} }};",
+                c_escape(&strip_module_prefixes(trait_name)),
+                td.methods.len(),
+                mangle(trait_name),
+                mangle(&actual_ast.key())
+            ),
+        );
+        self.pending_vtables.push(code);
+        Ok(vt_sym)
+    }
+
+    /// Coerce an already-emitted value to the expected trait-object type.
+    pub(crate) fn coerce_expr_to_expected(
+        &mut self,
+        code: String,
+        actual: CType,
+        expected: Option<CType>,
+    ) -> Result<(String, CType), String> {
+        let Some(CType::Dyn(want)) = expected else {
+            return Ok((code, actual));
+        };
+        if let CType::Dyn(have) = actual {
+            if have == want {
+                return Ok((code, actual));
+            }
+            return Err(format!(
+                "type {} cannot be coerced to {}",
+                actual.name(),
+                CType::Dyn(want).name()
+            ));
+        }
+        let actual_ast = self.ctype_to_ast(actual)?;
+        let vt_sym = self.dyn_vtable_for(&actual_ast, want, 0)?;
+        let tmp = self.fresh("dynval");
+        let boxed = self.fresh("dynbox");
+        let c_name = actual.c_name();
+        let coerced = format!(
+            "({{ {c_name} {tmp} = {code}; {c_name}* {boxed} = ({c_name}*)malloc(sizeof({c_name})); if (!{boxed}) ram_fatal(\"out of memory\"); *{boxed} = {tmp}; (RamDyn*)ram_dyn_new(&{vt_sym}, {boxed}); }})"
+        );
+        Ok((coerced, CType::Dyn(want)))
+    }
+
+    /// Emit a dynamically dispatched method call on a `dyn Trait` receiver.
+    fn emit_dyn_method_call(
+        &mut self,
+        trait_filter: Option<&TraitRef>,
+        rcode: &str,
+        rct: CType,
+        method: &str,
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        let CType::Dyn(trait_name) = rct else {
+            return Err(format!(
+                "{}: internal error: expected trait object",
+                line_no
+            ));
+        };
+        if let Some(tf) = trait_filter {
+            if tf.name != trait_name {
+                return Err(format!(
+                    "{}: trait object has type dyn {}, not dyn {}",
+                    line_no,
+                    strip_module_prefixes(trait_name),
+                    strip_module_prefixes(&tf.name)
+                ));
+            }
+        }
+        let td = self.traits.get(trait_name).cloned().ok_or_else(|| {
+            format!(
+                "{}: unknown trait object type dyn {}",
+                line_no,
+                strip_module_prefixes(trait_name)
+            )
+        })?;
+        if let Some(why) = crate::interp::trait_object_safety_error(&td) {
+            return Err(format!("{}: {}", line_no, why));
+        }
+        let Some(slot) = td.methods.iter().position(|m| m.name == method) else {
+            return Err(format!(
+                "{}: trait `{}` has no method `{}`",
+                line_no,
+                strip_module_prefixes(trait_name),
+                method
+            ));
+        };
+        let sig = &td.methods[slot];
+        if args.len() + 1 != sig.params.len() {
+            return Err(format!(
+                "{}: method `{}` expects {} argument(s) after the receiver, got {}",
+                line_no,
+                method,
+                sig.params.len().saturating_sub(1),
+                args.len()
+            ));
+        }
+        let ret_ast = sig.ret.clone().unwrap_or(Type::Unit);
+        let ret_ct = self.ctype_of(&ret_ast)?;
+        let mut arg_vals = Vec::new();
+        for (i, p) in sig.params.iter().skip(1).enumerate() {
+            let pty = p.ty.clone().ok_or_else(|| {
+                format!(
+                    "{}: parameter {} of trait method `{}::{}` has no type",
+                    line_no,
+                    i + 1,
+                    strip_module_prefixes(trait_name),
+                    method
+                )
+            })?;
+            let pct = self.ctype_of(&pty)?;
+            let (ac, at) = self.emit_expr_expected(&args[i], Some(pct))?;
+            if at != pct {
+                return Err(format!(
+                    "{}: argument of type {} passed to parameter `{}` of method `{}`, which expects {}",
+                    line_no,
+                    at.name(),
+                    p.name,
+                    method,
+                    pct.name()
+                ));
+            }
+            arg_vals.push((ac, pct));
+        }
+        let dt = self.fresh("dynrecv");
+        let argv = self.fresh("dynargv");
+        let mut s = format!(
+            "({{ RamDyn* {} = {}; uint64_t {}[{}]; ",
+            dt,
+            rcode,
+            argv,
+            arg_vals.len().max(1)
+        );
+        for (i, (ac, pct)) in arg_vals.iter().enumerate() {
+            s.push_str(&format!("{}[{}] = {}; ", argv, i, store_u64(*pct, ac)));
+        }
+        let call = format!(
+            "ram_dyn_call({}, {}, {}, {})",
+            dt,
+            slot,
+            arg_vals.len(),
+            argv
+        );
+        if ret_ct == CType::Unit {
+            s.push_str(&format!("{}; (void)0; }})", call));
+        } else {
+            s.push_str(&format!("{}; }})", decode_u64(ret_ct, &call)));
+        }
+        Ok((s, ret_ct))
+    }
+
     pub(crate) fn emit_method_call(
         &mut self,
         trait_filter: Option<&TraitRef>,
@@ -385,6 +694,9 @@ impl Cg {
         let (rcode, rct) = self.emit_expr(receiver)?;
         if let Some(found) = self.emit_iter_method(receiver, &rcode, rct, method, args, line_no)? {
             return Ok(found);
+        }
+        if matches!(rct, CType::Dyn(_)) {
+            return self.emit_dyn_method_call(trait_filter, &rcode, rct, method, args, line_no);
         }
         // Struct fields holding function values remain callable as methods.
         if let CType::Struct(n) = rct {

@@ -10,6 +10,15 @@ impl Cg {
         expr: &Expr,
         expected: Option<CType>,
     ) -> Result<(String, CType), String> {
+        let (code, ty) = self.emit_expr_raw(expr, expected)?;
+        self.coerce_expr_to_expected(code, ty, expected)
+    }
+
+    fn emit_expr_raw(
+        &mut self,
+        expr: &Expr,
+        expected: Option<CType>,
+    ) -> Result<(String, CType), String> {
         match expr {
             Expr::Int(v) => Ok((format!("INT64_C({})", v), CType::Int)),
             Expr::Float(v) => {
@@ -859,7 +868,10 @@ impl Cg {
                 }
                 let fty = cur_ty;
                 let field_name = path.last().cloned().unwrap_or_default();
-                let (vc, vt) = self.emit_expr(value)?;
+                let (vc, vt) = match op {
+                    None => self.emit_expr_expected(value, Some(fty))?,
+                    Some(_) => self.emit_expr(value)?,
+                };
                 let vtmp = self.fresh("v");
                 match op {
                     None => {
@@ -947,6 +959,33 @@ impl Cg {
                             Ok((format!("(-({}))", c), CType::Int))
                         } else if t == CType::Float {
                             Ok((format!("(-({}))", c), CType::Float))
+                        } else if let Ok(ast_ty) = self.ctype_to_ast(t) {
+                            let tref = TraitRef {
+                                name: "Neg".to_string(),
+                                args: Vec::new(),
+                                assoc: Vec::new(),
+                            };
+                            if self.type_implements_cg(&ast_ty, &tref, 0) {
+                                let (key, info) = self.resolve_impl_method(
+                                    Some(&tref),
+                                    "neg",
+                                    &ast_ty,
+                                    *line_no,
+                                )?;
+                                if info.params.len() != 1 || info.mutable_receiver {
+                                    return Err(format!(
+                                        "{}: operator method `Neg.neg` has an invalid signature",
+                                        line_no
+                                    ));
+                                }
+                                Ok((format!("{}({})", c_fn(&key), c), info.ret))
+                            } else {
+                                Err(format!(
+                                    "{}: cannot apply unary `-` to {}",
+                                    line_no,
+                                    t.name()
+                                ))
+                            }
                         } else {
                             Err(format!(
                                 "{}: cannot apply unary `-` to {}",
@@ -1186,7 +1225,10 @@ impl Cg {
                         line_no, name
                     ));
                 }
-                let (vc, vt) = self.emit_expr(value)?;
+                let (vc, vt) = match op {
+                    None => self.emit_expr_expected(value, Some(var.ty))?,
+                    Some(_) => self.emit_expr(value)?,
+                };
                 let (rhs_code, rhs_ty) = match op {
                     None => (vc, vt),
                     Some(bop) => self.binop_code(*bop, var.ty, &c_var(name), vt, &vc, *line_no)?,
@@ -1233,7 +1275,10 @@ impl Cg {
                         it.name()
                     ));
                 }
-                let (vc, vt) = self.emit_expr(value)?;
+                let (vc, vt) = match op {
+                    None => self.emit_expr_expected(value, Some(elem))?,
+                    Some(_) => self.emit_expr(value)?,
+                };
                 let atmp = self.fresh("arr");
                 let itmp = self.fresh("i");
                 let vtmp = self.fresh("v");
@@ -1479,6 +1524,48 @@ impl Cg {
     ) -> Result<(String, CType), String> {
         use BinOp::*;
 
+        // Explicit user operator traits take priority for non-primitive user
+        // types. Primitive operators fall through to the built-in rules below.
+        if let Some((trait_name, method, kind)) = operator_trait_info(op) {
+            if let Ok(lt_ast) = self.ctype_to_ast(lt) {
+                let tref = TraitRef {
+                    name: trait_name.to_string(),
+                    args: Vec::new(),
+                    assoc: Vec::new(),
+                };
+                if self.type_implements_cg(&lt_ast, &tref, 0) {
+                    let (key, info) =
+                        self.resolve_impl_method(Some(&tref), method, &lt_ast, line_no)?;
+                    if info.params.len() != 2 || info.mutable_receiver {
+                        return Err(format!(
+                            "{}: operator method `{}::{}` has an invalid signature",
+                            line_no, trait_name, method
+                        ));
+                    }
+                    if info.params[1].1 != rt {
+                        return Err(format!(
+                            "{}: operator `{}` on {} expects a right operand of type {}, found {}",
+                            line_no,
+                            op.symbol(),
+                            lt.name(),
+                            info.params[1].1.name(),
+                            rt.name()
+                        ));
+                    }
+                    let call = format!("{}({}, {})", c_fn(&key), lc, rc);
+                    return match kind {
+                        1 => Ok((call, CType::Bool)),
+                        2 => Ok((format!("(!({}))", call), CType::Bool)),
+                        3 => Ok((format!("({} < 0)", call), CType::Bool)),
+                        4 => Ok((format!("({} <= 0)", call), CType::Bool)),
+                        5 => Ok((format!("({} > 0)", call), CType::Bool)),
+                        6 => Ok((format!("({} >= 0)", call), CType::Bool)),
+                        _ => Ok((call, info.ret)),
+                    };
+                }
+            }
+        }
+
         // Tuples: equality is deep/structural; no ordering or arithmetic.
         if matches!(lt, CType::Tuple(_)) || matches!(rt, CType::Tuple(_)) {
             if lt != rt {
@@ -1635,8 +1722,10 @@ impl Cg {
             };
         }
 
-        // Function values: only identity equality.
-        if matches!(lt, CType::Func(_, _)) || matches!(rt, CType::Func(_, _)) {
+        // Function values and trait objects: only identity equality.
+        if matches!(lt, CType::Func(_, _) | CType::Dyn(_))
+            || matches!(rt, CType::Func(_, _) | CType::Dyn(_))
+        {
             if lt != rt {
                 return Err(format!(
                     "{}: cannot apply `{}` to {} and {}",

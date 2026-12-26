@@ -49,7 +49,7 @@ fn instantiate_trait_type(
     normalize_assoc_type(&substituted, impls)
 }
 
-fn standard_iterator_traits() -> Vec<TraitDef> {
+fn standard_builtin_traits() -> Vec<TraitDef> {
     let self_item = Type::Associated {
         base: Box::new(Type::Param("Self".to_string())),
         name: "Item".to_string(),
@@ -63,6 +63,34 @@ fn standard_iterator_traits() -> Vec<TraitDef> {
         pattern: None,
         ty: None,
         receiver_mut: mutable,
+    };
+    let value_param = |name: &str, ty: Type| Param {
+        name: name.to_string(),
+        pattern: None,
+        ty: Some(ty),
+        receiver_mut: false,
+    };
+    let self_ty = || Type::Param("Self".to_string());
+    let simple_trait = |name: &str, methods: Vec<TraitMethodSig>| TraitDef {
+        name: name.to_string(),
+        is_pub: true,
+        type_params: Vec::new(),
+        bounds: Vec::new(),
+        assoc_types: Vec::new(),
+        methods,
+        line: 0,
+    };
+    let binary_op = |trait_name: &str, method: &str| {
+        simple_trait(
+            trait_name,
+            vec![TraitMethodSig {
+                name: method.to_string(),
+                params: vec![self_param(false), value_param("rhs", self_ty())],
+                ret: Some(self_ty()),
+                body: None,
+                line: 0,
+            }],
+        )
     };
     vec![
         TraitDef {
@@ -95,7 +123,226 @@ fn standard_iterator_traits() -> Vec<TraitDef> {
             }],
             line: 0,
         },
+        binary_op("Add", "add"),
+        binary_op("Sub", "sub"),
+        binary_op("Mul", "mul"),
+        binary_op("Div", "div"),
+        simple_trait(
+            "Neg",
+            vec![TraitMethodSig {
+                name: "neg".to_string(),
+                params: vec![self_param(false)],
+                ret: Some(self_ty()),
+                body: None,
+                line: 0,
+            }],
+        ),
+        simple_trait(
+            "Eq",
+            vec![TraitMethodSig {
+                name: "eq".to_string(),
+                params: vec![self_param(false), value_param("other", self_ty())],
+                ret: Some(Type::Bool),
+                body: None,
+                line: 0,
+            }],
+        ),
+        simple_trait(
+            "Ord",
+            vec![TraitMethodSig {
+                name: "cmp".to_string(),
+                params: vec![self_param(false), value_param("other", self_ty())],
+                ret: Some(Type::Int),
+                body: None,
+                line: 0,
+            }],
+        ),
+        simple_trait(
+            "Display",
+            vec![TraitMethodSig {
+                name: "show".to_string(),
+                params: vec![self_param(false)],
+                ret: Some(Type::Str),
+                body: None,
+                line: 0,
+            }],
+        ),
     ]
+}
+
+/// Built-in trait names injected by the language prelude.
+pub(crate) fn is_builtin_prelude_trait(name: &str) -> bool {
+    matches!(
+        strip_module_prefixes(name).as_str(),
+        "Iterator"
+            | "IntoIterator"
+            | "Add"
+            | "Sub"
+            | "Mul"
+            | "Div"
+            | "Neg"
+            | "Eq"
+            | "Ord"
+            | "Display"
+    )
+}
+
+/// Validate every `dyn Trait` occurrence nested inside a type. Unknown trait
+/// names and non-object-safe traits are rejected with a source line.
+pub(crate) fn validate_dyn_type(
+    t: &Type,
+    traits: &HashMap<String, TraitDef>,
+    line: usize,
+) -> Result<(), String> {
+    match t {
+        Type::Dyn(trait_name) => {
+            let Some(td) = traits.get(trait_name) else {
+                return Err(format!(
+                    "{}: unknown trait `{}` in `dyn {}`",
+                    line,
+                    strip_module_prefixes(trait_name),
+                    strip_module_prefixes(trait_name)
+                ));
+            };
+            if let Some(why) = trait_object_safety_error(td) {
+                return Err(format!("{}: {}", line, why));
+            }
+            Ok(())
+        }
+        Type::Array(x) | Type::Option(x) | Type::Map(x) | Type::Iter(x) => {
+            validate_dyn_type(x, traits, line)
+        }
+        Type::Result(a, b) => {
+            validate_dyn_type(a, traits, line)?;
+            validate_dyn_type(b, traits, line)
+        }
+        Type::Tuple(xs) | Type::Generic(_, xs) => {
+            for x in xs {
+                validate_dyn_type(x, traits, line)?;
+            }
+            Ok(())
+        }
+        Type::Func(ps, ret) => {
+            for p in ps {
+                validate_dyn_type(p, traits, line)?;
+            }
+            validate_dyn_type(ret, traits, line)
+        }
+        Type::Associated { base, .. } => validate_dyn_type(base, traits, line),
+        _ => Ok(()),
+    }
+}
+
+fn validate_program_dyn_types(
+    prog: &[Stmt],
+    traits: &HashMap<String, TraitDef>,
+) -> Result<(), String> {
+    for s in prog {
+        match s {
+            Stmt::Fn(f) => {
+                for p in &f.params {
+                    if let Some(t) = &p.ty {
+                        validate_dyn_type(t, traits, f.line)?;
+                    }
+                }
+                if let Some(t) = &f.ret {
+                    validate_dyn_type(t, traits, f.line)?;
+                }
+            }
+            Stmt::StructDef(sd) => {
+                for (_, t) in &sd.fields {
+                    validate_dyn_type(t, traits, sd.line)?;
+                }
+            }
+            Stmt::EnumDef(ed) => {
+                for v in &ed.variants {
+                    for t in &v.fields {
+                        validate_dyn_type(t, traits, ed.line)?;
+                    }
+                }
+            }
+            Stmt::TraitDef(td) => {
+                for m in &td.methods {
+                    for p in &m.params {
+                        if let Some(t) = &p.ty {
+                            validate_dyn_type(t, traits, m.line)?;
+                        }
+                    }
+                    if let Some(t) = &m.ret {
+                        validate_dyn_type(t, traits, m.line)?;
+                    }
+                }
+            }
+            Stmt::ImplDef(im) => {
+                for m in &im.methods {
+                    for p in &m.params {
+                        if let Some(t) = &p.ty {
+                            validate_dyn_type(t, traits, m.line)?;
+                        }
+                    }
+                    if let Some(t) = &m.ret {
+                        validate_dyn_type(t, traits, m.line)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether a trait can be used behind `dyn Trait` in this release.
+/// Object safety is intentionally conservative: no generic parameters, no
+/// generic methods, no associated types, and no `Self` in argument or return
+/// positions. Built-in iterator traits are therefore not dyn-compatible yet.
+pub(crate) fn trait_object_safety_error(td: &TraitDef) -> Option<String> {
+    let tname = strip_module_prefixes(&td.name);
+    if !td.type_params.is_empty() {
+        return Some(format!(
+            "trait `{}` is not object-safe because it has generic type parameters",
+            tname
+        ));
+    }
+    if !td.assoc_types.is_empty() {
+        return Some(format!(
+            "trait `{}` is not object-safe because it declares associated types (trait-object associated-type bindings are not supported yet)",
+            tname
+        ));
+    }
+    fn has_self(t: &Type) -> bool {
+        match t {
+            Type::Param(n) => n == "Self",
+            Type::Array(x) | Type::Option(x) | Type::Map(x) | Type::Iter(x) => has_self(x),
+            Type::Tuple(xs) | Type::Generic(_, xs) => xs.iter().any(has_self),
+            Type::Result(a, b) => has_self(a) || has_self(b),
+            Type::Func(ps, r) => ps.iter().any(has_self) || has_self(r),
+            Type::Associated { base, .. } => has_self(base),
+            _ => false,
+        }
+    }
+    for m in &td.methods {
+        if m.params.first().map(|p| p.receiver_mut).unwrap_or(false) {
+            return Some(format!(
+                "trait `{}` is not object-safe because method `{}` uses a mutable receiver (`mut self`); dynamic mutation through trait objects is not supported yet",
+                tname, m.name
+            ));
+        }
+        for p in m.params.iter().skip(1) {
+            if p.ty.as_ref().map(has_self).unwrap_or(false) {
+                return Some(format!(
+                    "trait `{}` is not object-safe because method `{}` uses `Self` in a parameter type",
+                    tname, m.name
+                ));
+            }
+        }
+        if m.ret.as_ref().map(has_self).unwrap_or(false) {
+            return Some(format!(
+                "trait `{}` is not object-safe because method `{}` returns `Self` or a type containing it",
+                tname, m.name
+            ));
+        }
+    }
+    None
 }
 
 /// Validate trait declarations, impl blocks and trait bounds, returning the
@@ -105,15 +352,16 @@ pub(crate) fn validate_traits<'p>(
     fns: &HashMap<&'p str, &'p FnDef>,
 ) -> Result<(HashMap<String, TraitDef>, Vec<ImplDef>), String> {
     let mut traits: HashMap<String, TraitDef> = HashMap::new();
-    for td in standard_iterator_traits() {
+    for td in standard_builtin_traits() {
         traits.insert(td.name.clone(), td);
     }
     for s in prog {
         if let Stmt::TraitDef(td) = s {
-            if td.name == "Iterator" || td.name == "IntoIterator" {
+            if is_builtin_prelude_trait(&td.name) {
                 return Err(format!(
-                    "{}: trait `{}` is reserved for the built-in iterator protocol",
-                    td.line, td.name
+                    "{}: trait `{}` is reserved for the built-in language prelude",
+                    td.line,
+                    strip_module_prefixes(&td.name)
                 ));
             }
             if traits.contains_key(&td.name) {
@@ -237,6 +485,18 @@ pub(crate) fn validate_traits<'p>(
     }
 
     let mut impls: Vec<ImplDef> = Vec::new();
+    let mut user_types: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for s in prog {
+        match s {
+            Stmt::StructDef(sd) => {
+                user_types.insert(sd.name.clone());
+            }
+            Stmt::EnumDef(ed) => {
+                user_types.insert(ed.name.clone());
+            }
+            _ => {}
+        }
+    }
     let mut impl_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in prog {
         let Stmt::ImplDef(im) = s else { continue };
@@ -248,6 +508,22 @@ pub(crate) fn validate_traits<'p>(
                 strip_module_prefixes(&im.trait_name)
             )
         })?;
+        if matches!(
+            tname.as_str(),
+            "Add" | "Sub" | "Mul" | "Div" | "Neg" | "Eq" | "Ord"
+        ) {
+            let nominal = match &im.target {
+                Type::Struct(n) => user_types.contains(n),
+                Type::Generic(n, _) => user_types.contains(n),
+                _ => false,
+            };
+            if !nominal {
+                return Err(format!(
+                    "{}: operator trait `{}` can only be implemented for user-defined struct or enum types; primitive and built-in operators keep their built-in behavior",
+                    im.line, tname
+                ));
+            }
+        }
         if im.trait_args.len() != trait_def.type_params.len() {
             return Err(format!(
                 "{}: trait `{}` expects {} type argument(s), got {}",
@@ -492,6 +768,7 @@ pub(crate) fn validate_traits<'p>(
             }
         }
     }
+    validate_program_dyn_types(prog, &traits)?;
     Ok((traits, impls))
 }
 
@@ -502,6 +779,14 @@ impl<'a> Interp<'a> {
         }
         if builtin_implements_trait(ty, tref) {
             return true;
+        }
+        if let Type::Dyn(object_trait) = ty {
+            if strip_module_prefixes(object_trait) == strip_module_prefixes(&tref.name)
+                && tref.args.is_empty()
+                && tref.assoc.is_empty()
+            {
+                return true;
+            }
         }
         for im in &self.impls {
             if im.trait_name != tref.name {
@@ -751,12 +1036,238 @@ impl<'a> Interp<'a> {
         }
         Ok(matches.remove(0).1)
     }
+
+    /// Apply a binary operator, preferring an explicit user `Add`/`Sub`/
+    /// `Mul`/`Div`/`Eq`/`Ord` impl for non-primitive left operands. Existing
+    /// structural equality remains the fallback when no `Eq` impl is declared.
+    pub(crate) fn apply_binary_op(
+        &mut self,
+        op: BinOp,
+        l: Value,
+        r: Value,
+        line: usize,
+    ) -> EvalResult {
+        use BinOp::*;
+        let (trait_name, method, kind): (&str, &str, u8) = match op {
+            Add => ("Add", "add", 0),
+            Sub => ("Sub", "sub", 0),
+            Mul => ("Mul", "mul", 0),
+            Div => ("Div", "div", 0),
+            Eq => ("Eq", "eq", 1),
+            Ne => ("Eq", "eq", 2),
+            Lt => ("Ord", "cmp", 3),
+            Le => ("Ord", "cmp", 4),
+            Gt => ("Ord", "cmp", 5),
+            Ge => ("Ord", "cmp", 6),
+            Mod | And | Or => return apply_binary(op, l, r, line),
+        };
+        let lty = l.type_of();
+        let tref = TraitRef {
+            name: trait_name.to_string(),
+            args: Vec::new(),
+            assoc: Vec::new(),
+        };
+        if !self.type_implements(&lty, &tref, 0) {
+            return apply_binary(op, l, r, line);
+        }
+        let f = self
+            .resolve_trait_method(Some(&tref), method, &lty, line)
+            .map_err(EvalErr::Error)?;
+        if f.params.len() != 2 {
+            return err(format!(
+                "{}: operator method `{}::{}` has an invalid signature",
+                line, trait_name, method
+            ));
+        }
+        if let Some(pty) = &f.params[1].ty {
+            let rty = r.type_of();
+            if rty != *pty {
+                return err(format!(
+                    "{}: operator `{}` on {} expects a right operand of type {}, found {}",
+                    line,
+                    op.symbol(),
+                    lty.display(),
+                    pty.display(),
+                    rty.display()
+                ));
+            }
+        }
+        let out = self.invoke_fn_with_captures(
+            &f,
+            &format!("{}.{} operator", trait_name, method),
+            vec![l, r],
+            &[],
+            line,
+        )?;
+        match kind {
+            1 => Ok(out),
+            2 => match out {
+                Value::Bool(b) => Ok(Value::Bool(!b)),
+                other => err(format!(
+                    "{}: Eq.eq must return Bool, found {}",
+                    line,
+                    other.ty_name()
+                )),
+            },
+            3..=6 => {
+                let c = match out {
+                    Value::Int(i) => i,
+                    other => {
+                        return err(format!(
+                            "{}: Ord.cmp must return Int, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let b = match kind {
+                    3 => c < 0,
+                    4 => c <= 0,
+                    5 => c > 0,
+                    _ => c >= 0,
+                };
+                Ok(Value::Bool(b))
+            }
+            _ => Ok(out),
+        }
+    }
+
+    /// Apply unary negation, using `Neg.neg` for user types that implement it.
+    pub(crate) fn apply_unary_op(&mut self, op: UnOp, value: Value, line: usize) -> EvalResult {
+        match op {
+            UnOp::Neg => {
+                let ty = value.type_of();
+                let tref = TraitRef {
+                    name: "Neg".to_string(),
+                    args: Vec::new(),
+                    assoc: Vec::new(),
+                };
+                if !matches!(value, Value::Int(_) | Value::Float(_))
+                    && self.type_implements(&ty, &tref, 0)
+                {
+                    let f = self
+                        .resolve_trait_method(Some(&tref), "neg", &ty, line)
+                        .map_err(EvalErr::Error)?;
+                    if f.params.len() != 1 || f.params[0].receiver_mut {
+                        return err(format!(
+                            "{}: operator method `Neg.neg` has an invalid signature",
+                            line
+                        ));
+                    }
+                    return self.invoke_fn_with_captures(
+                        &f,
+                        "Neg.neg operator",
+                        vec![value],
+                        &[],
+                        line,
+                    );
+                }
+                match value {
+                    Value::Int(i) => Ok(Value::Int(i.wrapping_neg())),
+                    Value::Float(f) => Ok(Value::Float(-f)),
+                    other => err(format!(
+                        "{}: cannot apply unary `-` to {}",
+                        line,
+                        other.ty_name()
+                    )),
+                }
+            }
+            UnOp::Not => match value {
+                Value::Bool(b) => Ok(Value::Bool(!b)),
+                other => err(format!(
+                    "{}: cannot apply unary `!` to {}",
+                    line,
+                    other.ty_name()
+                )),
+            },
+        }
+    }
+
+    /// Dynamic dispatch for a `Value::Dyn` receiver. The trait comes from the
+    /// object, so only methods declared by that trait are visible.
+    pub(crate) fn dispatch_dyn_method(
+        &mut self,
+        recv: &Value,
+        trait_filter: Option<&str>,
+        method: &str,
+        args: &[Expr],
+        line: usize,
+    ) -> EvalResult {
+        let Value::Dyn(handle) = recv else {
+            return err(format!(
+                "{}: internal error: dynamic dispatch requires a trait object",
+                line
+            ));
+        };
+        let (trait_name, inner) = {
+            let b = handle.borrow();
+            (b.trait_name.clone(), b.value.clone())
+        };
+        if let Some(want) = trait_filter {
+            if want != trait_name {
+                return err(format!(
+                    "{}: trait object has type dyn {}, not dyn {}",
+                    line,
+                    strip_module_prefixes(&trait_name),
+                    strip_module_prefixes(want)
+                ));
+            }
+        }
+        let Some(td) = self.traits.get(&trait_name).cloned() else {
+            return err(format!(
+                "{}: unknown trait object type dyn {}",
+                line,
+                strip_module_prefixes(&trait_name)
+            ));
+        };
+        if !td.methods.iter().any(|m| m.name == method) {
+            return err(format!(
+                "{}: trait `{}` has no method `{}`",
+                line,
+                strip_module_prefixes(&trait_name),
+                method
+            ));
+        }
+        let tref = TraitRef {
+            name: trait_name.clone(),
+            args: Vec::new(),
+            assoc: Vec::new(),
+        };
+        let f = self
+            .resolve_trait_method(Some(&tref), method, &inner.type_of(), line)
+            .map_err(EvalErr::Error)?;
+        if f.params.first().map(|p| p.receiver_mut).unwrap_or(false) {
+            return err(format!(
+                "{}: dynamic dispatch cannot call mutable-receiver method `{}`",
+                line, method
+            ));
+        }
+        if args.len() + 1 != f.params.len() {
+            return err(format!(
+                "{}: method `{}` expects {} argument(s) after the receiver, got {}",
+                line,
+                method,
+                f.params.len().saturating_sub(1),
+                args.len()
+            ));
+        }
+        let expected_ps: Vec<Option<Type>> =
+            f.params.iter().skip(1).map(|p| p.ty.clone()).collect();
+        let mut vals = Vec::with_capacity(args.len() + 1);
+        vals.push(inner);
+        for (a, exp) in args.iter().zip(expected_ps.iter()) {
+            vals.push(self.eval_expected(a, exp.as_ref())?);
+        }
+        let label = format!("{}.{}", strip_module_prefixes(&trait_name), method);
+        self.invoke_fn_with_captures(&f, &label, vals, &[], line)
+    }
 }
 
 fn type_has_param(t: &Type) -> bool {
     match t {
         Type::Param(_) | Type::Associated { .. } => true,
         Type::Array(x) | Type::Option(x) | Type::Map(x) | Type::Iter(x) => type_has_param(x),
+        Type::Dyn(_) => false,
         Type::Tuple(xs) | Type::Generic(_, xs) => xs.iter().any(type_has_param),
         Type::Result(a, b) => type_has_param(a) || type_has_param(b),
         Type::Func(ps, r) => ps.iter().any(type_has_param) || type_has_param(r),

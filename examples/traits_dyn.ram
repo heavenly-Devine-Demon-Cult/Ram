@@ -1,0 +1,56 @@
+// Dynamic trait objects (`dyn` / `prakara`) and the object-safe Display trait.
+// The same interface can hold different concrete types in arrays, fields and parameters.
+
+rachana Bindu {
+    x: purnanka,
+}
+
+rachana Lekha {
+    text: vakya,
+}
+
+anushthana Display for Bindu {
+    kriya show(self) -> vakya {
+        phala "Point(" + to_str(self.x) + ")"
+    }
+}
+
+anushthana Display for Lekha {
+    kriya show(self) -> vakya {
+        phala "Label:" + self.text
+    }
+}
+
+rachana Peti {
+    vastu: prakara Display,
+}
+
+kriya varnay(v: prakara Display) -> vakya {
+    phala Display.show(v)
+}
+
+kriya chayan(flag: tarka) -> prakara Display {
+    yadi flag {
+        phala Bindu { x: 7 }
+    }
+    phala Lekha { text: "dynamic" }
+}
+
+dhruva b = Bindu { x: 7 }
+likh_pankti("param=", varnay(b))
+likh_pankti("method=", varnay(Lekha { text: "hello" }))
+
+dhruva peti = Peti { vastu: b }
+likh_pankti("field=", peti.vastu.show())
+
+cara badal: prakara Display = b
+likh_pankti("before=", badal.show())
+badal = Lekha { text: "changed" }
+likh_pankti("after=", badal.show())
+
+likh_pankti("return=", chayan(true).show(), " ", chayan(false).show())
+
+dhruva samuha: [prakara Display] = [b, Lekha { text: "mixed" }, Bindu { x: 9 }]
+prati vastu madhye samuha {
+    likh_pankti("item=", vastu.show())
+}

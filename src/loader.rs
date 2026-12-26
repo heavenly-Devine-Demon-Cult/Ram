@@ -835,6 +835,7 @@ impl<'a> Resolver<'a> {
             ),
             Type::Map(inner) => Type::Map(Box::new(self.resolve_type(inner, line)?)),
             Type::Iter(inner) => Type::Iter(Box::new(self.resolve_type(inner, line)?)),
+            Type::Dyn(trait_name) => Type::Dyn(self.resolve_trait_name(trait_name, line)?),
             Type::Associated { base, name } => Type::Associated {
                 base: Box::new(self.resolve_type(base, line)?),
                 name: name.clone(),
@@ -1502,7 +1503,7 @@ impl<'a> Resolver<'a> {
                     });
                 }
                 if !enum_name.contains('.') {
-                    if enum_name == "Iterator" || enum_name == "IntoIterator" {
+                    if crate::interp::is_builtin_prelude_trait(enum_name) {
                         return Ok(Expr::TraitCall {
                             trait_name: enum_name.clone(),
                             trait_args: type_args,

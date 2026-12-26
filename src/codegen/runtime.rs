@@ -938,6 +938,36 @@ static uint64_t ram_closure_call(RamClosure* c, int64_t argc, uint64_t* argv) {
     return c->code((void*)c->env, argc, argv);
 }
 
+/* ---- explicit trait objects (dyn Trait) ----
+ * A trait object is a GC-managed fat handle: a vtable pointer plus a boxed
+ * concrete payload. Every payload is heap-allocated so mutable references
+ * would be stable; conservative GC scans the handle and payload blocks, which
+ * keeps contained strings, arrays, closures and nested objects alive. */
+typedef struct RamDyn RamDyn;
+typedef uint64_t (*RamDynMethod)(RamDyn* self, int64_t argc, uint64_t* argv);
+typedef struct {
+    const char* trait_name;
+    int64_t count;
+    RamDynMethod* methods;
+} RamDynVtable;
+struct RamDyn {
+    const RamDynVtable* vt;
+    void* payload;
+};
+static RamDyn* ram_dyn_new(const RamDynVtable* vt, void* payload) {
+    if (!vt || !payload) ram_fatal("invalid trait object construction");
+    RamDyn* d = (RamDyn*)malloc(sizeof(RamDyn));
+    if (!d) ram_fatal("out of memory");
+    d->vt = vt;
+    d->payload = payload;
+    return d;
+}
+static uint64_t ram_dyn_call(RamDyn* d, int64_t slot, int64_t argc, uint64_t* argv) {
+    if (!d || !d->vt || !d->vt->methods) ram_fatal("called a null trait object");
+    if (slot < 0 || slot >= d->vt->count) ram_fatal("trait object vtable slot out of range");
+    return d->vt->methods[slot](d, argc, argv);
+}
+
 /* ---- lazy iterators ----
  * All iterator values share one runtime representation (`RamIter*`). Raw
  * item slots use the same uint64_t encoding as arrays and closure arguments,

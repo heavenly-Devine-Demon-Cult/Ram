@@ -206,6 +206,25 @@ impl Parser {
         }
         let t = self.peek().clone();
         if let Tok::Ident(name) = &t.kind {
+            if name == "dyn" || name == "prakara" || name == "prakāra" || name == "प्रकार"
+            {
+                let line = t.line;
+                let col = t.col;
+                self.advance();
+                let mut trait_name = self.expect_ident("trait name after `dyn`/`prakara`")?;
+                while self.eat(&Tok::Dot) {
+                    let part = self.expect_ident("trait name after `.`")?;
+                    trait_name.push('.');
+                    trait_name.push_str(&part);
+                }
+                if self.is(&Tok::Lt) {
+                    return Err(format!(
+                        "{}:{}: generic or associated-type trait objects are not supported yet; `dyn` currently accepts a non-generic object-safe trait such as `dyn Display`",
+                        line, col
+                    ));
+                }
+                return Ok(Type::Dyn(trait_name));
+            }
             if name == "Option" || name == "Result" {
                 self.advance();
                 if !self.eat(&Tok::Lt) {
@@ -2404,6 +2423,7 @@ fn fix_param_type(t: Type, names: &std::collections::HashSet<String>) -> Type {
         ),
         Type::Map(x) => Type::Map(Box::new(fix_param_type(*x, names))),
         Type::Iter(x) => Type::Iter(Box::new(fix_param_type(*x, names))),
+        Type::Dyn(n) => Type::Dyn(n),
         Type::Func(ps, r) => Type::Func(
             ps.into_iter().map(|x| fix_param_type(x, names)).collect(),
             Box::new(fix_param_type(*r, names)),

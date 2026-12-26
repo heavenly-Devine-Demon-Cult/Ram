@@ -24,5 +24,6 @@ pub(crate) use ctype::*;
 pub(crate) use lower::*;
 pub(crate) use pattern::*;
 pub(crate) use runtime::*;
+pub(crate) use traits::operator_trait_info;
 
 pub use lower::generate;

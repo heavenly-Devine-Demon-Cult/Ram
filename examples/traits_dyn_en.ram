@@ -1,0 +1,56 @@
+// Dynamic trait objects (`dyn`) and the object-safe Display trait.
+// The same interface can hold different concrete types in arrays, fields and parameters.
+
+struct Point {
+    x: Int,
+}
+
+struct Label {
+    text: Str,
+}
+
+impl Display for Point {
+    fn show(self) -> Str {
+        return "Point(" + to_str(self.x) + ")"
+    }
+}
+
+impl Display for Label {
+    fn show(self) -> Str {
+        return "Label:" + self.text
+    }
+}
+
+struct Holder {
+    item: dyn Display,
+}
+
+fn describe(v: dyn Display) -> Str {
+    return Display.show(v)
+}
+
+fn pick(flag: Bool) -> dyn Display {
+    if flag {
+        return Point { x: 7 }
+    }
+    return Label { text: "dynamic" }
+}
+
+let p = Point { x: 7 }
+println("param=", describe(p))
+println("method=", describe(Label { text: "hello" }))
+
+let holder = Holder { item: p }
+println("field=", holder.item.show())
+
+let mut changed: dyn Display = p
+println("before=", changed.show())
+changed = Label { text: "changed" }
+println("after=", changed.show())
+
+println("return=", pick(true).show(), " ", pick(false).show())
+
+let items: [dyn Display] = [p, Label { text: "mixed" }, Point { x: 9 }]
+for item in items {
+    println("item=", item.show())
+}

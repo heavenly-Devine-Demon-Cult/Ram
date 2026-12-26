@@ -411,6 +411,42 @@ impl<'a> Interp<'a> {
     }
 
     pub(crate) fn eval_expected(&mut self, expr: &Expr, expected: Option<&Type>) -> EvalResult {
+        let value = self.eval_expected_raw(expr, expected)?;
+        self.coerce_value_to_expected(value, expected)
+    }
+
+    /// Insert an explicit `dyn Trait` wrapper when the expected type is a
+    /// trait object and the concrete value implements that trait.
+    pub(crate) fn coerce_value_to_expected(
+        &self,
+        value: Value,
+        expected: Option<&Type>,
+    ) -> EvalResult {
+        let Some(Type::Dyn(trait_name)) = expected else {
+            return Ok(value);
+        };
+        if let Value::Dyn(existing) = &value {
+            if existing.borrow().trait_name == *trait_name {
+                return Ok(value);
+            }
+            return Ok(value);
+        }
+        let concrete_ty = value.type_of();
+        let tref = TraitRef {
+            name: trait_name.clone(),
+            args: Vec::new(),
+            assoc: Vec::new(),
+        };
+        if self.type_implements(&concrete_ty, &tref, 0) {
+            return Ok(Value::Dyn(Rc::new(RefCell::new(DynVal {
+                trait_name: trait_name.clone(),
+                value,
+            }))));
+        }
+        Ok(value)
+    }
+
+    fn eval_expected_raw(&mut self, expr: &Expr, expected: Option<&Type>) -> EvalResult {
         match expr {
             Expr::Int(v) => Ok(Value::Int(*v)),
             Expr::Float(v) => Ok(Value::Float(*v)),
@@ -1014,13 +1050,6 @@ impl<'a> Interp<'a> {
                     }
                 };
                 let old = cur.fields[idx].1.clone();
-                let newv = match op {
-                    None => self.eval(value)?,
-                    Some(bop) => {
-                        let rhs = self.eval(value)?;
-                        apply_binary(*bop, old, rhs, *line)?
-                    }
-                };
                 let dty = {
                     let sd = match self.struct_for(&cur.name, &cur.type_args) {
                         Some(sd) => sd,
@@ -1037,6 +1066,13 @@ impl<'a> Interp<'a> {
                         .find(|(n, _)| n == &field)
                         .map(|(_, t)| t.clone())
                         .unwrap()
+                };
+                let newv = match op {
+                    None => self.eval_expected(value, Some(&dty))?,
+                    Some(bop) => {
+                        let rhs = self.eval(value)?;
+                        self.apply_binary_op(*bop, old, rhs, *line)?
+                    }
                 };
                 let nty = newv.type_of();
                 if nty != dty {
@@ -1063,20 +1099,7 @@ impl<'a> Interp<'a> {
             }
             Expr::Unary { op, expr, line } => {
                 let v = self.eval(expr)?;
-                match (op, v) {
-                    (UnOp::Neg, Value::Int(i)) => Ok(Value::Int(i.wrapping_neg())),
-                    (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
-                    (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
-                    (op, v) => err(format!(
-                        "{}: cannot apply unary `{}` to {}",
-                        line,
-                        match op {
-                            UnOp::Neg => "-",
-                            UnOp::Not => "!",
-                        },
-                        v.ty_name()
-                    )),
-                }
+                self.apply_unary_op(*op, v, *line)
             }
             Expr::Binary { op, lhs, rhs, line } => {
                 // short-circuit logical operators
@@ -1112,7 +1135,7 @@ impl<'a> Interp<'a> {
                 }
                 let l = self.eval(lhs)?;
                 let r = self.eval(rhs)?;
-                apply_binary(*op, l, r, *line)
+                self.apply_binary_op(*op, l, r, *line)
             }
             Expr::Call {
                 name,
@@ -1229,6 +1252,9 @@ impl<'a> Interp<'a> {
                 line,
             } => {
                 let recv_val = self.eval(receiver)?;
+                if matches!(recv_val, Value::Dyn(_)) {
+                    return self.dispatch_dyn_method(&recv_val, None, method, args, *line);
+                }
                 // A function-valued struct field keeps priority over trait methods.
                 if let Value::Struct(sv) = &recv_val {
                     if let Some((_, fv)) = sv.fields.iter().find(|(n, _)| n == method) {
@@ -1314,6 +1340,15 @@ impl<'a> Interp<'a> {
                     ));
                 }
                 let recv_val = self.eval(&args[0])?;
+                if matches!(recv_val, Value::Dyn(_)) {
+                    return self.dispatch_dyn_method(
+                        &recv_val,
+                        Some(trait_name.as_str()),
+                        method,
+                        &args[1..],
+                        *line,
+                    );
+                }
                 if let Some(v) =
                     self.try_iter_method(&args[0], &recv_val, method, &args[1..], *line)?
                 {
@@ -1559,11 +1594,12 @@ impl<'a> Interp<'a> {
                 line,
             } => {
                 let old = self.lookup(name, *line)?;
+                let expected = old.value.type_of();
                 let newv = match op {
-                    None => self.eval(value)?,
+                    None => self.eval_expected(value, Some(&expected))?,
                     Some(bop) => {
                         let rhs = self.eval(value)?;
-                        apply_binary(*bop, old.value, rhs, *line)?
+                        self.apply_binary_op(*bop, old.value, rhs, *line)?
                     }
                 };
                 self.assign(name, newv.clone(), *line)?;
@@ -1623,10 +1659,10 @@ impl<'a> Interp<'a> {
                     }
                 };
                 let newv = match op {
-                    None => self.eval(value)?,
+                    None => self.eval_expected(value, Some(&elem_ty))?,
                     Some(bop) => {
                         let rhs = self.eval(value)?;
-                        apply_binary(*bop, old, rhs, *line)?
+                        self.apply_binary_op(*bop, old, rhs, *line)?
                     }
                 };
                 let nty = newv.type_of();

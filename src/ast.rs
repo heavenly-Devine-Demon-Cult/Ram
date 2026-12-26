@@ -22,6 +22,8 @@ pub enum Type {
     Map(Box<Type>),
     /// Built-in lazy iterator value: `Iterator<T>`.
     Iter(Box<Type>),
+    /// Explicit runtime-polymorphic trait object: `dyn Trait`.
+    Dyn(String),
     /// Function value type: `fn(Int, Str) -> Bool`. A missing `-> T` in source
     /// means Unit return type.
     Func(Vec<Type>, Box<Type>),
@@ -563,6 +565,7 @@ impl Type {
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.key(), err.key()),
             Type::Map(inner) => format!("Map<{}>", inner.key()),
             Type::Iter(inner) => format!("Iterator<{}>", inner.key()),
+            Type::Dyn(trait_name) => format!("dyn {}", strip_module_prefixes(trait_name)),
             Type::Func(params, ret) => format!(
                 "fn({}) -> {}",
                 params
@@ -607,6 +610,7 @@ impl Type {
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
             Type::Map(inner) => format!("Map<{}>", inner.display()),
             Type::Iter(inner) => format!("Iterator<{}>", inner.display()),
+            Type::Dyn(trait_name) => format!("dyn {}", strip_module_prefixes(trait_name)),
             Type::Func(params, ret) => {
                 let ps = params
                     .iter()
@@ -760,6 +764,7 @@ pub fn subst_type(t: &Type, map: &HashMap<String, Type>) -> Type {
         ),
         Type::Map(inner) => Type::Map(Box::new(subst_type(inner, map))),
         Type::Iter(inner) => Type::Iter(Box::new(subst_type(inner, map))),
+        Type::Dyn(trait_name) => Type::Dyn(trait_name.clone()),
         Type::Func(params, ret) => Type::Func(
             params.iter().map(|t| subst_type(t, map)).collect(),
             Box::new(subst_type(ret, map)),
@@ -843,6 +848,14 @@ pub fn unify_type(
             _ => Err(format!(
                 "expected Iterator<{}>, found {}",
                 p.display(),
+                actual.display()
+            )),
+        },
+        Type::Dyn(p) => match actual {
+            Type::Dyn(a) if p == a => Ok(()),
+            _ => Err(format!(
+                "expected dyn {}, found {}",
+                strip_module_prefixes(p),
                 actual.display()
             )),
         },
@@ -1224,6 +1237,7 @@ pub fn type_contains_associated(t: &Type) -> bool {
         Type::Array(x) | Type::Option(x) | Type::Map(x) | Type::Iter(x) => {
             type_contains_associated(x)
         }
+        Type::Dyn(_) => false,
         Type::Tuple(xs) | Type::Generic(_, xs) => xs.iter().any(type_contains_associated),
         Type::Result(a, b) => type_contains_associated(a) || type_contains_associated(b),
         Type::Func(ps, r) => ps.iter().any(type_contains_associated) || type_contains_associated(r),
@@ -1302,6 +1316,7 @@ pub fn normalize_assoc_type(t: &Type, impls: &[ImplDef]) -> Result<Type, String>
         )),
         Type::Map(inner) => Ok(Type::Map(Box::new(normalize_assoc_type(inner, impls)?))),
         Type::Iter(inner) => Ok(Type::Iter(Box::new(normalize_assoc_type(inner, impls)?))),
+        Type::Dyn(trait_name) => Ok(Type::Dyn(trait_name.clone())),
         Type::Func(ps, ret) => Ok(Type::Func(
             ps.iter()
                 .map(|x| normalize_assoc_type(x, impls))

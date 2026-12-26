@@ -63,6 +63,7 @@ pub(crate) fn values_equal(a: &Value, b: &Value) -> bool {
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(u, v)| values_equal(u, v))
         }
         (Value::Closure(x), Value::Closure(y)) => Rc::ptr_eq(x, y),
+        (Value::Dyn(x), Value::Dyn(y)) => Rc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -195,7 +196,7 @@ pub(crate) fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalRe
                 _ => type_error(op, &l, &r, line),
             };
         }
-        (Closure(_), Closure(_)) => {
+        (Closure(_), Closure(_)) | (Dyn(_), Dyn(_)) => {
             if l.type_of() != r.type_of() {
                 return type_error(op, &l, &r, line);
             }

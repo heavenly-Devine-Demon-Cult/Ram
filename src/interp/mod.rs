@@ -29,7 +29,9 @@ pub(crate) use analyze::*;
 pub use analyze::{run, static_validate};
 pub(crate) use decl::*;
 pub(crate) use match_validate::*;
-pub(crate) use traits::validate_traits;
+pub(crate) use traits::{
+    is_builtin_prelude_trait, trait_object_safety_error, validate_dyn_type, validate_traits,
+};
 pub(crate) use values::*;
 
 /// Heap array value. Arrays are reference values: assigning or passing an array
@@ -114,6 +116,15 @@ pub enum IterState {
     },
 }
 
+/// Runtime trait-object handle. The boxed concrete value is shared, mirroring
+/// the heap-boxed payload used by the native backend. Mutable receivers are
+/// currently rejected by the object-safety rules.
+#[derive(Clone, Debug)]
+pub struct DynVal {
+    pub trait_name: String,
+    pub value: Value,
+}
+
 #[derive(Clone, Debug)]
 pub struct StructVal {
     pub name: String,
@@ -155,6 +166,8 @@ pub enum Value {
     Map(Rc<RefCell<MapVal>>),
     /// Lazy iterator value (single-pass reference handle).
     Iter(Rc<RefCell<IterVal>>),
+    /// Explicit trait-object value (`dyn Trait`).
+    Dyn(Rc<RefCell<DynVal>>),
     /// Tuple value. Tuples are immutable, so sharing the vector is not observable.
     Tuple(Vec<Value>),
     Struct(StructVal),
@@ -185,6 +198,7 @@ impl Value {
                 format!("Map {{ {} }}", parts.join(", "))
             }
             Value::Iter(_) => "<iterator>".to_string(),
+            Value::Dyn(d) => format!("<dyn {}>", strip_module_prefixes(&d.borrow().trait_name)),
             Value::Tuple(elems) => {
                 let parts: Vec<String> = elems.iter().map(|v| v.display()).collect();
                 if elems.len() == 1 {
@@ -228,6 +242,7 @@ impl Value {
             Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
             Value::Map(m) => Type::Map(Box::new(m.borrow().val.clone())),
             Value::Iter(it) => Type::Iter(Box::new(it.borrow().elem.clone())),
+            Value::Dyn(d) => Type::Dyn(d.borrow().trait_name.clone()),
             Value::Tuple(elems) => Type::Tuple(elems.iter().map(|v| v.type_of()).collect()),
             Value::Struct(s) => {
                 if s.type_args.is_empty() {
@@ -287,6 +302,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Result(ok, err) => format!("Result<{}, {}>", type_name(ok), type_name(err)),
         Type::Map(inner) => format!("Map<{}>", type_name(inner)),
         Type::Iter(inner) => format!("Iterator<{}>", type_name(inner)),
+        Type::Dyn(trait_name) => format!("dyn {}", strip_module_prefixes(trait_name)),
         Type::Func(params, ret) => {
             let ps = params.iter().map(type_name).collect::<Vec<_>>().join(", ");
             if matches!(ret.as_ref(), Type::Unit) {

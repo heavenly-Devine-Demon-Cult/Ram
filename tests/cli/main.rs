@@ -20,4 +20,5 @@ mod text_helpers;
 mod tooling;
 mod traits;
 mod traits_v3;
+mod traits_v4;
 mod tuples_gc;

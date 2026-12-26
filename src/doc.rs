@@ -254,6 +254,19 @@ pub fn generate(prog: &[Stmt], title: &str) -> String {
     );
     out.push_str("`for`/`prati` loops consume arrays, strings, maps, ranges and built-in iterators directly, and use `IntoIterator.into_iter()` followed by `Iterator.next()` for user-defined types. Existing eager array helpers (`map`, `filter`, `flat_map`, `any`, `all`, `find`, `reduce`, `sort_by`) remain available for compatibility.\n\n");
 
+    out.push_str("## Operator Traits and Dynamic Trait Objects\n\n");
+    out.push_str("Built-in operator traits (reserved names):\n\n");
+    out.push_str("- `trait Add { fn add(self, rhs: Self) -> Self }` (`+`)\n");
+    out.push_str("- `trait Sub { fn sub(self, rhs: Self) -> Self }` (`-`)\n");
+    out.push_str("- `trait Mul { fn mul(self, rhs: Self) -> Self }` (`*`)\n");
+    out.push_str("- `trait Div { fn div(self, rhs: Self) -> Self }` (`/`)\n");
+    out.push_str("- `trait Neg { fn neg(self) -> Self }` (unary `-`)\n");
+    out.push_str("- `trait Eq { fn eq(self, other: Self) -> Bool }` (`==`, `!=`)\n");
+    out.push_str("- `trait Ord { fn cmp(self, other: Self) -> Int }` (`<`, `<=`, `>`, `>=`; negative, zero or positive)\n");
+    out.push_str("- `trait Display { fn show(self) -> Str }` (explicit formatting; `print` does not call it automatically)\n\n");
+    out.push_str("Operator traits may be implemented for user-defined struct and enum types. Built-in operators on primitives, strings, arrays, maps, tuples and built-in enums keep their built-in behavior. `==`/`!=` use an explicit `Eq` impl when present and otherwise keep default structural equality.\n\n");
+    out.push_str("Dynamic trait objects use `dyn Trait` (Romanized Sanskrit alias `prakara Trait`). An object-safe trait has no generic parameters, no associated types, no generic methods and no `Self` in argument or return positions, and its methods cannot use mutable receivers in this release. `dyn Display` is the common example; `Iterator` and operator traits are not object-safe. A concrete value that implements the trait coerces to `dyn Trait` in annotations, parameters, returns, struct fields, tuples, arrays and maps. Methods dispatch through a vtable; `Trait.method(object, ...)` selects the trait explicitly. Trait objects are shared heap handles traced by the native collector, and `==`/`!=` on trait objects compare handle identity.\n\n");
+
     out.push_str("## Implementations\n\n");
     if impls.is_empty() {
         out.push_str("_No trait implementations._\n\n");
