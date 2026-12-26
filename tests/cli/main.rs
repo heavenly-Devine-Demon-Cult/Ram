@@ -18,4 +18,5 @@ mod stdlib_sorting;
 mod text_helpers;
 mod tooling;
 mod traits;
+mod traits_v3;
 mod tuples_gc;

@@ -1006,6 +1006,8 @@ impl Cg {
             } => self.emit_method_call(None, receiver, method, args, *line_no),
             Expr::TraitCall {
                 trait_name,
+                trait_args,
+                trait_assoc,
                 method,
                 args,
                 line: line_no,
@@ -1018,7 +1020,12 @@ impl Cg {
                         method
                     ));
                 }
-                self.emit_method_call(Some(trait_name), &args[0], method, &args[1..], *line_no)
+                let tref = TraitRef {
+                    name: trait_name.clone(),
+                    args: trait_args.clone(),
+                    assoc: trait_assoc.clone(),
+                };
+                self.emit_method_call(Some(&tref), &args[0], method, &args[1..], *line_no)
             }
             Expr::CallValue {
                 callee,

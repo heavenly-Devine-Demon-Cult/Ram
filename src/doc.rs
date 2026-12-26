@@ -27,7 +27,7 @@ fn binding_pattern_text(p: &BindingPattern) -> String {
     }
 }
 
-fn type_params_text(type_params: &[String], bounds: &[(String, Vec<String>)]) -> String {
+fn type_params_text(type_params: &[String], bounds: &[(String, Vec<TraitRef>)]) -> String {
     if type_params.is_empty() {
         return String::new();
     }
@@ -41,8 +41,7 @@ fn type_params_text(type_params: &[String], bounds: &[(String, Vec<String>)]) ->
                 .filter(|names| !names.is_empty());
             match bound_names {
                 Some(names) => {
-                    let shown: Vec<String> =
-                        names.iter().map(|n| strip_module_prefixes(n)).collect();
+                    let shown: Vec<String> = names.iter().map(|n| n.display()).collect();
                     format!("{}: {}", tp, shown.join(" + "))
                 }
                 None => tp.clone(),
@@ -57,9 +56,13 @@ fn params_text(params: &[Param]) -> String {
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let label = match &p.pattern {
-                Some(pat) => binding_pattern_text(pat),
-                None => p.name.clone(),
+            let label = if p.receiver_mut {
+                "mut self".to_string()
+            } else {
+                match &p.pattern {
+                    Some(pat) => binding_pattern_text(pat),
+                    None => p.name.clone(),
+                }
             };
             match &p.ty {
                 Some(t) => format!("{}: {}", label, t.display()),
@@ -199,10 +202,18 @@ pub fn generate(prog: &[Stmt], title: &str) -> String {
         out.push_str("_No traits._\n\n");
     } else {
         for td in traits {
+            let tparams = type_params_text(&td.type_params, &td.bounds);
             out.push_str(&format!(
-                "### `trait {}`\n\n",
-                strip_module_prefixes(&td.name)
+                "### `trait {}{}`\n\n",
+                strip_module_prefixes(&td.name),
+                tparams
             ));
+            for (aname, _) in &td.assoc_types {
+                out.push_str(&format!("- `type {}`\n", aname));
+            }
+            if !td.assoc_types.is_empty() && !td.methods.is_empty() {
+                out.push('\n');
+            }
             for m in &td.methods {
                 let ret = m
                     .ret
@@ -231,11 +242,27 @@ pub fn generate(prog: &[Stmt], title: &str) -> String {
     } else {
         for im in impls {
             let tparams = type_params_text(&im.type_params, &im.bounds);
+            let mut trait_part = strip_module_prefixes(&im.trait_name);
+            if !im.trait_args.is_empty() {
+                let args: Vec<String> = im.trait_args.iter().map(|t| t.display()).collect();
+                trait_part.push_str(&format!("<{}>", args.join(", ")));
+            }
+            let assoc_part = if im.trait_assoc.is_empty() {
+                String::new()
+            } else {
+                let bindings: Vec<String> = im
+                    .trait_assoc
+                    .iter()
+                    .map(|(n, t)| format!("type {} = {}", n, t.display()))
+                    .collect();
+                format!(" ({})", bindings.join(", "))
+            };
             out.push_str(&format!(
-                "- `impl{} {} for {}` with {}\n",
+                "- `impl{} {} for {}`{} with {}\n",
                 tparams,
-                strip_module_prefixes(&im.trait_name),
+                trait_part,
                 im.target.display(),
+                assoc_part,
                 im.methods
                     .iter()
                     .map(|m| format!("`{}`", m.name))

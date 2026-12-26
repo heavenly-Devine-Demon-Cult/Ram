@@ -214,6 +214,7 @@ pub fn type_name(t: &Type) -> String {
             args.iter().map(type_name).collect::<Vec<_>>().join(", ")
         ),
         Type::Param(name) => name.clone(),
+        Type::Associated { base, name } => format!("{}::{}", type_name(base), name),
         Type::Option(inner) => format!("Option<{}>", type_name(inner)),
         Type::Result(ok, err) => format!("Result<{}, {}>", type_name(ok), type_name(err)),
         Type::Map(inner) => format!("Map<{}>", type_name(inner)),
@@ -251,6 +252,12 @@ pub(crate) fn array_search_index(
         Some(i) => i as i64,
         None => -1,
     })
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum ReceiverPlace {
+    Var(String),
+    Field { root: String, path: Vec<String> },
 }
 
 #[derive(Clone)]

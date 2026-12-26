@@ -309,6 +309,11 @@ pub(crate) fn to_ctype<K>(
             Ok(func_ct(cps, cr))
         }
         Type::Param(name) => Err(format!("unresolved generic type parameter `{}`", name)),
+        Type::Associated { base, name } => Err(format!(
+            "unresolved associated type projection `{}::{}`",
+            base.display(),
+            name
+        )),
         Type::Option(inner) => {
             let it = to_ctype(inner, structs, enums)?;
             if it == CType::Unit {
@@ -395,6 +400,8 @@ impl Var {
 pub(crate) struct FnInfo {
     pub(crate) params: Vec<(String, CType)>,
     pub(crate) ret: CType,
+    /// True when the first parameter is a `mut self` receiver passed by pointer.
+    pub(crate) mutable_receiver: bool,
 }
 
 #[derive(Clone)]

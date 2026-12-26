@@ -1238,6 +1238,12 @@ impl<'a> Interp<'a> {
                 let f = self
                     .resolve_trait_method(None, method, &recv_val.type_of(), *line)
                     .map_err(EvalErr::Error)?;
+                let receiver_mut = f.params.first().map(|p| p.receiver_mut).unwrap_or(false);
+                let recv_place = if receiver_mut {
+                    Some(self.resolve_receiver_place(receiver, *line)?)
+                } else {
+                    None
+                };
                 let expected_ps: Vec<Option<Type>> =
                     f.params.iter().skip(1).map(|p| p.ty.clone()).collect();
                 let mut vals = Vec::with_capacity(args.len() + 1);
@@ -1245,10 +1251,28 @@ impl<'a> Interp<'a> {
                 for (a, exp) in args.iter().zip(expected_ps.iter()) {
                     vals.push(self.eval_expected(a, exp.as_ref())?);
                 }
-                self.invoke_fn_with_captures(&f, &format!("method `{}`", method), vals, &[], *line)
+                if let Some(place) = recv_place {
+                    self.invoke_fn_with_mut_receiver(
+                        &f,
+                        &format!("method `{}`", method),
+                        vals,
+                        place,
+                        *line,
+                    )
+                } else {
+                    self.invoke_fn_with_captures(
+                        &f,
+                        &format!("method `{}`", method),
+                        vals,
+                        &[],
+                        *line,
+                    )
+                }
             }
             Expr::TraitCall {
                 trait_name,
+                trait_args,
+                trait_assoc,
                 method,
                 args,
                 line,
@@ -1262,9 +1286,20 @@ impl<'a> Interp<'a> {
                     ));
                 }
                 let recv_val = self.eval(&args[0])?;
+                let tref = TraitRef {
+                    name: trait_name.clone(),
+                    args: trait_args.clone(),
+                    assoc: trait_assoc.clone(),
+                };
                 let f = self
-                    .resolve_trait_method(Some(trait_name), method, &recv_val.type_of(), *line)
+                    .resolve_trait_method(Some(&tref), method, &recv_val.type_of(), *line)
                     .map_err(EvalErr::Error)?;
+                let receiver_mut = f.params.first().map(|p| p.receiver_mut).unwrap_or(false);
+                let recv_place = if receiver_mut {
+                    Some(self.resolve_receiver_place(&args[0], *line)?)
+                } else {
+                    None
+                };
                 let expected_ps: Vec<Option<Type>> =
                     f.params.iter().skip(1).map(|p| p.ty.clone()).collect();
                 let mut vals = Vec::with_capacity(args.len());
@@ -1273,7 +1308,11 @@ impl<'a> Interp<'a> {
                     vals.push(self.eval_expected(a, exp.as_ref())?);
                 }
                 let label = format!("{}.{}", strip_module_prefixes(trait_name), method);
-                self.invoke_fn_with_captures(&f, &label, vals, &[], *line)
+                if let Some(place) = recv_place {
+                    self.invoke_fn_with_mut_receiver(&f, &label, vals, place, *line)
+                } else {
+                    self.invoke_fn_with_captures(&f, &label, vals, &[], *line)
+                }
             }
             Expr::CallValue { callee, args, line } => {
                 let callee_val = self.eval(callee)?;
@@ -1337,6 +1376,7 @@ impl<'a> Interp<'a> {
                         name: p.name.clone(),
                         pattern: None,
                         ty: Some(ty),
+                        receiver_mut: false,
                     });
                 }
                 let ret_ty = ret.clone().unwrap_or(Type::Unit);

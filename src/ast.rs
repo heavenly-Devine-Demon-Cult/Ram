@@ -23,8 +23,39 @@ pub enum Type {
     /// Function value type: `fn(Int, Str) -> Bool`. A missing `-> T` in source
     /// means Unit return type.
     Func(Vec<Type>, Box<Type>),
-    /// A type parameter inside a generic function, e.g. `T` in `fn id<T>(x: T) -> T`.
+    /// A type parameter inside a generic function or trait, e.g. `T`.
     Param(String),
+    /// Associated type projection, e.g. `Self::Item` or `I::Item`.
+    Associated {
+        base: Box<Type>,
+        name: String,
+    },
+}
+
+/// A reference to a trait, optionally with generic type arguments and
+/// associated-type bindings, e.g. `Iterator<Item = Int>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraitRef {
+    pub name: String,
+    pub args: Vec<Type>,
+    pub assoc: Vec<(String, Type)>,
+}
+
+impl TraitRef {
+    pub fn display(&self) -> String {
+        if self.args.is_empty() && self.assoc.is_empty() {
+            return strip_module_prefixes(&self.name);
+        }
+        let mut parts: Vec<String> = self.args.iter().map(|t| t.display()).collect();
+        for (n, t) in &self.assoc {
+            parts.push(format!("{} = {}", n, t.display()));
+        }
+        format!(
+            "{}<{}>",
+            strip_module_prefixes(&self.name),
+            parts.join(", ")
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +149,8 @@ pub struct Param {
     /// Optional irrefutable destructuring pattern for a function parameter.
     pub pattern: Option<BindingPattern>,
     pub ty: Option<Type>,
+    /// True for `mut self` / `cara self` method receivers.
+    pub receiver_mut: bool,
 }
 
 /// Human-readable label for a function parameter, used in diagnostics.
@@ -136,7 +169,7 @@ pub struct FnDef {
     pub is_pub: bool,
     pub type_params: Vec<String>,
     /// Trait bounds on type parameters, e.g. `T: Show + Debug`.
-    pub bounds: Vec<(String, Vec<String>)>,
+    pub bounds: Vec<(String, Vec<TraitRef>)>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub body: Vec<Stmt>,
@@ -169,6 +202,7 @@ pub fn trait_default_fn(sig: &TraitMethodSig, target: &Type) -> FnDef {
             } else {
                 p.ty.clone()
             },
+            receiver_mut: p.receiver_mut,
         })
         .collect();
     FnDef {
@@ -188,6 +222,12 @@ pub fn trait_default_fn(sig: &TraitMethodSig, target: &Type) -> FnDef {
 pub struct TraitDef {
     pub name: String,
     pub is_pub: bool,
+    /// Generic type parameters declared on the trait, e.g. `T` in `Convert<T>`.
+    pub type_params: Vec<String>,
+    /// Bounds on the trait's own type parameters.
+    pub bounds: Vec<(String, Vec<TraitRef>)>,
+    /// Required associated type names (with source lines).
+    pub assoc_types: Vec<(String, usize)>,
     pub methods: Vec<TraitMethodSig>,
     pub line: usize,
 }
@@ -197,8 +237,12 @@ pub struct TraitDef {
 #[derive(Debug, Clone)]
 pub struct ImplDef {
     pub trait_name: String,
+    /// Concrete trait type arguments after `Convert<...>`.
+    pub trait_args: Vec<Type>,
+    /// Associated type bindings declared inside the impl (`type Item = Int`).
+    pub trait_assoc: Vec<(String, Type)>,
     pub type_params: Vec<String>,
-    pub bounds: Vec<(String, Vec<String>)>,
+    pub bounds: Vec<(String, Vec<TraitRef>)>,
     pub target: Type,
     pub methods: Vec<FnDef>,
     pub line: usize,
@@ -427,6 +471,8 @@ pub enum Expr {
     /// Explicit trait-qualified call `Trait.method(receiver, args...)`.
     TraitCall {
         trait_name: String,
+        trait_args: Vec<Type>,
+        trait_assoc: Vec<(String, Type)>,
         method: String,
         args: Vec<Expr>,
         line: usize,
@@ -505,6 +551,7 @@ impl Type {
                 }
             }
             Type::Struct(n) | Type::Param(n) => n.clone(),
+            Type::Associated { base, name } => format!("{}::{}", base.key(), name),
             Type::Generic(n, args) => format!(
                 "{}<{}>",
                 n,
@@ -552,6 +599,7 @@ impl Type {
                     .join(", ")
             ),
             Type::Param(n) => n.clone(),
+            Type::Associated { base, name } => format!("{}::{}", base.display(), name),
             Type::Option(inner) => format!("Option<{}>", inner.display()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
             Type::Map(inner) => format!("Map<{}>", inner.display()),
@@ -628,6 +676,18 @@ pub fn subst_type(t: &Type, map: &HashMap<String, Type>) -> Type {
             .get(n)
             .cloned()
             .unwrap_or_else(|| Type::Param(n.clone())),
+        Type::Associated { base, name } => {
+            let b = subst_type(base, map);
+            if let Type::Param(ref p) = b {
+                if let Some(t) = map.get(&format!("{}::{}", p, name)) {
+                    return t.clone();
+                }
+            }
+            Type::Associated {
+                base: Box::new(b),
+                name: name.clone(),
+            }
+        }
         Type::Array(inner) => Type::Array(Box::new(subst_type(inner, map))),
         Type::Tuple(elems) => Type::Tuple(elems.iter().map(|e| subst_type(e, map)).collect()),
         Type::Generic(name, args) => Type::Generic(
@@ -725,6 +785,14 @@ pub fn unify_type(
                 }
                 unify_type(pret, aret, map)
             }
+            _ => Err(format!(
+                "expected {}, found {}",
+                pattern.display(),
+                actual.display()
+            )),
+        },
+        Type::Associated { base: pb, name: pn } => match actual {
+            Type::Associated { base: ab, name: an } if pn == an => unify_type(pb, ab, map),
             _ => Err(format!(
                 "expected {}, found {}",
                 pattern.display(),
@@ -883,11 +951,18 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
         },
         Expr::TraitCall {
             trait_name,
+            trait_args,
+            trait_assoc,
             method,
             args,
             line,
         } => Expr::TraitCall {
             trait_name: trait_name.clone(),
+            trait_args: trait_args.iter().map(|t| subst_type(t, map)).collect(),
+            trait_assoc: trait_assoc
+                .iter()
+                .map(|(n, t)| (n.clone(), subst_type(t, map)))
+                .collect(),
             method: method.clone(),
             args: args.iter().map(|x| subst_expr(x, map)).collect(),
             line: *line,
@@ -909,6 +984,7 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
                     name: p.name.clone(),
                     pattern: p.pattern.as_ref().map(|q| subst_binding_pattern(q, map)),
                     ty: p.ty.as_ref().map(|t| subst_type(t, map)),
+                    receiver_mut: p.receiver_mut,
                 })
                 .collect(),
             ret: ret.as_ref().map(|t| subst_type(t, map)),
@@ -1073,6 +1149,470 @@ fn subst_binding_pattern(p: &BindingPattern, map: &HashMap<String, Type>) -> Bin
     }
 }
 
+/// Whether a type contains an associated projection such as `I::Item`.
+pub fn type_contains_associated(t: &Type) -> bool {
+    match t {
+        Type::Associated { .. } => true,
+        Type::Array(x) | Type::Option(x) | Type::Map(x) => type_contains_associated(x),
+        Type::Tuple(xs) | Type::Generic(_, xs) => xs.iter().any(type_contains_associated),
+        Type::Result(a, b) => type_contains_associated(a) || type_contains_associated(b),
+        Type::Func(ps, r) => ps.iter().any(type_contains_associated) || type_contains_associated(r),
+        _ => false,
+    }
+}
+
+pub fn subst_trait_ref(tr: &TraitRef, map: &HashMap<String, Type>) -> TraitRef {
+    TraitRef {
+        name: tr.name.clone(),
+        args: tr.args.iter().map(|t| subst_type(t, map)).collect(),
+        assoc: tr
+            .assoc
+            .iter()
+            .map(|(n, t)| (n.clone(), subst_type(t, map)))
+            .collect(),
+    }
+}
+
+/// Resolve associated-type projections like `RangeIter::Item` once the base
+/// has become a concrete type. Generic impl targets are matched and their
+/// associated bindings instantiated.
+pub fn normalize_assoc_type(t: &Type, impls: &[ImplDef]) -> Result<Type, String> {
+    match t {
+        Type::Associated { base, name } => {
+            let b = normalize_assoc_type(base, impls)?;
+            if let Type::Param(n) = &b {
+                return Err(format!(
+                    "unresolved associated type projection `{}::{}`",
+                    n, name
+                ));
+            }
+            let mut results: Vec<Type> = Vec::new();
+            for im in impls {
+                let mut map = HashMap::new();
+                if unify_type(&im.target, &b, &mut map).is_ok() {
+                    if let Some((_, at)) = im.trait_assoc.iter().find(|(n, _)| n == name) {
+                        let concrete = subst_type(at, &map);
+                        let norm = normalize_assoc_type(&concrete, impls)?;
+                        if !results.contains(&norm) {
+                            results.push(norm);
+                        }
+                    }
+                }
+            }
+            match results.len() {
+                0 => Err(format!(
+                    "no associated type `{}` found for {}",
+                    name,
+                    b.display()
+                )),
+                1 => Ok(results.remove(0)),
+                _ => Err(format!(
+                    "ambiguous associated type `{}` for {}",
+                    name,
+                    b.display()
+                )),
+            }
+        }
+        Type::Array(inner) => Ok(Type::Array(Box::new(normalize_assoc_type(inner, impls)?))),
+        Type::Tuple(xs) => xs
+            .iter()
+            .map(|x| normalize_assoc_type(x, impls))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Type::Tuple),
+        Type::Generic(n, args) => Ok(Type::Generic(
+            n.clone(),
+            args.iter()
+                .map(|x| normalize_assoc_type(x, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        Type::Option(inner) => Ok(Type::Option(Box::new(normalize_assoc_type(inner, impls)?))),
+        Type::Result(a, b) => Ok(Type::Result(
+            Box::new(normalize_assoc_type(a, impls)?),
+            Box::new(normalize_assoc_type(b, impls)?),
+        )),
+        Type::Map(inner) => Ok(Type::Map(Box::new(normalize_assoc_type(inner, impls)?))),
+        Type::Func(ps, ret) => Ok(Type::Func(
+            ps.iter()
+                .map(|x| normalize_assoc_type(x, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            Box::new(normalize_assoc_type(ret, impls)?),
+        )),
+        other => Ok(other.clone()),
+    }
+}
+
+/// Normalize associated projections throughout a specialized function and
+/// remove any now-concrete type parameters from its signature.
+pub fn normalize_assoc_fn(f: &FnDef, impls: &[ImplDef]) -> Result<FnDef, String> {
+    let mut out = f.clone();
+    for p in &mut out.params {
+        if let Some(t) = &mut p.ty {
+            *t = normalize_assoc_type(t, impls)?;
+        }
+    }
+    if let Some(r) = &mut out.ret {
+        *r = normalize_assoc_type(r, impls)?;
+    }
+    // Body annotations/expressions can also mention projections.
+    out.body = normalize_assoc_stmts(&f.body, impls)?;
+    Ok(out)
+}
+
+fn normalize_assoc_expr(e: &Expr, impls: &[ImplDef]) -> Result<Expr, String> {
+    Ok(match e {
+        Expr::Call {
+            name,
+            type_args,
+            args,
+            line,
+        } => Expr::Call {
+            name: name.clone(),
+            type_args: type_args
+                .iter()
+                .map(|t| normalize_assoc_type(t, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            args: args
+                .iter()
+                .map(|a| normalize_assoc_expr(a, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            line: *line,
+        },
+        Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            line,
+        } => Expr::MethodCall {
+            receiver: Box::new(normalize_assoc_expr(receiver, impls)?),
+            method: method.clone(),
+            args: args
+                .iter()
+                .map(|a| normalize_assoc_expr(a, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            line: *line,
+        },
+        Expr::TraitCall {
+            trait_name,
+            trait_args,
+            trait_assoc,
+            method,
+            args,
+            line,
+        } => Expr::TraitCall {
+            trait_name: trait_name.clone(),
+            trait_args: trait_args
+                .iter()
+                .map(|t| normalize_assoc_type(t, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            trait_assoc: trait_assoc
+                .iter()
+                .map(|(n, t)| {
+                    Ok::<(String, Type), String>((n.clone(), normalize_assoc_type(t, impls)?))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            method: method.clone(),
+            args: args
+                .iter()
+                .map(|a| normalize_assoc_expr(a, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            line: *line,
+        },
+        Expr::CallValue { callee, args, line } => Expr::CallValue {
+            callee: Box::new(normalize_assoc_expr(callee, impls)?),
+            args: args
+                .iter()
+                .map(|a| normalize_assoc_expr(a, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            line: *line,
+        },
+        Expr::Array(xs) => Expr::Array(
+            xs.iter()
+                .map(|x| normalize_assoc_expr(x, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        Expr::Tuple(xs) => Expr::Tuple(
+            xs.iter()
+                .map(|x| normalize_assoc_expr(x, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        Expr::StructLit {
+            name,
+            type_args,
+            fields,
+            line,
+        } => Expr::StructLit {
+            name: name.clone(),
+            type_args: type_args
+                .iter()
+                .map(|t| normalize_assoc_type(t, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            fields: fields
+                .iter()
+                .map(|(n, x)| -> Result<(String, Expr), String> {
+                    Ok((n.clone(), normalize_assoc_expr(x, impls)?))
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            line: *line,
+        },
+        Expr::EnumInit {
+            enum_name,
+            type_args,
+            variant,
+            args,
+            line,
+        } => Expr::EnumInit {
+            enum_name: enum_name.clone(),
+            type_args: type_args
+                .iter()
+                .map(|t| normalize_assoc_type(t, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            variant: variant.clone(),
+            args: args
+                .iter()
+                .map(|a| normalize_assoc_expr(a, impls))
+                .collect::<Result<Vec<_>, _>>()?,
+            line: *line,
+        },
+        Expr::MapNew { value_ty, line } => Expr::MapNew {
+            value_ty: match value_ty {
+                Some(t) => Some(normalize_assoc_type(t, impls)?),
+                None => None,
+            },
+            line: *line,
+        },
+        Expr::Match {
+            scrutinee,
+            arms,
+            line,
+        } => Expr::Match {
+            scrutinee: Box::new(normalize_assoc_expr(scrutinee, impls)?),
+            arms: arms
+                .iter()
+                .map(|a| -> Result<MatchArm, String> {
+                    Ok(MatchArm {
+                        pattern: a.pattern.clone(),
+                        guard: match &a.guard {
+                            Some((g, l)) => Some((normalize_assoc_expr(g, impls)?, *l)),
+                            None => None,
+                        },
+                        body: normalize_assoc_expr(&a.body, impls)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            line: *line,
+        },
+        Expr::Field {
+            target,
+            field,
+            line,
+        } => Expr::Field {
+            target: Box::new(normalize_assoc_expr(target, impls)?),
+            field: field.clone(),
+            line: *line,
+        },
+        Expr::TupleIndex {
+            target,
+            index,
+            line,
+        } => Expr::TupleIndex {
+            target: Box::new(normalize_assoc_expr(target, impls)?),
+            index: *index,
+            line: *line,
+        },
+        Expr::Index {
+            target,
+            index,
+            line,
+        } => Expr::Index {
+            target: Box::new(normalize_assoc_expr(target, impls)?),
+            index: Box::new(normalize_assoc_expr(index, impls)?),
+            line: *line,
+        },
+        Expr::Slice {
+            target,
+            start,
+            end,
+            line,
+        } => Expr::Slice {
+            target: Box::new(normalize_assoc_expr(target, impls)?),
+            start: Box::new(normalize_assoc_expr(start, impls)?),
+            end: Box::new(normalize_assoc_expr(end, impls)?),
+            line: *line,
+        },
+        Expr::Assign {
+            name,
+            op,
+            value,
+            line,
+        } => Expr::Assign {
+            name: name.clone(),
+            op: *op,
+            value: Box::new(normalize_assoc_expr(value, impls)?),
+            line: *line,
+        },
+        Expr::IndexAssign {
+            name,
+            index,
+            op,
+            value,
+            line,
+        } => Expr::IndexAssign {
+            name: name.clone(),
+            index: Box::new(normalize_assoc_expr(index, impls)?),
+            op: *op,
+            value: Box::new(normalize_assoc_expr(value, impls)?),
+            line: *line,
+        },
+        Expr::FieldAssign {
+            name,
+            path,
+            op,
+            value,
+            line,
+        } => Expr::FieldAssign {
+            name: name.clone(),
+            path: path.clone(),
+            op: *op,
+            value: Box::new(normalize_assoc_expr(value, impls)?),
+            line: *line,
+        },
+        Expr::Unary { op, expr, line } => Expr::Unary {
+            op: *op,
+            expr: Box::new(normalize_assoc_expr(expr, impls)?),
+            line: *line,
+        },
+        Expr::Binary { op, lhs, rhs, line } => Expr::Binary {
+            op: *op,
+            lhs: Box::new(normalize_assoc_expr(lhs, impls)?),
+            rhs: Box::new(normalize_assoc_expr(rhs, impls)?),
+            line: *line,
+        },
+        Expr::Try { expr, line } => Expr::Try {
+            expr: Box::new(normalize_assoc_expr(expr, impls)?),
+            line: *line,
+        },
+        Expr::If {
+            cond,
+            then_body,
+            else_branch,
+        } => Expr::If {
+            cond: Box::new(normalize_assoc_expr(cond, impls)?),
+            then_body: normalize_assoc_stmts(then_body, impls)?,
+            else_branch: match else_branch {
+                Some(b) => Some(Box::new(normalize_assoc_expr(b, impls)?)),
+                None => None,
+            },
+        },
+        Expr::Block(stmts) => Expr::Block(normalize_assoc_stmts(stmts, impls)?),
+        Expr::Lambda {
+            params,
+            ret,
+            body,
+            line,
+        } => Expr::Lambda {
+            params: params
+                .iter()
+                .map(|p| -> Result<Param, String> {
+                    Ok(Param {
+                        name: p.name.clone(),
+                        pattern: p.pattern.clone(),
+                        ty: match &p.ty {
+                            Some(t) => Some(normalize_assoc_type(t, impls)?),
+                            None => None,
+                        },
+                        receiver_mut: p.receiver_mut,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            ret: match ret {
+                Some(t) => Some(normalize_assoc_type(t, impls)?),
+                None => None,
+            },
+            body: normalize_assoc_stmts(body, impls)?,
+            line: *line,
+        },
+        other => other.clone(),
+    })
+}
+
+fn normalize_assoc_stmts(stmts: &[Stmt], impls: &[ImplDef]) -> Result<Vec<Stmt>, String> {
+    let mut out = Vec::with_capacity(stmts.len());
+    for st in stmts {
+        out.push(match st {
+            Stmt::Let {
+                name,
+                mutable,
+                ty,
+                value,
+                line,
+            } => Stmt::Let {
+                name: name.clone(),
+                mutable: *mutable,
+                ty: match ty {
+                    Some(t) => Some(normalize_assoc_type(t, impls)?),
+                    None => None,
+                },
+                value: normalize_assoc_expr(value, impls)?,
+                line: *line,
+            },
+            Stmt::LetPat {
+                pattern,
+                mutable,
+                ty,
+                value,
+                line,
+            } => Stmt::LetPat {
+                pattern: pattern.clone(),
+                mutable: *mutable,
+                ty: match ty {
+                    Some(t) => Some(normalize_assoc_type(t, impls)?),
+                    None => None,
+                },
+                value: normalize_assoc_expr(value, impls)?,
+                line: *line,
+            },
+            Stmt::Expr { expr, semi } => Stmt::Expr {
+                expr: normalize_assoc_expr(expr, impls)?,
+                semi: *semi,
+            },
+            Stmt::Return(Some(e)) => Stmt::Return(Some(normalize_assoc_expr(e, impls)?)),
+            Stmt::While {
+                label,
+                cond,
+                body,
+                line,
+            } => Stmt::While {
+                label: label.clone(),
+                cond: normalize_assoc_expr(cond, impls)?,
+                body: normalize_assoc_stmts(body, impls)?,
+                line: *line,
+            },
+            Stmt::For {
+                label,
+                var,
+                iter,
+                body,
+                line,
+            } => Stmt::For {
+                label: label.clone(),
+                var: var.clone(),
+                iter: match iter {
+                    ForIter::Range { start, end } => ForIter::Range {
+                        start: normalize_assoc_expr(start, impls)?,
+                        end: normalize_assoc_expr(end, impls)?,
+                    },
+                    ForIter::Array(e) => ForIter::Array(normalize_assoc_expr(e, impls)?),
+                },
+                body: normalize_assoc_stmts(body, impls)?,
+                line: *line,
+            },
+            Stmt::Block(body) => Stmt::Block(normalize_assoc_stmts(body, impls)?),
+            other => other.clone(),
+        });
+    }
+    Ok(out)
+}
+
 pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
     FnDef {
         name: f.name.clone(),
@@ -1086,6 +1626,7 @@ pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
                 name: p.name.clone(),
                 pattern: p.pattern.as_ref().map(|q| subst_binding_pattern(q, map)),
                 ty: p.ty.as_ref().map(|t| subst_type(t, map)),
+                receiver_mut: p.receiver_mut,
             })
             .collect(),
         ret: f.ret.as_ref().map(|t| subst_type(t, map)),
@@ -1118,25 +1659,26 @@ pub fn prefer_bound_method_calls(f: &FnDef, traits: &HashMap<String, TraitDef>) 
 fn bound_trait_for_method(
     ty: &Type,
     method: &str,
-    bounds: &[(String, Vec<String>)],
+    bounds: &[(String, Vec<TraitRef>)],
     traits: &HashMap<String, TraitDef>,
-) -> Option<String> {
+) -> Option<TraitRef> {
     let Type::Param(param) = ty else { return None };
-    let mut found: Option<String> = None;
-    for (p, names) in bounds {
+    let mut found: Option<TraitRef> = None;
+    for (p, refs) in bounds {
         if p != param {
             continue;
         }
-        for n in names {
+        for tr in refs {
+            let n = &tr.name;
             if let Some(td) = traits.get(n) {
                 if td.methods.iter().any(|m| m.name == method) {
                     if let Some(prev) = &found {
-                        if prev != n {
+                        if prev != tr {
                             // Ambiguous bounds are left to normal resolution.
                             return None;
                         }
                     } else {
-                        found = Some(n.clone());
+                        found = Some(tr.clone());
                     }
                 }
             }
@@ -1148,7 +1690,7 @@ fn bound_trait_for_method(
 fn rewrite_bound_expr(
     e: &mut Expr,
     scopes: &mut Vec<HashMap<String, Type>>,
-    bounds: &[(String, Vec<String>)],
+    bounds: &[(String, Vec<TraitRef>)],
     traits: &HashMap<String, TraitDef>,
 ) {
     match e {
@@ -1186,11 +1728,13 @@ fn rewrite_bound_expr(
                 None
             };
             if let Some(ty) = ty {
-                if let Some(trait_name) = bound_trait_for_method(&ty, method, bounds, traits) {
+                if let Some(tref) = bound_trait_for_method(&ty, method, bounds, traits) {
                     let mut call_args = vec![(**receiver).clone()];
                     call_args.append(args);
                     *e = Expr::TraitCall {
-                        trait_name,
+                        trait_name: tref.name,
+                        trait_args: tref.args,
+                        trait_assoc: tref.assoc,
                         method: method.clone(),
                         args: call_args,
                         line: *line,
@@ -1271,7 +1815,7 @@ fn rewrite_bound_expr(
 fn rewrite_bound_stmt(
     st: &mut Stmt,
     scopes: &mut Vec<HashMap<String, Type>>,
-    bounds: &[(String, Vec<String>)],
+    bounds: &[(String, Vec<TraitRef>)],
     traits: &HashMap<String, TraitDef>,
 ) {
     match st {

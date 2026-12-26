@@ -1,5 +1,53 @@
 use super::*;
 
+fn replace_self_assoc(t: &Type, assoc: &[(String, Type)]) -> Type {
+    match t {
+        Type::Associated { base, name } => {
+            if matches!(base.as_ref(), Type::Param(n) if n == "Self") {
+                if let Some((_, ty)) = assoc.iter().find(|(n, _)| n == name) {
+                    return ty.clone();
+                }
+            }
+            Type::Associated {
+                base: Box::new(replace_self_assoc(base, assoc)),
+                name: name.clone(),
+            }
+        }
+        Type::Array(x) => Type::Array(Box::new(replace_self_assoc(x, assoc))),
+        Type::Tuple(xs) => Type::Tuple(xs.iter().map(|x| replace_self_assoc(x, assoc)).collect()),
+        Type::Generic(n, xs) => Type::Generic(
+            n.clone(),
+            xs.iter().map(|x| replace_self_assoc(x, assoc)).collect(),
+        ),
+        Type::Option(x) => Type::Option(Box::new(replace_self_assoc(x, assoc))),
+        Type::Result(a, b) => Type::Result(
+            Box::new(replace_self_assoc(a, assoc)),
+            Box::new(replace_self_assoc(b, assoc)),
+        ),
+        Type::Map(x) => Type::Map(Box::new(replace_self_assoc(x, assoc))),
+        Type::Func(ps, r) => Type::Func(
+            ps.iter().map(|x| replace_self_assoc(x, assoc)).collect(),
+            Box::new(replace_self_assoc(r, assoc)),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn instantiate_trait_type(
+    t: &Type,
+    self_map: &HashMap<String, Type>,
+    assoc: &[(String, Type)],
+    impls: &[ImplDef],
+) -> Result<Type, String> {
+    let assoc_subst: Vec<(String, Type)> = assoc
+        .iter()
+        .map(|(n, ty)| (n.clone(), subst_type(ty, self_map)))
+        .collect();
+    let replaced = replace_self_assoc(t, &assoc_subst);
+    let substituted = subst_type(&replaced, self_map);
+    normalize_assoc_type(&substituted, impls)
+}
+
 /// Validate trait declarations, impl blocks and trait bounds, returning the
 /// trait/impl tables used by runtime method dispatch.
 pub(crate) fn validate_traits<'p>(
@@ -22,6 +70,17 @@ pub(crate) fn validate_traits<'p>(
                     td.line,
                     strip_module_prefixes(&td.name)
                 ));
+            }
+            let mut seen_assoc = std::collections::HashSet::new();
+            for (an, aline) in &td.assoc_types {
+                if !seen_assoc.insert(an.as_str()) {
+                    return Err(format!(
+                        "{}: duplicate associated type `{}` in trait `{}`",
+                        aline,
+                        an,
+                        strip_module_prefixes(&td.name)
+                    ));
+                }
             }
             let mut seen = std::collections::HashSet::new();
             for m in &td.methods {
@@ -52,15 +111,56 @@ pub(crate) fn validate_traits<'p>(
                             m.line, p.name, m.name
                         ));
                     }
+                    if p.receiver_mut {
+                        return Err(format!(
+                            "{}: `mut`/`cara` receiver modifier is only valid on `self`",
+                            m.line
+                        ));
+                    }
                 }
+            }
+            for (param, refs) in &td.bounds {
+                if !td.type_params.contains(param) {
+                    return Err(format!(
+                        "{}: bound on `{}` in trait `{}` does not name a trait type parameter",
+                        td.line,
+                        param,
+                        strip_module_prefixes(&td.name)
+                    ));
+                }
+                let _ = refs;
             }
             traits.insert(td.name.clone(), td.clone());
         }
     }
 
-    // Function trait bounds must mention declared type parameters and known traits.
+    // Bound trait names must exist. (Full satisfaction is checked per call/impl.)
+    let check_bounds =
+        |bounds: &[(String, Vec<TraitRef>)], owner: &str, line: usize| -> Result<(), String> {
+            for (param, refs) in bounds {
+                for tr in refs {
+                    if !traits.contains_key(&tr.name) {
+                        return Err(format!(
+                            "{}: unknown trait `{}` in bound for type parameter `{}` of {}",
+                            line,
+                            strip_module_prefixes(&tr.name),
+                            param,
+                            owner
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        };
+    for td in traits.values() {
+        check_bounds(
+            &td.bounds,
+            &format!("trait `{}`", strip_module_prefixes(&td.name)),
+            td.line,
+        )?;
+    }
     for f in fns.values() {
-        for (param, names) in &f.bounds {
+        for (param, _) in &f.bounds {
             if !f.type_params.contains(param) {
                 return Err(format!(
                     "{}: bound on `{}` in function `{}` does not name a type parameter",
@@ -69,23 +169,16 @@ pub(crate) fn validate_traits<'p>(
                     strip_module_prefixes(&f.name)
                 ));
             }
-            for n in names {
-                if !traits.contains_key(n) {
-                    return Err(format!(
-                        "{}: unknown trait `{}` in bound for type parameter `{}` of function `{}`",
-                        f.line,
-                        strip_module_prefixes(n),
-                        param,
-                        strip_module_prefixes(&f.name)
-                    ));
-                }
-            }
         }
+        check_bounds(
+            &f.bounds,
+            &format!("function `{}`", strip_module_prefixes(&f.name)),
+            f.line,
+        )?;
     }
 
     let mut impls: Vec<ImplDef> = Vec::new();
-    let mut impl_keys: std::collections::HashSet<(String, String)> =
-        std::collections::HashSet::new();
+    let mut impl_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in prog {
         let Stmt::ImplDef(im) = s else { continue };
         let tname = strip_module_prefixes(&im.trait_name).to_string();
@@ -96,7 +189,60 @@ pub(crate) fn validate_traits<'p>(
                 strip_module_prefixes(&im.trait_name)
             )
         })?;
-        let key = (im.trait_name.clone(), im.target.key());
+        if im.trait_args.len() != trait_def.type_params.len() {
+            return Err(format!(
+                "{}: trait `{}` expects {} type argument(s), got {}",
+                im.line,
+                tname,
+                trait_def.type_params.len(),
+                im.trait_args.len()
+            ));
+        }
+        for (param, _) in &im.bounds {
+            if !im.type_params.contains(param) {
+                return Err(format!(
+                    "{}: bound on `{}` in impl block does not name an impl type parameter",
+                    im.line, param
+                ));
+            }
+        }
+        check_bounds(&im.bounds, "impl block", im.line)?;
+
+        // Associated type binding validation.
+        let mut seen_assoc: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (an, _) in &im.trait_assoc {
+            if !trait_def.assoc_types.iter().any(|(n, _)| n == an) {
+                return Err(format!(
+                    "{}: trait `{}` has no associated type `{}`",
+                    im.line, tname, an
+                ));
+            }
+            if !seen_assoc.insert(an.clone()) {
+                return Err(format!(
+                    "{}: duplicate associated type binding `{}` in impl of trait `{}` for {}",
+                    im.line,
+                    an,
+                    tname,
+                    im.target.display()
+                ));
+            }
+        }
+        for (an, aline) in &trait_def.assoc_types {
+            if !seen_assoc.contains(an) {
+                return Err(format!(
+                    "{}: impl of trait `{}` for {} is missing associated type `{}` (declared at line {})",
+                    im.line, tname, im.target.display(), an, aline
+                ));
+            }
+        }
+
+        let trait_arg_keys: Vec<String> = im.trait_args.iter().map(|t| t.key()).collect();
+        let key = format!(
+            "{}<{}>#{}",
+            im.trait_name,
+            trait_arg_keys.join(","),
+            im.target.key()
+        );
         if !impl_keys.insert(key) {
             return Err(format!(
                 "{}: duplicate impl of trait `{}` for type {}",
@@ -105,27 +251,17 @@ pub(crate) fn validate_traits<'p>(
                 im.target.display()
             ));
         }
-        for (param, names) in &im.bounds {
-            if !im.type_params.contains(param) {
-                return Err(format!(
-                    "{}: bound on `{}` in impl block does not name an impl type parameter",
-                    im.line, param
-                ));
-            }
-            for n in names {
-                if !traits.contains_key(n) {
-                    return Err(format!(
-                        "{}: unknown trait `{}` in bound for type parameter `{}` of impl block",
-                        im.line,
-                        strip_module_prefixes(n),
-                        param
-                    ));
-                }
-            }
+
+        let mut seen_methods = std::collections::HashSet::new();
+        let mut check_impls = impls.clone();
+        check_impls.push(im.clone());
+        let mut self_map: HashMap<String, Type> = HashMap::new();
+        self_map.insert("Self".to_string(), im.target.clone());
+        for (tp, ta) in trait_def.type_params.iter().zip(im.trait_args.iter()) {
+            self_map.insert(tp.clone(), ta.clone());
         }
-        let mut seen = std::collections::HashSet::new();
         for m in &im.methods {
-            if !seen.insert(m.name.as_str()) {
+            if !seen_methods.insert(m.name.as_str()) {
                 return Err(format!(
                     "{}: duplicate method `{}` in impl of trait `{}` for {}",
                     m.line,
@@ -166,6 +302,19 @@ pub(crate) fn validate_traits<'p>(
                     m.line, m.name
                 ));
             }
+            if m.params[0].receiver_mut != sig.params[0].receiver_mut {
+                return Err(format!(
+                    "{}: method `{}` receiver mutability does not match trait `{}` (use `{}self`)",
+                    m.line,
+                    m.name,
+                    tname,
+                    if sig.params[0].receiver_mut {
+                        "mut "
+                    } else {
+                        ""
+                    }
+                ));
+            }
             if m.params[0].ty != Some(im.target.clone()) {
                 return Err(format!(
                     "{}: receiver `self` of method `{}` must have type {}",
@@ -174,8 +323,6 @@ pub(crate) fn validate_traits<'p>(
                     im.target.display()
                 ));
             }
-            let mut self_map = HashMap::new();
-            self_map.insert("Self".to_string(), im.target.clone());
             for (i, (tp, ip)) in sig
                 .params
                 .iter()
@@ -183,14 +330,31 @@ pub(crate) fn validate_traits<'p>(
                 .zip(m.params.iter().skip(1))
                 .enumerate()
             {
-                let expected = tp.ty.as_ref().map(|t| subst_type(t, &self_map));
-                if ip.ty != expected {
+                let expected = match &tp.ty {
+                    Some(t) => Some(instantiate_trait_type(
+                        t,
+                        &self_map,
+                        &im.trait_assoc,
+                        &check_impls,
+                    )?),
+                    None => None,
+                };
+                let actual = match &ip.ty {
+                    Some(t) => Some(instantiate_trait_type(
+                        t,
+                        &self_map,
+                        &im.trait_assoc,
+                        &check_impls,
+                    )?),
+                    None => None,
+                };
+                if actual != expected {
                     return Err(format!(
                         "{}: parameter {} of method `{}` has type {}, but trait `{}` requires {}",
                         m.line,
                         i + 2,
                         m.name,
-                        ip.ty
+                        actual
                             .as_ref()
                             .map(|t| t.display())
                             .unwrap_or_else(|| "?".into()),
@@ -202,8 +366,16 @@ pub(crate) fn validate_traits<'p>(
                     ));
                 }
             }
-            let expected_ret = subst_type(sig.ret.as_ref().unwrap_or(&Type::Unit), &self_map);
-            let actual_ret = m.ret.clone().unwrap_or(Type::Unit);
+            let expected_ret = instantiate_trait_type(
+                sig.ret.as_ref().unwrap_or(&Type::Unit),
+                &self_map,
+                &im.trait_assoc,
+                &check_impls,
+            )?;
+            let actual_ret = match &m.ret {
+                Some(t) => instantiate_trait_type(t, &self_map, &im.trait_assoc, &check_impls)?,
+                None => Type::Unit,
+            };
             if actual_ret != expected_ret {
                 return Err(format!(
                     "{}: method `{}` returns {}, but trait `{}` requires {}",
@@ -216,7 +388,7 @@ pub(crate) fn validate_traits<'p>(
             }
         }
         for sig in &trait_def.methods {
-            if !seen.contains(sig.name.as_str()) && sig.body.is_none() {
+            if !seen_methods.contains(sig.name.as_str()) && sig.body.is_none() {
                 return Err(format!(
                     "{}: impl of trait `{}` for {} is missing method `{}`",
                     im.line,
@@ -228,16 +400,49 @@ pub(crate) fn validate_traits<'p>(
         }
         impls.push(im.clone());
     }
+    // Check bounds declared on a trait's own type parameters for concrete impls.
+    for im in &impls {
+        let Some(td) = traits.get(&im.trait_name) else {
+            continue;
+        };
+        let trait_map: HashMap<String, Type> = td
+            .type_params
+            .iter()
+            .cloned()
+            .zip(im.trait_args.iter().cloned())
+            .collect();
+        for (tp, refs) in &td.bounds {
+            let Some(idx) = td.type_params.iter().position(|p| p == tp) else {
+                continue;
+            };
+            let actual_arg = &im.trait_args[idx];
+            if type_has_param(actual_arg) {
+                continue;
+            }
+            for b in refs {
+                let b = subst_trait_ref(b, &trait_map);
+                if !type_implements_impls(actual_arg, &b, &traits, &impls, 0) {
+                    return Err(format!(
+                        "{}: type {} does not satisfy trait bound `{}` for trait `{}`",
+                        im.line,
+                        actual_arg.display(),
+                        b.display(),
+                        strip_module_prefixes(&im.trait_name)
+                    ));
+                }
+            }
+        }
+    }
     Ok((traits, impls))
 }
 
 impl<'a> Interp<'a> {
-    pub(crate) fn type_implements(&self, ty: &Type, trait_name: &str, depth: usize) -> bool {
+    pub(crate) fn type_implements(&self, ty: &Type, tref: &TraitRef, depth: usize) -> bool {
         if depth > 32 {
             return false;
         }
         for im in &self.impls {
-            if im.trait_name != trait_name {
+            if im.trait_name != tref.name {
                 continue;
             }
             let mut map: HashMap<String, Type> = HashMap::new();
@@ -245,16 +450,79 @@ impl<'a> Interp<'a> {
                 continue;
             }
             let mut ok = true;
-            'bounds: for (param, names) in &im.bounds {
+            'bounds: for (param, refs) in &im.bounds {
                 let Some(concrete) = map.get(param) else {
                     ok = false;
                     break;
                 };
-                for b in names {
-                    if !self.type_implements(concrete, b, depth + 1) {
+                for b in refs {
+                    let b = subst_trait_ref(b, &map);
+                    if !self.type_implements(concrete, &b, depth + 1) {
                         ok = false;
                         break 'bounds;
                     }
+                }
+            }
+            if ok {
+                if let Some(td) = self.traits.get(&im.trait_name) {
+                    let trait_map: HashMap<String, Type> = td
+                        .type_params
+                        .iter()
+                        .cloned()
+                        .zip(im.trait_args.iter().cloned())
+                        .collect();
+                    'trait_bounds: for (tp, refs) in &td.bounds {
+                        let Some(idx) = td.type_params.iter().position(|p| p == tp) else {
+                            continue;
+                        };
+                        let Some(actual_arg) = im.trait_args.get(idx) else {
+                            continue;
+                        };
+                        let actual_arg = subst_type(actual_arg, &map);
+                        for b in refs {
+                            let b = subst_trait_ref(b, &trait_map);
+                            let b = subst_trait_ref(&b, &map);
+                            if !self.type_implements(&actual_arg, &b, depth + 1) {
+                                ok = false;
+                                break 'trait_bounds;
+                            }
+                        }
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if !tref.args.is_empty() {
+                if tref.args.len() != im.trait_args.len() {
+                    continue;
+                }
+                for (want, got) in tref.args.iter().zip(im.trait_args.iter()) {
+                    let got = subst_type(got, &map);
+                    let mut scratch = HashMap::new();
+                    if unify_type(want, &got, &mut scratch).is_err() {
+                        ok = false;
+                        break;
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+            }
+            for (an, want) in &tref.assoc {
+                let Some((_, at)) = im.trait_assoc.iter().find(|(n, _)| n == an) else {
+                    ok = false;
+                    break;
+                };
+                let got = subst_type(at, &map);
+                let got = match normalize_assoc_type(&got, &self.impls) {
+                    Ok(t) => t,
+                    Err(_) => got,
+                };
+                let mut scratch = HashMap::new();
+                if unify_type(want, &got, &mut scratch).is_err() {
+                    ok = false;
+                    break;
                 }
             }
             if ok {
@@ -264,9 +532,27 @@ impl<'a> Interp<'a> {
         false
     }
 
+    pub(crate) fn instantiate_default_method(
+        &self,
+        trait_def: &TraitDef,
+        sig: &TraitMethodSig,
+        im: &ImplDef,
+        impl_map: &HashMap<String, Type>,
+    ) -> Result<FnDef, String> {
+        let base = trait_default_fn(sig, &im.target);
+        let mut trait_map: HashMap<String, Type> = HashMap::new();
+        trait_map.insert("Self".to_string(), im.target.clone());
+        for (tp, ta) in trait_def.type_params.iter().zip(im.trait_args.iter()) {
+            trait_map.insert(tp.clone(), ta.clone());
+        }
+        let with_trait = subst_fn_def(&base, &trait_map);
+        let with_impl = subst_fn_def(&with_trait, impl_map);
+        normalize_assoc_fn(&with_impl, &self.impls)
+    }
+
     pub(crate) fn resolve_trait_method(
         &self,
-        trait_filter: Option<&str>,
+        trait_filter: Option<&TraitRef>,
         method: &str,
         recv_ty: &Type,
         line: usize,
@@ -274,7 +560,7 @@ impl<'a> Interp<'a> {
         let mut matches: Vec<(String, FnDef)> = Vec::new();
         for im in &self.impls {
             if let Some(tf) = trait_filter {
-                if im.trait_name != tf {
+                if im.trait_name != tf.name {
                     continue;
                 }
             }
@@ -292,13 +578,14 @@ impl<'a> Interp<'a> {
                 continue;
             }
             let mut bounds_ok = true;
-            for (param, names) in &im.bounds {
+            for (param, refs) in &im.bounds {
                 let Some(concrete) = map.get(param) else {
                     bounds_ok = false;
                     break;
                 };
-                for b in names {
-                    if !self.type_implements(concrete, b, 0) {
+                for tr in refs {
+                    let tr = subst_trait_ref(tr, &map);
+                    if !self.type_implements(concrete, &tr, 0) {
                         bounds_ok = false;
                         break;
                     }
@@ -310,28 +597,61 @@ impl<'a> Interp<'a> {
             if !bounds_ok {
                 continue;
             }
-            let concrete = if let Some(method_fn) = im.methods.iter().find(|m| m.name == method) {
+            if let Some(tf) = trait_filter {
+                if !tf.args.is_empty() {
+                    if tf.args.len() != im.trait_args.len() {
+                        continue;
+                    }
+                    let mut filter_ok = true;
+                    for (want, got) in tf.args.iter().zip(im.trait_args.iter()) {
+                        let got = subst_type(got, &map);
+                        let mut scratch = HashMap::new();
+                        if unify_type(want, &got, &mut scratch).is_err() {
+                            filter_ok = false;
+                            break;
+                        }
+                    }
+                    if !filter_ok {
+                        continue;
+                    }
+                }
+                let mut assoc_ok = true;
+                for (an, want) in &tf.assoc {
+                    let Some((_, at)) = im.trait_assoc.iter().find(|(n, _)| n == an) else {
+                        assoc_ok = false;
+                        break;
+                    };
+                    let got = subst_type(at, &map);
+                    let got = normalize_assoc_type(&got, &self.impls).unwrap_or(got);
+                    let mut scratch = HashMap::new();
+                    if unify_type(want, &got, &mut scratch).is_err() {
+                        assoc_ok = false;
+                        break;
+                    }
+                }
+                if !assoc_ok {
+                    continue;
+                }
+            }
+            let mut concrete = if let Some(method_fn) = im.methods.iter().find(|m| m.name == method)
+            {
                 subst_fn_def(method_fn, &map)
             } else {
                 let Some(sig) = trait_def.methods.iter().find(|m| m.name == method) else {
                     continue;
                 };
                 let Some(_) = &sig.body else { continue };
-                let base = trait_default_fn(sig, &im.target);
-                let mut self_map: HashMap<String, Type> = HashMap::new();
-                self_map.insert("Self".to_string(), im.target.clone());
-                let with_self = subst_fn_def(&base, &self_map);
-                subst_fn_def(&with_self, &map)
+                self.instantiate_default_method(trait_def, sig, im, &map)?
             };
-            let mut concrete = concrete;
+            concrete = normalize_assoc_fn(&concrete, &self.impls)?;
             concrete.type_params.clear();
             concrete.bounds.clear();
             matches.push((im.trait_name.clone(), concrete));
         }
         if matches.is_empty() {
             if let Some(tf) = trait_filter {
-                let tname = strip_module_prefixes(tf);
-                let trait_def = self.traits.get(tf);
+                let tname = strip_module_prefixes(&tf.name);
+                let trait_def = self.traits.get(&tf.name);
                 if let Some(td) = trait_def {
                     if !td.methods.iter().any(|m| m.name == method) {
                         return Err(format!(
@@ -360,7 +680,7 @@ impl<'a> Interp<'a> {
                 .map(|(t, _)| format!("`{}`", strip_module_prefixes(t)))
                 .collect();
             return Err(format!(
-                "{}: method `{}` is ambiguous for type {}; implemented by traits {} (use Trait.method(value, ...))",
+                "{}: method `{}` is ambiguous for type {}; implemented by traits {} (use Trait.method(value, ...); for a generic trait use Trait<Type>.method(value, ...))",
                 line,
                 method,
                 recv_ty.display(),
@@ -369,4 +689,113 @@ impl<'a> Interp<'a> {
         }
         Ok(matches.remove(0).1)
     }
+}
+
+fn type_has_param(t: &Type) -> bool {
+    match t {
+        Type::Param(_) | Type::Associated { .. } => true,
+        Type::Array(x) | Type::Option(x) | Type::Map(x) => type_has_param(x),
+        Type::Tuple(xs) | Type::Generic(_, xs) => xs.iter().any(type_has_param),
+        Type::Result(a, b) => type_has_param(a) || type_has_param(b),
+        Type::Func(ps, r) => ps.iter().any(type_has_param) || type_has_param(r),
+        _ => false,
+    }
+}
+
+fn type_implements_impls(
+    ty: &Type,
+    tref: &TraitRef,
+    traits: &HashMap<String, TraitDef>,
+    impls: &[ImplDef],
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    for im in impls {
+        if im.trait_name != tref.name {
+            continue;
+        }
+        let mut map: HashMap<String, Type> = HashMap::new();
+        if unify_type(&im.target, ty, &mut map).is_err() {
+            continue;
+        }
+        let mut ok = true;
+        'bounds: for (param, refs) in &im.bounds {
+            let Some(concrete) = map.get(param) else {
+                ok = false;
+                break;
+            };
+            for b in refs {
+                let b = subst_trait_ref(b, &map);
+                if !type_implements_impls(concrete, &b, traits, impls, depth + 1) {
+                    ok = false;
+                    break 'bounds;
+                }
+            }
+        }
+        if ok {
+            if let Some(td) = traits.get(&im.trait_name) {
+                let trait_map: HashMap<String, Type> = td
+                    .type_params
+                    .iter()
+                    .cloned()
+                    .zip(im.trait_args.iter().cloned())
+                    .collect();
+                'tb: for (tp, refs) in &td.bounds {
+                    let Some(idx) = td.type_params.iter().position(|p| p == tp) else {
+                        continue;
+                    };
+                    let Some(arg) = im.trait_args.get(idx) else {
+                        continue;
+                    };
+                    let arg = subst_type(arg, &map);
+                    for b in refs {
+                        let b = subst_trait_ref(b, &trait_map);
+                        let b = subst_trait_ref(&b, &map);
+                        if !type_implements_impls(&arg, &b, traits, impls, depth + 1) {
+                            ok = false;
+                            break 'tb;
+                        }
+                    }
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if !tref.args.is_empty() {
+            if tref.args.len() != im.trait_args.len() {
+                continue;
+            }
+            for (want, got) in tref.args.iter().zip(im.trait_args.iter()) {
+                let got = subst_type(got, &map);
+                let mut scratch = HashMap::new();
+                if unify_type(want, &got, &mut scratch).is_err() {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+        }
+        for (an, want) in &tref.assoc {
+            let Some((_, at)) = im.trait_assoc.iter().find(|(n, _)| n == an) else {
+                ok = false;
+                break;
+            };
+            let got = subst_type(at, &map);
+            let got = normalize_assoc_type(&got, impls).unwrap_or(got);
+            let mut scratch = HashMap::new();
+            if unify_type(want, &got, &mut scratch).is_err() {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return true;
+        }
+    }
+    false
 }

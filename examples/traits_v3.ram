@@ -1,0 +1,83 @@
+// Generic traits, associated types, bounds and mutable receivers (Romanized Sanskrit style).
+
+lakshana Parivartaka<T> {
+    kriya parivartay(self) -> T
+}
+
+lakshana Pradarshaka {
+    kriya pradarshay(self) -> vakya
+}
+
+lakshana Krama {
+    type Avayava
+    kriya agrim(cara self) -> Option<Self::Avayava>
+    kriya prathama(cara self) -> Option<Self::Avayava> {
+        phala self.agrim()
+    }
+}
+
+rachana Bindu {
+    x: purnanka,
+}
+
+rachana Shreni {
+    cur: purnanka,
+    end: purnanka,
+}
+
+rachana Peti<T> {
+    mulya: T,
+}
+
+anushthana Pradarshaka for Bindu {
+    kriya pradarshay(self) -> vakya { phala "Point(" + to_str(self.x) + ")" }
+}
+
+anushthana Parivartaka<vakya> for Bindu {
+    kriya parivartay(self) -> vakya { phala "s:" + to_str(self.x) }
+}
+
+anushthana Parivartaka<purnanka> for Bindu {
+    kriya parivartay(self) -> purnanka { phala self.x * 10 }
+}
+
+anushthana<T: Pradarshaka> Parivartaka<vakya> for Peti<T> {
+    kriya parivartay(self) -> vakya { phala "box:" + self.mulya.pradarshay() }
+}
+
+anushthana Krama for Shreni {
+    type Avayava = purnanka
+    kriya agrim(mut self) -> Option<purnanka> {
+        yadi self.cur >= self.end {
+            phala Option.None
+        }
+        dhruva v = self.cur
+        self.cur += 1
+        phala Option<purnanka>.Some(v)
+    }
+}
+
+kriya badal<X, T: Parivartaka<X>>(vastu: T) -> X {
+    phala vastu.parivartay()
+}
+
+kriya agrim_mulya<I: Krama<Avayava = purnanka>>(it: I) -> purnanka {
+    cara work = it
+    phala milana work.agrim() {
+        Option.Some(v) => v
+        Option.None => -1
+    }
+}
+
+dhruva bindu = Bindu { x: 7 }
+dhruva peti = Peti<Bindu> { mulya: bindu }
+
+likh_pankti(Parivartaka<vakya>.parivartay(bindu))
+likh_pankti(Parivartaka<purnanka>.parivartay(bindu))
+likh_pankti(badal<vakya, Peti<Bindu>>(peti))
+
+cara shreni = Shreni { cur: 1, end: 4 }
+likh_pankti(shreni.prathama())
+likh_pankti(shreni.cur)
+dhruva dvitiya = Shreni { cur: 10, end: 12 }
+likh_pankti(agrim_mulya(dvitiya))

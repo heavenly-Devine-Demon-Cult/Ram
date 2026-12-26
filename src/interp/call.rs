@@ -1827,7 +1827,14 @@ impl<'a> Interp<'a> {
                         ))
                     }
                 };
-                unify_type(pt, &a.type_of(), &mut map).map_err(|e| {
+                let mut pt_resolved = pt.clone();
+                if type_contains_associated(pt) {
+                    pt_resolved = subst_type(pt, &map);
+                    if let Ok(n) = normalize_assoc_type(&pt_resolved, &self.impls) {
+                        pt_resolved = n;
+                    }
+                }
+                unify_type(&pt_resolved, &a.type_of(), &mut map).map_err(|e| {
                     EvalErr::Error(format!(
                         "{}: argument of type {} passed to parameter `{}` of function `{}`: {}",
                         line,
@@ -1852,15 +1859,16 @@ impl<'a> Interp<'a> {
                     name
                 ));
             }
-            for (param, names) in &f.bounds {
+            for (param, refs) in &f.bounds {
                 if let Some(concrete_ty) = map.get(param) {
-                    for tr in names {
-                        if !self.type_implements(concrete_ty, tr, 0) {
+                    for tr in refs {
+                        let tr = subst_trait_ref(tr, &map);
+                        if !self.type_implements(concrete_ty, &tr, 0) {
                             return err(format!(
                                 "{}: type {} does not implement trait `{}` required by type parameter `{}` of function `{}`",
                                 line,
                                 concrete_ty.display(),
-                                strip_module_prefixes(tr),
+                                tr.display(),
                                 param,
                                 display_source_name(name)
                             ));
@@ -1870,6 +1878,7 @@ impl<'a> Interp<'a> {
             }
             let preferred = prefer_bound_method_calls(f, &self.traits);
             let concrete = subst_fn_def(&preferred, &map);
+            let concrete = normalize_assoc_fn(&concrete, &self.impls).map_err(EvalErr::Error)?;
             return self.invoke_fn_with_captures(&concrete, name, args, &[], line);
         }
         self.invoke_fn_with_captures(f, name, args, &[], line)
@@ -1882,6 +1891,29 @@ impl<'a> Interp<'a> {
         args: Vec<Value>,
         captures: &[(String, Value, Type)],
         line: usize,
+    ) -> EvalResult {
+        self.invoke_fn_inner(f, name, args, captures, line, None)
+    }
+
+    pub(crate) fn invoke_fn_with_mut_receiver(
+        &mut self,
+        f: &FnDef,
+        name: &str,
+        args: Vec<Value>,
+        place: ReceiverPlace,
+        line: usize,
+    ) -> EvalResult {
+        self.invoke_fn_inner(f, name, args, &[], line, Some(place))
+    }
+
+    fn invoke_fn_inner(
+        &mut self,
+        f: &FnDef,
+        name: &str,
+        args: Vec<Value>,
+        captures: &[(String, Value, Type)],
+        line: usize,
+        mut receiver_place: Option<ReceiverPlace>,
     ) -> EvalResult {
         if self.depth >= MAX_DEPTH {
             return err(format!("{}: maximum recursion depth exceeded", line));
@@ -1921,11 +1953,12 @@ impl<'a> Interp<'a> {
                     }
                 }
                 None => {
+                    let bind_mut = p.receiver_mut && pi == 0 && receiver_place.is_some();
                     scope.insert(
                         p.name.clone(),
                         Binding {
                             value: a,
-                            mutable: false,
+                            mutable: bind_mut,
                             ty,
                         },
                     );
@@ -1954,7 +1987,15 @@ impl<'a> Interp<'a> {
         let r = self.exec_block_expected(&f.body, false, Some(&expected_ret));
         self.ret_stack.pop();
         self.depth -= 1;
-        self.scopes.pop();
+        let popped = self.scopes.pop();
+        let mutated_self = if receiver_place.is_some() {
+            popped
+                .as_ref()
+                .and_then(|s| s.get("self"))
+                .map(|b| b.value.clone())
+        } else {
+            None
+        };
         if pushed_caps {
             self.scopes.pop();
         }
@@ -1982,6 +2023,9 @@ impl<'a> Interp<'a> {
                 type_name(&expected_ret),
                 type_name(&got_ty)
             ));
+        }
+        if let (Some(place), Some(v)) = (receiver_place.take(), mutated_self) {
+            self.write_back_receiver(&place, v, line)?;
         }
         Ok(got)
     }

@@ -138,6 +138,10 @@ impl Parser {
         false
     }
 
+    fn is_contextual(&self, word: &str) -> bool {
+        matches!(&self.peek().kind, Tok::Ident(s) if s == word)
+    }
+
     /// True when the next token starts on a line after the previous token.
     fn at_line_end(&self) -> bool {
         let prev_line = if self.pos > 0 {
@@ -262,7 +266,23 @@ impl Parser {
             }
             if self.type_params.iter().any(|p| p == name) {
                 let name = name.clone();
+                let double_colon = matches!(
+                    self.toks.get(self.pos + 1).map(|t| &t.kind),
+                    Some(Tok::Colon)
+                ) && matches!(
+                    self.toks.get(self.pos + 2).map(|t| &t.kind),
+                    Some(Tok::Colon)
+                );
                 self.advance();
+                if double_colon {
+                    self.advance();
+                    self.advance();
+                    let assoc = self.expect_ident("associated type name after `::`")?;
+                    return Ok(Type::Associated {
+                        base: Box::new(Type::Param(name)),
+                        name: assoc,
+                    });
+                }
                 return Ok(Type::Param(name));
             }
         }
@@ -505,22 +525,30 @@ impl Parser {
     /// destructuring parameters start with a binding pattern such as
     /// `Point { x, y }: Point` or `(a, b): (Int, Int)`.
     fn parse_param(&mut self) -> Result<Param, String> {
+        let receiver_mut = self.eat(&Tok::Mut) || self.eat(&Tok::Cara);
         let pat = self.parse_binding_pattern()?;
         let ty = if self.eat(&Tok::Colon) {
             Some(self.parse_type()?)
         } else {
             None
         };
+        if receiver_mut {
+            if !matches!(&pat, BindingPattern::Name(n) if n == "self") || ty.is_some() {
+                return self.err("`mut`/`cara` is only valid on an untyped `self` receiver");
+            }
+        }
         Ok(match pat {
             BindingPattern::Name(name) => Param {
                 name,
                 pattern: None,
                 ty,
+                receiver_mut,
             },
             other => Param {
                 name: String::new(),
                 pattern: Some(other),
                 ty,
+                receiver_mut: false,
             },
         })
     }
@@ -569,10 +597,53 @@ impl Parser {
         parsed
     }
 
-    /// Parse `<T, U: Show + Debug>` for functions and impl blocks.
+    fn parse_trait_ref(&mut self) -> Result<TraitRef, String> {
+        let mut name = self.expect_ident("trait name in type-parameter bound")?;
+        while self.eat(&Tok::Dot) {
+            let part = self.expect_ident("trait name after `.`")?;
+            name.push('.');
+            name.push_str(&part);
+        }
+        let mut args = Vec::new();
+        let mut assoc = Vec::new();
+        if self.eat(&Tok::Lt) {
+            if self.is(&Tok::Gt) {
+                return self.err(
+                    "generic trait bound needs at least one type argument or associated binding",
+                );
+            }
+            loop {
+                // `Item = Int` associated-type binding vs a type argument.
+                let is_binding = matches!(self.peek().kind, Tok::Ident(_))
+                    && matches!(self.toks.get(self.pos + 1).map(|t| &t.kind), Some(Tok::Eq));
+                if is_binding {
+                    let n = self.expect_ident("associated type name")?;
+                    self.expect(&Tok::Eq, "`=` in associated type binding")?;
+                    let t = self.parse_type()?;
+                    if assoc.iter().any(|(existing, _)| existing == &n) {
+                        return self.err(&format!("duplicate associated type binding `{}`", n));
+                    }
+                    assoc.push((n, t));
+                } else {
+                    args.push(self.parse_type()?);
+                }
+                if self.eat(&Tok::Comma) {
+                    if self.is(&Tok::Gt) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            self.expect(&Tok::Gt, "`>`")?;
+        }
+        Ok(TraitRef { name, args, assoc })
+    }
+
+    /// Parse `<T, U: Show + Convert<Str>>` for functions, traits and impl blocks.
     fn parse_bounded_type_params(
         &mut self,
-    ) -> Result<(Vec<String>, Vec<(String, Vec<String>)>), String> {
+    ) -> Result<(Vec<String>, Vec<(String, Vec<TraitRef>)>), String> {
         let mut type_params = Vec::new();
         let mut bounds = Vec::new();
         if !self.eat(&Tok::Lt) {
@@ -587,17 +658,12 @@ impl Parser {
                 return self.err(&format!("duplicate type parameter `{}`", p));
             }
             type_params.push(p.clone());
-            let mut p_bounds = Vec::new();
+            let mut p_bounds: Vec<TraitRef> = Vec::new();
             if self.eat(&Tok::Colon) {
                 loop {
-                    let mut b = self.expect_ident("trait name in type-parameter bound")?;
-                    while self.eat(&Tok::Dot) {
-                        let part = self.expect_ident("trait name after `.`")?;
-                        b.push('.');
-                        b.push_str(&part);
-                    }
-                    if !p_bounds.contains(&b) {
-                        p_bounds.push(b);
+                    let tr = self.parse_trait_ref()?;
+                    if !p_bounds.iter().any(|b| b == &tr) {
+                        p_bounds.push(tr);
                     }
                     if self.eat(&Tok::Plus) {
                         continue;
@@ -617,26 +683,64 @@ impl Parser {
             break;
         }
         self.expect(&Tok::Gt, "`>`")?;
+        // Bound argument types were parsed before the new type-parameter names
+        // were installed in `self.type_params`; reinterpret matching struct
+        // names as type parameters now.
+        let names: std::collections::HashSet<String> = type_params.iter().cloned().collect();
+        let bounds = bounds
+            .into_iter()
+            .map(|(p, refs)| {
+                let refs = refs
+                    .into_iter()
+                    .map(|tr| TraitRef {
+                        name: tr.name,
+                        args: tr
+                            .args
+                            .into_iter()
+                            .map(|t| fix_param_type(t, &names))
+                            .collect(),
+                        assoc: tr
+                            .assoc
+                            .into_iter()
+                            .map(|(n, t)| (n, fix_param_type(t, &names)))
+                            .collect(),
+                    })
+                    .collect();
+                (p, refs)
+            })
+            .collect();
         Ok((type_params, bounds))
     }
 
     fn parse_trait_def(&mut self, line: usize, is_pub: bool) -> Result<TraitDef, String> {
         let name = self.expect_ident("trait name")?;
-        if self.is(&Tok::Lt) {
-            return self.err("generic traits are not supported yet");
-        }
-        let saved = std::mem::replace(&mut self.type_params, vec!["Self".to_string()]);
-        let parsed = (|| -> Result<Vec<TraitMethodSig>, String> {
+        let (type_params, bounds) = self.parse_bounded_type_params()?;
+        let mut active = vec!["Self".to_string()];
+        active.extend(type_params.iter().cloned());
+        let saved = std::mem::replace(&mut self.type_params, active);
+        let parsed = (|| -> Result<(Vec<(String, usize)>, Vec<TraitMethodSig>), String> {
             self.expect(&Tok::LBrace, "`{` after trait name")?;
             let mut methods = Vec::new();
+            let mut assoc_types = Vec::new();
             while !self.is(&Tok::RBrace) {
                 if self.at_eof() {
                     return self.err("unexpected end of file: missing `}` after trait declaration");
                 }
+                if self.is_contextual("type") {
+                    let aline = self.peek().line;
+                    self.advance();
+                    let aname = self.expect_ident("associated type name after `type`")?;
+                    if assoc_types.iter().any(|(n, _)| n == &aname) {
+                        return self.err(&format!("duplicate associated type `{}`", aname));
+                    }
+                    assoc_types.push((aname, aline));
+                    let _ = self.eat(&Tok::Semi);
+                    continue;
+                }
                 if !self.eat(&Tok::Fn) {
                     let t = self.peek().clone();
                     return Err(format!(
-                        "{}:{}: expected a trait method signature starting with `fn`/`kriya`, found {}",
+                        "{}:{}: expected a trait method signature (`fn`) or associated type (`type Name`) in trait declaration, found {}",
                         t.line,
                         t.col,
                         describe(&t.kind)
@@ -651,16 +755,22 @@ impl Parser {
                 let mut params = Vec::new();
                 if !self.is(&Tok::RParen) {
                     loop {
+                        let receiver_mut = self.eat(&Tok::Mut) || self.eat(&Tok::Cara);
                         let pname = self.expect_ident("parameter name")?;
                         let ty = if self.eat(&Tok::Colon) {
                             Some(self.parse_type()?)
                         } else {
                             None
                         };
+                        if receiver_mut && (pname != "self" || ty.is_some()) {
+                            return self
+                                .err("`mut`/`cara` is only valid on an untyped `self` receiver");
+                        }
                         params.push(Param {
                             name: pname,
                             pattern: None,
                             ty,
+                            receiver_mut,
                         });
                         if self.eat(&Tok::Comma) {
                             continue;
@@ -701,13 +811,17 @@ impl Parser {
                 }
             }
             self.expect(&Tok::RBrace, "`}`")?;
-            Ok(methods)
+            Ok((assoc_types, methods))
         })();
         self.type_params = saved;
+        let (assoc_types, methods) = parsed?;
         Ok(TraitDef {
             name,
             is_pub,
-            methods: parsed?,
+            type_params,
+            bounds,
+            assoc_types,
+            methods,
             line,
         })
     }
@@ -725,6 +839,23 @@ impl Parser {
                 trait_name.push('.');
                 trait_name.push_str(&part);
             }
+            let mut trait_args = Vec::new();
+            if self.eat(&Tok::Lt) {
+                if self.is(&Tok::Gt) {
+                    return self.err("generic trait impl needs at least one type argument");
+                }
+                loop {
+                    trait_args.push(self.parse_type()?);
+                    if self.eat(&Tok::Comma) {
+                        if self.is(&Tok::Gt) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                self.expect(&Tok::Gt, "`>`")?;
+            }
             if !self.eat(&Tok::For) {
                 let t = self.peek().clone();
                 return Err(format!(
@@ -736,15 +867,32 @@ impl Parser {
             }
             let target = self.parse_type()?;
             self.expect(&Tok::LBrace, "`{` after impl target type")?;
+            let mut trait_assoc = Vec::new();
             let mut methods = Vec::new();
             while !self.is(&Tok::RBrace) {
                 if self.at_eof() {
                     return self.err("unexpected end of file: missing `}` after impl block");
                 }
+                if self.is_contextual("type") {
+                    let aline = self.peek().line;
+                    self.advance();
+                    let aname = self.expect_ident("associated type name after `type`")?;
+                    self.expect(&Tok::Eq, "`=` in associated type binding")?;
+                    let aty = self.parse_type()?;
+                    let _ = self.eat(&Tok::Semi);
+                    if trait_assoc.iter().any(|(n, _)| n == &aname) {
+                        return self.err(&format!("duplicate associated type binding `{}`", aname));
+                    }
+                    trait_assoc.push((aname, aty));
+                    if aline == 0 {
+                        unreachable!();
+                    }
+                    continue;
+                }
                 if !self.eat(&Tok::Fn) {
                     let t = self.peek().clone();
                     return Err(format!(
-                        "{}:{}: expected a method declaration starting with `fn`/`kriya`, found {}",
+                        "{}:{}: expected a method declaration (`fn`) or associated type binding (`type Name = Type`) in impl block, found {}",
                         t.line,
                         t.col,
                         describe(&t.kind)
@@ -760,6 +908,8 @@ impl Parser {
             self.expect(&Tok::RBrace, "`}`")?;
             Ok(ImplDef {
                 trait_name,
+                trait_args,
+                trait_assoc,
                 type_params,
                 bounds,
                 target,
@@ -1894,6 +2044,7 @@ impl Parser {
                     name: pname,
                     pattern: None,
                     ty,
+                    receiver_mut: false,
                 });
                 if self.eat(&Tok::Comma) {
                     if self.is(&Tok::RParen) {
@@ -2214,5 +2365,32 @@ impl Parser {
             then_body,
             else_branch,
         })
+    }
+}
+
+fn fix_param_type(t: Type, names: &std::collections::HashSet<String>) -> Type {
+    match t {
+        Type::Struct(n) if names.contains(&n) => Type::Param(n),
+        Type::Array(x) => Type::Array(Box::new(fix_param_type(*x, names))),
+        Type::Tuple(xs) => Type::Tuple(xs.into_iter().map(|x| fix_param_type(x, names)).collect()),
+        Type::Generic(n, xs) => Type::Generic(
+            n,
+            xs.into_iter().map(|x| fix_param_type(x, names)).collect(),
+        ),
+        Type::Option(x) => Type::Option(Box::new(fix_param_type(*x, names))),
+        Type::Result(a, b) => Type::Result(
+            Box::new(fix_param_type(*a, names)),
+            Box::new(fix_param_type(*b, names)),
+        ),
+        Type::Map(x) => Type::Map(Box::new(fix_param_type(*x, names))),
+        Type::Func(ps, r) => Type::Func(
+            ps.into_iter().map(|x| fix_param_type(x, names)).collect(),
+            Box::new(fix_param_type(*r, names)),
+        ),
+        Type::Associated { base, name } => Type::Associated {
+            base: Box::new(fix_param_type(*base, names)),
+            name,
+        },
+        other => other,
     }
 }

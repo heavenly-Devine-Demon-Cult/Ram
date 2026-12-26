@@ -545,9 +545,32 @@ impl Loader {
                             line: m.line,
                         });
                     }
+                    let mut tbounds = Vec::new();
+                    for (p, refs) in &td.bounds {
+                        let mut rs = Vec::new();
+                        for tr in refs {
+                            rs.push(TraitRef {
+                                name: r.resolve_trait_name(&tr.name, td.line)?,
+                                args: tr
+                                    .args
+                                    .iter()
+                                    .map(|t| r.resolve_type(t, td.line))
+                                    .collect::<Result<Vec<_>, _>>()?,
+                                assoc: tr
+                                    .assoc
+                                    .iter()
+                                    .map(|(n, t)| Ok((n.clone(), r.resolve_type(t, td.line)?)))
+                                    .collect::<Result<Vec<_>, String>>()?,
+                            });
+                        }
+                        tbounds.push((p.clone(), rs));
+                    }
                     out.push(Stmt::TraitDef(TraitDef {
                         name: canonical_name(id, &td.name),
                         is_pub: td.is_pub,
+                        type_params: td.type_params.clone(),
+                        bounds: tbounds,
+                        assoc_types: td.assoc_types.clone(),
                         methods,
                         line: td.line,
                     }));
@@ -811,6 +834,10 @@ impl<'a> Resolver<'a> {
                 Box::new(self.resolve_type(err, line)?),
             ),
             Type::Map(inner) => Type::Map(Box::new(self.resolve_type(inner, line)?)),
+            Type::Associated { base, name } => Type::Associated {
+                base: Box::new(self.resolve_type(base, line)?),
+                name: name.clone(),
+            },
             Type::Func(params, ret) => Type::Func(
                 params
                     .iter()
@@ -971,14 +998,26 @@ impl<'a> Resolver<'a> {
 
     fn resolve_bounds(
         &self,
-        bounds: &[(String, Vec<String>)],
+        bounds: &[(String, Vec<TraitRef>)],
         line: usize,
-    ) -> Result<Vec<(String, Vec<String>)>, String> {
+    ) -> Result<Vec<(String, Vec<TraitRef>)>, String> {
         let mut out = Vec::new();
-        for (param, names) in bounds {
+        for (param, refs) in bounds {
             let mut resolved = Vec::new();
-            for n in names {
-                resolved.push(self.resolve_trait_name(n, line)?);
+            for tr in refs {
+                resolved.push(TraitRef {
+                    name: self.resolve_trait_name(&tr.name, line)?,
+                    args: tr
+                        .args
+                        .iter()
+                        .map(|t| self.resolve_type(t, line))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    assoc: tr
+                        .assoc
+                        .iter()
+                        .map(|(n, t)| Ok((n.clone(), self.resolve_type(t, line)?)))
+                        .collect::<Result<Vec<_>, String>>()?,
+                });
             }
             out.push((param.clone(), resolved));
         }
@@ -988,6 +1027,16 @@ impl<'a> Resolver<'a> {
     fn resolve_impl(&mut self, im: &ImplDef) -> Result<ImplDef, String> {
         let trait_name = self.resolve_trait_name(&im.trait_name, im.line)?;
         let target = self.resolve_type(&im.target, im.line)?;
+        let trait_args = im
+            .trait_args
+            .iter()
+            .map(|t| self.resolve_type(t, im.line))
+            .collect::<Result<Vec<_>, _>>()?;
+        let trait_assoc = im
+            .trait_assoc
+            .iter()
+            .map(|(n, t)| Ok((n.clone(), self.resolve_type(t, im.line)?)))
+            .collect::<Result<Vec<_>, String>>()?;
         let bounds = self.resolve_bounds(&im.bounds, im.line)?;
         let mut self_map = HashMap::new();
         self_map.insert("Self".to_string(), target.clone());
@@ -1004,6 +1053,8 @@ impl<'a> Resolver<'a> {
         }
         Ok(ImplDef {
             trait_name,
+            trait_args,
+            trait_assoc,
             type_params: im.type_params.clone(),
             bounds,
             target,
@@ -1027,9 +1078,16 @@ impl<'a> Resolver<'a> {
                         Some(t) => Some(self.resolve_type(t, f.line)?),
                         None => None,
                     },
+                    receiver_mut: p.receiver_mut,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        if top_level && params.iter().any(|p| p.receiver_mut) {
+            return Err(format!(
+                "{}: `mut`/`cara` self receiver is only valid in trait and impl methods",
+                f.line
+            ));
+        }
         let ret = match &f.ret {
             Some(t) => Some(self.resolve_type(t, f.line)?),
             None => None,
@@ -1447,6 +1505,8 @@ impl<'a> Resolver<'a> {
                         if sym.kind == SymKind::Trait {
                             return Ok(Expr::TraitCall {
                                 trait_name: sym.canonical.clone(),
+                                trait_args: type_args,
+                                trait_assoc: Vec::new(),
                                 method: variant.clone(),
                                 args,
                                 line: *line,
@@ -1475,6 +1535,8 @@ impl<'a> Resolver<'a> {
                     if sym.kind == SymKind::Trait {
                         return Ok(Expr::TraitCall {
                             trait_name: sym.canonical,
+                            trait_args: type_args,
+                            trait_assoc: Vec::new(),
                             method: variant.clone(),
                             args,
                             line: *line,
@@ -1689,6 +1751,8 @@ impl<'a> Resolver<'a> {
             }
             Expr::TraitCall {
                 trait_name,
+                trait_args,
+                trait_assoc,
                 method,
                 args,
                 line,
@@ -1698,7 +1762,15 @@ impl<'a> Resolver<'a> {
                     .map(|x| self.resolve_expr(x))
                     .collect::<Result<Vec<_>, _>>()?;
                 Expr::TraitCall {
-                    trait_name: trait_name.clone(),
+                    trait_name: self.resolve_trait_name(trait_name, *line)?,
+                    trait_args: trait_args
+                        .iter()
+                        .map(|t| self.resolve_type(t, *line))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    trait_assoc: trait_assoc
+                        .iter()
+                        .map(|(n, t)| Ok((n.clone(), self.resolve_type(t, *line)?)))
+                        .collect::<Result<Vec<_>, String>>()?,
                     method: method.clone(),
                     args,
                     line: *line,
@@ -1745,6 +1817,7 @@ impl<'a> Resolver<'a> {
                                 Some(t) => Some(self.resolve_type(t, *line)?),
                                 None => None,
                             },
+                            receiver_mut: p.receiver_mut,
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;

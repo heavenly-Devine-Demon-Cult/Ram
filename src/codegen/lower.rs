@@ -83,6 +83,10 @@ impl<'a> TypeCtx<'a> {
             Type::Int | Type::Float | Type::Bool | Type::Str | Type::Unit => t.clone(),
             Type::Struct(name) => Type::Struct(name.clone()),
             Type::Param(name) => Type::Param(name.clone()),
+            Type::Associated { base, name } => Type::Associated {
+                base: Box::new(self.resolve(base)?),
+                name: name.clone(),
+            },
             Type::Array(inner) => Type::Array(Box::new(self.resolve(inner)?)),
             Type::Tuple(elems) => Type::Tuple(
                 elems
@@ -643,7 +647,14 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
                     }
                     None => CType::Unit,
                 };
-                fns.insert(f.name.clone(), FnInfo { params, ret });
+                fns.insert(
+                    f.name.clone(),
+                    FnInfo {
+                        params,
+                        ret,
+                        mutable_receiver: false,
+                    },
+                );
             }
         }
     }
@@ -808,7 +819,14 @@ pub(crate) fn params_sig(info: &FnInfo) -> String {
     } else {
         info.params
             .iter()
-            .map(|(n, t)| format!("{} {}", t.c_name(), c_var(n)))
+            .enumerate()
+            .map(|(i, (n, t))| {
+                if i == 0 && info.mutable_receiver {
+                    format!("{}* {}_ptr", t.c_name(), c_var(n))
+                } else {
+                    format!("{} {}", t.c_name(), c_var(n))
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ")
     }

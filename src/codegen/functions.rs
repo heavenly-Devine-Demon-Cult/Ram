@@ -32,9 +32,14 @@ impl Cg {
                 params_sig(&info)
             ),
         );
+        if info.mutable_receiver {
+            let recv = c_var(&info.params[0].0);
+            line(buf, 0, &format!("#define {} (*{}_ptr)", recv, recv));
+        }
         self.scopes.push(HashMap::new());
         for (pi, (n, t)) in info.params.iter().enumerate() {
-            self.declare_var(n, Var::local(*t, false), f.line)?;
+            let is_mut_recv = pi == 0 && info.mutable_receiver;
+            self.declare_var(n, Var::local(*t, is_mut_recv), f.line)?;
             if let Some(pat) = f.params.get(pi).and_then(|p| p.pattern.as_ref()) {
                 self.emit_bind_pattern(pat, c_var(n), *t, false, f.line, buf, 1)?;
             }
@@ -46,6 +51,10 @@ impl Cg {
         self.fn_ret = saved_ret;
         self.loop_stack = saved_loop;
         self.scopes.pop();
+        if info.mutable_receiver {
+            let recv = c_var(&info.params[0].0);
+            line(buf, 0, &format!("#undef {}", recv));
+        }
         r?;
         line(buf, 0, "}");
         Ok(())

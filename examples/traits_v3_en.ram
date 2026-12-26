@@ -1,0 +1,83 @@
+// Generic traits, associated types, bounds and mutable receivers (English style).
+
+trait Convert<T> {
+    fn convert(self) -> T
+}
+
+trait Show {
+    fn show(self) -> Str
+}
+
+trait Sequence {
+    type Avayava
+    fn next(cara self) -> Option<Self::Avayava>
+    fn first(cara self) -> Option<Self::Avayava> {
+        return self.next()
+    }
+}
+
+struct Point {
+    x: Int,
+}
+
+struct Range {
+    cur: Int,
+    end: Int,
+}
+
+struct Boxed<T> {
+    value: T,
+}
+
+impl Show for Point {
+    fn show(self) -> Str { return "Point(" + to_str(self.x) + ")" }
+}
+
+impl Convert<Str> for Point {
+    fn convert(self) -> Str { return "s:" + to_str(self.x) }
+}
+
+impl Convert<Int> for Point {
+    fn convert(self) -> Int { return self.x * 10 }
+}
+
+impl<T: Show> Convert<Str> for Boxed<T> {
+    fn convert(self) -> Str { return "box:" + self.value.show() }
+}
+
+impl Sequence for Range {
+    type Avayava = Int
+    fn next(mut self) -> Option<Int> {
+        if self.cur >= self.end {
+            return Option.None;
+        }
+        let v = self.cur;
+        self.cur += 1;
+        return Option<Int>.Some(v);
+    }
+}
+
+fn render<X, T: Convert<X>>(value: T) -> X {
+    return value.convert()
+}
+
+fn next_value<I: Sequence<Avayava = Int>>(it: I) -> Int {
+    cara work = it;
+    match work.next() {
+        Option.Some(v) => v
+        Option.None => -1
+    }
+}
+
+let point = Point { x: 7 }
+let boxed = Boxed<Point> { value: point }
+
+println(Convert<Str>.convert(point))
+println(Convert<Int>.convert(point))
+println(render<Str, Boxed<Point>>(boxed))
+
+cara range = Range { cur: 1, end: 4 }
+println(range.first())
+println(range.cur)
+let second = Range { cur: 10, end: 12 }
+println(next_value(second))

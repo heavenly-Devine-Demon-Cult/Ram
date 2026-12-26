@@ -234,6 +234,7 @@ impl<'a> Interp<'a> {
                 name: p.name.clone(),
                 pattern: p.pattern.clone(),
                 ty: Some(ty),
+                receiver_mut: p.receiver_mut,
             });
         }
         let ret = f.ret.clone().unwrap_or(Type::Unit);
@@ -351,5 +352,125 @@ impl<'a> Interp<'a> {
             }
         }
         err(format!("{}: undefined variable `{}`", line, name))
+    }
+    /// Resolve a mutable receiver expression to a writable local place.
+    /// Only variables and struct-field chains are supported, matching native mode.
+    pub(crate) fn resolve_receiver_place(
+        &self,
+        e: &Expr,
+        line: usize,
+    ) -> Result<ReceiverPlace, EvalErr> {
+        match e {
+            Expr::Ident { name, .. } => {
+                let b = self.lookup(name, line)?;
+                if !b.mutable {
+                    return err(format!(
+                        "{}: mutable receiver (`mut self`) requires a mutable variable or struct field place; `{}` is immutable",
+                        line, name
+                    ));
+                }
+                Ok(ReceiverPlace::Var(name.clone()))
+            }
+            Expr::Field { .. } => {
+                let mut path = Vec::new();
+                let mut cur = e;
+                loop {
+                    match cur {
+                        Expr::Field { target, field, .. } => {
+                            path.push(field.clone());
+                            cur = target;
+                        }
+                        Expr::Ident { name, .. } => {
+                            path.reverse();
+                            let b = self.lookup(name, line)?;
+                            if !b.mutable {
+                                return err(format!(
+                                    "{}: mutable receiver (`mut self`) requires a mutable variable or struct field place; `{}` is immutable",
+                                    line, name
+                                ));
+                            }
+                            return Ok(ReceiverPlace::Field { root: name.clone(), path });
+                        }
+                        _ => {
+                            return err(format!(
+                                "{}: mutable receiver (`mut self`) requires a mutable variable or struct field place",
+                                line
+                            ))
+                        }
+                    }
+                }
+            }
+            _ => err(format!(
+                "{}: mutable receiver (`mut self`) requires a mutable variable or struct field place",
+                line
+            )),
+        }
+    }
+
+    pub(crate) fn write_back_receiver(
+        &mut self,
+        place: &ReceiverPlace,
+        value: Value,
+        line: usize,
+    ) -> Result<(), EvalErr> {
+        match place {
+            ReceiverPlace::Var(name) => self.assign(name, value, line),
+            ReceiverPlace::Field { root, path } => {
+                let b = self.lookup(root, line)?;
+                if !b.mutable {
+                    return err(format!(
+                        "{}: cannot mutably update immutable variable `{}`",
+                        line, root
+                    ));
+                }
+                let mut rv = match b.value {
+                    Value::Struct(s) => s,
+                    other => {
+                        return err(format!(
+                            "{}: cannot write back mutable receiver through field on type {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let mut cur: &mut StructVal = &mut rv;
+                for seg in &path[..path.len().saturating_sub(1)] {
+                    let idx = cur
+                        .fields
+                        .iter()
+                        .position(|(n, _)| n == seg)
+                        .ok_or_else(|| {
+                            EvalErr::Error(format!(
+                                "{}: struct `{}` has no field `{}`",
+                                line, cur.name, seg
+                            ))
+                        })?;
+                    cur = match &mut cur.fields[idx].1 {
+                        Value::Struct(s) => s,
+                        other => {
+                            return err(format!(
+                                "{}: field `{}` has type {} and is not a struct",
+                                line,
+                                seg,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                }
+                let last = path.last().unwrap();
+                let idx = cur
+                    .fields
+                    .iter()
+                    .position(|(n, _)| n == last)
+                    .ok_or_else(|| {
+                        EvalErr::Error(format!(
+                            "{}: struct `{}` has no field `{}`",
+                            line, cur.name, last
+                        ))
+                    })?;
+                cur.fields[idx].1 = value;
+                self.assign(root, Value::Struct(rv), line)
+            }
+        }
     }
 }

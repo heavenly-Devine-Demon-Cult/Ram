@@ -147,7 +147,12 @@ impl Cg {
                 ));
             }
             for (tp, t) in f.type_params.iter().zip(type_args.iter()) {
-                let resolved = self.resolve_ast_type(t)?;
+                let mut resolved = self.resolve_ast_type(t)?;
+                if let Type::Struct(key) = &resolved {
+                    if let Some(orig) = self.origins.get(key) {
+                        resolved = orig.clone();
+                    }
+                }
                 map.insert(tp.clone(), resolved);
             }
         }
@@ -156,7 +161,14 @@ impl Cg {
                 p.ty.as_ref()
                     .expect("generic parameter annotation validated");
             let at = self.ctype_to_ast(*ct)?;
-            unify_type(pt, &at, &mut map).map_err(|e| {
+            let mut pt_resolved = pt.clone();
+            if type_contains_associated(pt) {
+                pt_resolved = subst_type(pt, &map);
+                if let Ok(n) = normalize_assoc_type(&pt_resolved, &self.impls) {
+                    pt_resolved = n;
+                }
+            }
+            unify_type(&pt_resolved, &at, &mut map).map_err(|e| {
                 format!(
                     "{}: argument of type {} passed to parameter `{}` of function `{}`: {}",
                     line_no,
@@ -181,15 +193,16 @@ impl Cg {
                 name
             ));
         }
-        for (param, names) in &f.bounds {
+        for (param, refs) in &f.bounds {
             if let Some(concrete_ty) = map.get(param) {
-                for tr in names {
-                    if !self.type_implements_cg(concrete_ty, tr, 0) {
+                for tr in refs {
+                    let tr = subst_trait_ref(tr, &map);
+                    if !self.type_implements_cg(concrete_ty, &tr, 0) {
                         return Err(format!(
                             "{}: type {} does not implement trait `{}` required by type parameter `{}` of function `{}`",
                             line_no,
                             concrete_ty.display(),
-                            strip_module_prefixes(tr),
+                            tr.display(),
                             param,
                             display_source_name(name)
                         ));
@@ -202,6 +215,7 @@ impl Cg {
         if !self.generated_instances.contains(&key) {
             let preferred = prefer_bound_method_calls(&f, &self.traits);
             let concrete = subst_fn_def(&preferred, &map);
+            let concrete = normalize_assoc_fn(&concrete, &self.impls)?;
             let mut params = Vec::new();
             for (pi, p) in concrete.params.iter().enumerate() {
                 let t = match &p.ty {
@@ -215,7 +229,14 @@ impl Cg {
                 None => CType::Unit,
             };
             self.generated_instances.insert(key.clone());
-            self.fns.insert(key.clone(), FnInfo { params, ret });
+            self.fns.insert(
+                key.clone(),
+                FnInfo {
+                    params,
+                    ret,
+                    mutable_receiver: false,
+                },
+            );
             self.pending_instances.push((key.clone(), concrete));
         }
         let ret = self.fns[&key].ret;
