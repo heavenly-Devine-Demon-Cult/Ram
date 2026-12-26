@@ -1,0 +1,444 @@
+//! Native code generation for the 0.41 system/data standard-library builtins.
+
+use super::*;
+
+impl Cg {
+    fn std_check(&self, args: &[Expr], n: usize, label: &str, line: usize) -> Result<(), String> {
+        if args.len() != n {
+            return Err(format!(
+                "{}: {} expects {} argument(s), got {}",
+                line,
+                label,
+                n,
+                args.len()
+            ));
+        }
+        Ok(())
+    }
+
+    fn std_str(
+        &mut self,
+        arg: &Expr,
+        label: &str,
+        what: &str,
+        line: usize,
+    ) -> Result<String, String> {
+        let (c, t) = self.emit_expr(arg)?;
+        if t != CType::Str {
+            return Err(format!(
+                "{}: {} expects {}, found {}",
+                line,
+                label,
+                what,
+                t.name()
+            ));
+        }
+        Ok(c)
+    }
+
+    fn std_int(
+        &mut self,
+        arg: &Expr,
+        label: &str,
+        what: &str,
+        line: usize,
+    ) -> Result<String, String> {
+        let (c, t) = self.emit_expr(arg)?;
+        if t != CType::Int {
+            return Err(format!(
+                "{}: {} expects {}, found {}",
+                line,
+                label,
+                what,
+                t.name()
+            ));
+        }
+        Ok(c)
+    }
+
+    fn std_int_arr(&mut self, arg: &Expr, label: &str, line: usize) -> Result<String, String> {
+        let (c, t) = self.emit_expr(arg)?;
+        if t != CType::ArrInt {
+            return Err(format!(
+                "{}: {} expects an [Int] array, found {}",
+                line,
+                label,
+                t.name()
+            ));
+        }
+        Ok(c)
+    }
+
+    fn std_str_arr(&mut self, arg: &Expr, label: &str, line: usize) -> Result<String, String> {
+        let (c, t) = self.emit_expr(arg)?;
+        if t != CType::ArrStr {
+            return Err(format!(
+                "{}: {} expects a [Str] array, found {}",
+                line,
+                label,
+                t.name()
+            ));
+        }
+        Ok(c)
+    }
+
+    fn std_option_str(&mut self, ptr: &str) -> (String, CType) {
+        let et = self.builtin_enum_ct("Option", &[CType::Str]);
+        let etn = et.c_name();
+        let otmp = self.fresh("sopt");
+        let code = format!(
+            "({{ const char* __stdp = {ptr}; {etn} {otmp} = {{0}}; if (__stdp) {{ {otmp}.tag = 0; {otmp}.p0 = (uint64_t)(uintptr_t)__stdp; }} else {{ {otmp}.tag = 1; }} {otmp}; }})"
+        );
+        (code, et)
+    }
+
+    fn std_option_iarr(&mut self, ptr: &str) -> (String, CType) {
+        let et = self.builtin_enum_ct("Option", &[CType::ArrInt]);
+        let etn = et.c_name();
+        let otmp = self.fresh("aopt");
+        let code = format!(
+            "({{ RamArr* __stdp = {ptr}; {etn} {otmp} = {{0}}; if (__stdp) {{ {otmp}.tag = 0; {otmp}.p0 = (uint64_t)(uintptr_t)__stdp; }} else {{ {otmp}.tag = 1; }} {otmp}; }})"
+        );
+        (code, et)
+    }
+
+    pub(crate) fn emit_stdlib_builtin(
+        &mut self,
+        canon: &str,
+        args: &[Expr],
+        line: usize,
+    ) -> Result<Option<(String, CType)>, String> {
+        let result = match canon {
+            "str_to_bytes" => {
+                self.std_check(args, 1, "`str_to_bytes`/`akshara_ank`", line)?;
+                let s = self.std_str(&args[0], "`str_to_bytes`", "a Str", line)?;
+                let tmp = self.fresh("s");
+                (
+                    format!("({{ const char* {tmp} = {s}; ram_str_to_bytes({tmp}); }})"),
+                    CType::ArrInt,
+                )
+            }
+            "bytes_to_str" => {
+                self.std_check(args, 1, "`bytes_to_str`/`ank_akshara`", line)?;
+                let b = self.std_int_arr(&args[0], "`bytes_to_str`", line)?;
+                let call = format!("ram_bytes_to_str_try({b})");
+                let (code, ty) = self.std_option_str(&call);
+                (code, ty)
+            }
+            "bytes_to_hex" => {
+                self.std_check(args, 1, "`bytes_to_hex`/`shodashank_lekha`", line)?;
+                let b = self.std_int_arr(&args[0], "`bytes_to_hex`", line)?;
+                let tmp = self.fresh("b");
+                (
+                    format!("({{ RamArr* {tmp} = {b}; ram_bytes_to_hex({tmp}); }})"),
+                    CType::Str,
+                )
+            }
+            "hex_to_bytes" => {
+                self.std_check(args, 1, "`hex_to_bytes`/`shodashank_patha`", line)?;
+                let s = self.std_str(&args[0], "`hex_to_bytes`", "a Str", line)?;
+                let call = format!("ram_hex_to_bytes_try({s})");
+                let (code, ty) = self.std_option_iarr(&call);
+                (code, ty)
+            }
+            "bytes_to_base64" => {
+                self.std_check(args, 1, "`bytes_to_base64`/`chatusashtyank_lekha`", line)?;
+                let b = self.std_int_arr(&args[0], "`bytes_to_base64`", line)?;
+                let tmp = self.fresh("b");
+                (
+                    format!("({{ RamArr* {tmp} = {b}; ram_bytes_to_base64({tmp}); }})"),
+                    CType::Str,
+                )
+            }
+            "base64_to_bytes" => {
+                self.std_check(args, 1, "`base64_to_bytes`/`chatusashtyank_patha`", line)?;
+                let s = self.std_str(&args[0], "`base64_to_bytes`", "a Str", line)?;
+                let call = format!("ram_base64_to_bytes_try({s})");
+                let (code, ty) = self.std_option_iarr(&call);
+                (code, ty)
+            }
+            "utf8_valid" => {
+                self.std_check(args, 1, "`utf8_valid`/`utf8_pariksha`", line)?;
+                let s = self.std_str(&args[0], "`utf8_valid`", "a Str", line)?;
+                let tmp = self.fresh("s");
+                (
+                    format!("({{ const char* {tmp} = {s}; ram_utf8_valid({tmp}); }})"),
+                    CType::Bool,
+                )
+            }
+            "path_join" => {
+                self.std_check(args, 2, "`path_join`/`marg_yojay`", line)?;
+                let a = self.std_str(&args[0], "`path_join`", "a Str path", line)?;
+                let b = self.std_str(&args[1], "`path_join`", "a Str path", line)?;
+                let ta = self.fresh("pa");
+                let tb = self.fresh("pb");
+                (
+                    format!(
+                        "({{ const char* {ta} = {a}; const char* {tb} = {b}; ram_path_join({ta}, {tb}); }})"
+                    ),
+                    CType::Str,
+                )
+            }
+            "path_basename" | "path_dirname" | "path_extension" | "path_normalize" => {
+                let (label, helper) = match canon {
+                    "path_basename" => ("`path_basename`/`marg_anta_nama`", "ram_path_basename"),
+                    "path_dirname" => ("`path_dirname`/`marg_adi`", "ram_path_dirname"),
+                    "path_extension" => ("`path_extension`/`marg_uttara`", "ram_path_extension"),
+                    _ => ("`path_normalize`/`marg_shodhay`", "ram_path_normalize"),
+                };
+                self.std_check(args, 1, label, line)?;
+                let s = self.std_str(&args[0], label, "a Str path", line)?;
+                let tmp = self.fresh("p");
+                (
+                    format!("({{ const char* {tmp} = {s}; {helper}({tmp}); }})"),
+                    CType::Str,
+                )
+            }
+            "list_dir" => {
+                self.std_check(args, 1, "`list_dir`/`koshtha_suchi`", line)?;
+                let s = self.std_str(&args[0], "`list_dir`", "a Str path", line)?;
+                let tmp = self.fresh("p");
+                (
+                    format!("({{ const char* {tmp} = {s}; ram_list_dir({tmp}); }})"),
+                    CType::ArrStr,
+                )
+            }
+            "make_dir" | "make_dir_all" | "remove_dir" | "remove_dir_all" | "set_cwd" => {
+                let (label, helper) = match canon {
+                    "make_dir" => ("`make_dir`/`koshtha_kuru`", "ram_make_dir"),
+                    "make_dir_all" => ("`make_dir_all`/`koshtha_sarvam_kuru`", "ram_make_dir_all"),
+                    "remove_dir" => ("`remove_dir`/`koshtha_apanay`", "ram_remove_dir"),
+                    "remove_dir_all" => (
+                        "`remove_dir_all`/`koshtha_sarvam_apanay`",
+                        "ram_remove_dir_all",
+                    ),
+                    _ => ("`set_cwd`/`vartaman_marg_sthapay`", "ram_set_cwd"),
+                };
+                self.std_check(args, 1, label, line)?;
+                let s = self.std_str(&args[0], label, "a Str path", line)?;
+                let tmp = self.fresh("p");
+                (
+                    format!("({{ const char* {tmp} = {s}; {helper}({tmp}); (void)0; }})"),
+                    CType::Unit,
+                )
+            }
+            "rename_path" | "copy_file" => {
+                let (label, helper) = if canon == "rename_path" {
+                    ("`rename_path`/`marg_nama_parivartay`", "ram_rename_path")
+                } else {
+                    ("`copy_file`/`patra_pratilipi`", "ram_copy_file")
+                };
+                self.std_check(args, 2, label, line)?;
+                let a = self.std_str(&args[0], label, "a Str path", line)?;
+                let b = self.std_str(&args[1], label, "a Str path", line)?;
+                let ta = self.fresh("pa");
+                let tb = self.fresh("pb");
+                (
+                    format!(
+                        "({{ const char* {ta} = {a}; const char* {tb} = {b}; {helper}({ta}, {tb}); (void)0; }})"
+                    ),
+                    CType::Unit,
+                )
+            }
+            "file_size" => {
+                self.std_check(args, 1, "`file_size`/`patra_pariman`", line)?;
+                let s = self.std_str(&args[0], "`file_size`", "a Str path", line)?;
+                let tmp = self.fresh("p");
+                (
+                    format!("({{ const char* {tmp} = {s}; ram_file_size({tmp}); }})"),
+                    CType::Int,
+                )
+            }
+            "is_file" | "is_dir" | "path_exists" | "is_ascii" => {
+                let (label, helper) = match canon {
+                    "is_file" => ("`is_file`/`patra_pariksha`", "ram_is_file"),
+                    "is_dir" => ("`is_dir`/`koshtha_pariksha`", "ram_is_dir"),
+                    "path_exists" => ("`path_exists`/`marg_asti`", "ram_path_exists"),
+                    _ => ("`is_ascii`/`ascii_pariksha`", "ram_ascii"),
+                };
+                self.std_check(args, 1, label, line)?;
+                let s = self.std_str(&args[0], label, "a Str", line)?;
+                let tmp = self.fresh("p");
+                (
+                    format!("({{ const char* {tmp} = {s}; {helper}({tmp}); }})"),
+                    CType::Bool,
+                )
+            }
+            "cwd" => {
+                self.std_check(args, 0, "`cwd`/`vartaman_marg`", line)?;
+                ("ram_cwd()".to_string(), CType::Str)
+            }
+            "run_command" | "command_output" => {
+                let (label, helper) = if canon == "run_command" {
+                    ("`run_command`/`adesh_chalay`", "ram_run_command")
+                } else {
+                    ("`command_output`/`adesh_phala`", "ram_command_output")
+                };
+                self.std_check(args, 2, label, line)?;
+                let prog = self.std_str(&args[0], label, "a Str program name", line)?;
+                let cargs = self.std_str_arr(&args[1], label, line)?;
+                let tp = self.fresh("prog");
+                let ta = self.fresh("args");
+                let ty = if canon == "run_command" {
+                    CType::Int
+                } else {
+                    CType::Str
+                };
+                (
+                    format!(
+                        "({{ const char* {tp} = {prog}; RamArr* {ta} = {cargs}; {helper}({tp}, {ta}); }})"
+                    ),
+                    ty,
+                )
+            }
+            "set_env" | "unset_env" => {
+                let is_set = canon == "set_env";
+                let label = if is_set {
+                    "`set_env`/`paryavarana_sthapay`"
+                } else {
+                    "`unset_env`/`paryavarana_apanay`"
+                };
+                if is_set {
+                    self.std_check(args, 2, label, line)?;
+                    let name = self.std_str(&args[0], label, "a Str name", line)?;
+                    let value = self.std_str(&args[1], label, "a Str value", line)?;
+                    let tn = self.fresh("name");
+                    let tv = self.fresh("val");
+                    (
+                        format!(
+                            "({{ const char* {tn} = {name}; const char* {tv} = {value}; ram_set_env({tn}, {tv}); (void)0; }})"
+                        ),
+                        CType::Unit,
+                    )
+                } else {
+                    self.std_check(args, 1, label, line)?;
+                    let name = self.std_str(&args[0], label, "a Str name", line)?;
+                    let tn = self.fresh("name");
+                    (
+                        format!("({{ const char* {tn} = {name}; ram_unset_env({tn}); (void)0; }})"),
+                        CType::Unit,
+                    )
+                }
+            }
+            "now_secs" => {
+                self.std_check(args, 0, "`now_secs`/`vartaman_kshan`", line)?;
+                ("ram_now_secs()".to_string(), CType::Int)
+            }
+            "now_ms" => {
+                self.std_check(args, 0, "`now_ms`/`vartaman_kshan_sukshma`", line)?;
+                ("ram_now_ms()".to_string(), CType::Int)
+            }
+            "sleep_ms" => {
+                self.std_check(args, 1, "`sleep_ms`/`kshan_vilamb`", line)?;
+                let ms = self.std_int(&args[0], "`sleep_ms`", "an Int", line)?;
+                let t = self.fresh("ms");
+                (
+                    format!("({{ int64_t {t} = {ms}; ram_sleep_ms({t}); (void)0; }})"),
+                    CType::Unit,
+                )
+            }
+            "format_utc" => {
+                self.std_check(args, 1, "`format_utc`/`utc_lekha`", line)?;
+                let secs = self.std_int(&args[0], "`format_utc`", "an Int", line)?;
+                let t = self.fresh("secs");
+                (
+                    format!("({{ int64_t {t} = {secs}; ram_format_utc({t}); }})"),
+                    CType::Str,
+                )
+            }
+            "parse_utc" => {
+                self.std_check(args, 1, "`parse_utc`/`utc_patha`", line)?;
+                let s = self.std_str(&args[0], "`parse_utc`", "a Str", line)?;
+                let et = self.builtin_enum_ct("Option", &[CType::Int]);
+                let etn = et.c_name();
+                let stmp = self.fresh("utc");
+                let vtmp = self.fresh("sec");
+                let otmp = self.fresh("opt");
+                (
+                    format!(
+                        "({{ const char* {stmp} = {s}; int64_t {vtmp} = 0; {etn} {otmp} = {{0}}; if (ram_parse_utc({stmp}, &{vtmp})) {{ {otmp}.tag = 0; {otmp}.p0 = {}; }} else {{ {otmp}.tag = 1; }} {otmp}; }})",
+                        store_u64(CType::Int, &vtmp)
+                    ),
+                    et,
+                )
+            }
+            "lines" => {
+                self.std_check(args, 1, "`lines`/`pankti_vibhaj`", line)?;
+                let s = self.std_str(&args[0], "`lines`", "a Str", line)?;
+                let t = self.fresh("text");
+                (
+                    format!("({{ const char* {t} = {s}; ram_lines({t}); }})"),
+                    CType::ArrStr,
+                )
+            }
+            "pad_start" | "pad_end" => {
+                let is_start = canon == "pad_start";
+                let label = if is_start {
+                    "`pad_start`/`adi_purnay`"
+                } else {
+                    "`pad_end`/`anta_purnay`"
+                };
+                self.std_check(args, 3, label, line)?;
+                let s = self.std_str(&args[0], label, "a Str", line)?;
+                let width = self.std_int(&args[1], label, "an Int width", line)?;
+                let fill = self.std_str(&args[2], label, "a Str fill", line)?;
+                let ts = self.fresh("s");
+                let tw = self.fresh("w");
+                let tf = self.fresh("f");
+                (
+                    format!(
+                        "({{ const char* {ts} = {s}; int64_t {tw} = {width}; const char* {tf} = {fill}; ram_pad({ts}, {tw}, {tf}, {}); }})",
+                        if is_start { 1 } else { 0 }
+                    ),
+                    CType::Str,
+                )
+            }
+            "sha256" => {
+                self.std_check(args, 1, "`sha256`/`sara_lekha`", line)?;
+                let s = self.std_str(&args[0], "`sha256`", "a Str", line)?;
+                let t = self.fresh("s");
+                (
+                    format!("({{ const char* {t} = {s}; ram_sha256_hex({t}); }})"),
+                    CType::Str,
+                )
+            }
+            "hmac_sha256" => {
+                self.std_check(args, 2, "`hmac_sha256`/`sara_lekha_kunjika`", line)?;
+                let key = self.std_str(&args[0], "`hmac_sha256`", "a Str key", line)?;
+                let msg = self.std_str(&args[1], "`hmac_sha256`", "a Str message", line)?;
+                let tk = self.fresh("key");
+                let tm = self.fresh("msg");
+                (
+                    format!(
+                        "({{ const char* {tk} = {key}; const char* {tm} = {msg}; ram_hmac_sha256_hex({tk}, {tm}); }})"
+                    ),
+                    CType::Str,
+                )
+            }
+            "random_bytes" => {
+                self.std_check(args, 1, "`random_bytes`/`yadricchha_ank`", line)?;
+                let n = self.std_int(&args[0], "`random_bytes`", "an Int count", line)?;
+                let t = self.fresh("n");
+                (
+                    format!("({{ int64_t {t} = {n}; ram_random_bytes({t}); }})"),
+                    CType::ArrInt,
+                )
+            }
+            "constant_time_eq" => {
+                self.std_check(args, 2, "`constant_time_eq`/`samay_samata_pariksha`", line)?;
+                let a = self.std_str(&args[0], "`constant_time_eq`", "a Str", line)?;
+                let b = self.std_str(&args[1], "`constant_time_eq`", "a Str", line)?;
+                let ta = self.fresh("a");
+                let tb = self.fresh("b");
+                (
+                    format!(
+                        "({{ const char* {ta} = {a}; const char* {tb} = {b}; ram_constant_time_eq({ta}, {tb}); }})"
+                    ),
+                    CType::Bool,
+                )
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(result))
+    }
+}

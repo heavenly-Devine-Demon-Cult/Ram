@@ -1,0 +1,418 @@
+//! Interpreter bridge for the 0.41 system/data standard-library builtins.
+
+use super::*;
+use crate::stdlib;
+
+fn check_args(args: &[Value], n: usize, label: &str, line: usize) -> Result<(), EvalErr> {
+    if args.len() != n {
+        return err(format!(
+            "{}: {} expects {} argument(s), got {}",
+            line,
+            label,
+            n,
+            args.len()
+        ));
+    }
+    Ok(())
+}
+
+fn want_str<'a>(v: &'a Value, label: &str, what: &str, line: usize) -> Result<&'a str, EvalErr> {
+    match v {
+        Value::Str(s) => Ok(s),
+        other => err(format!(
+            "{}: {} expects {}, found {}",
+            line,
+            label,
+            what,
+            other.ty_name()
+        )),
+    }
+}
+
+fn want_int(v: &Value, label: &str, what: &str, line: usize) -> Result<i64, EvalErr> {
+    match v {
+        Value::Int(i) => Ok(*i),
+        other => err(format!(
+            "{}: {} expects {}, found {}",
+            line,
+            label,
+            what,
+            other.ty_name()
+        )),
+    }
+}
+
+fn want_int_arr(v: &Value, label: &str, line: usize) -> Result<Vec<i64>, EvalErr> {
+    let arr = match v {
+        Value::Array(a) => a,
+        other => {
+            return err(format!(
+                "{}: {} expects an [Int] array, found {}",
+                line,
+                label,
+                other.ty_name()
+            ))
+        }
+    };
+    let b = arr.borrow();
+    if b.elem != Type::Int {
+        return err(format!(
+            "{}: {} expects an Int array, found [{}]",
+            line,
+            label,
+            type_name(&b.elem)
+        ));
+    }
+    b.items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| match item {
+            Value::Int(x) => Ok(*x),
+            other => err(format!(
+                "{}: {} expects an Int array, found {} at index {}",
+                line,
+                label,
+                other.ty_name(),
+                i
+            )),
+        })
+        .collect()
+}
+
+fn want_str_arr(v: &Value, label: &str, line: usize) -> Result<Vec<String>, EvalErr> {
+    let arr = match v {
+        Value::Array(a) => a,
+        other => {
+            return err(format!(
+                "{}: {} expects a [Str] array, found {}",
+                line,
+                label,
+                other.ty_name()
+            ))
+        }
+    };
+    let b = arr.borrow();
+    if b.elem != Type::Str {
+        return err(format!(
+            "{}: {} expects a Str array, found [{}]",
+            line,
+            label,
+            type_name(&b.elem)
+        ));
+    }
+    b.items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| match item {
+            Value::Str(s) => Ok(s.clone()),
+            other => err(format!(
+                "{}: {} expects a Str array, found {} at index {}",
+                line,
+                label,
+                other.ty_name(),
+                i
+            )),
+        })
+        .collect()
+}
+
+fn int_array(items: Vec<i64>) -> Value {
+    Value::Array(Rc::new(RefCell::new(ArrVal {
+        elem: Type::Int,
+        items: items.into_iter().map(Value::Int).collect(),
+    })))
+}
+
+fn str_array(items: Vec<String>) -> Value {
+    Value::Array(Rc::new(RefCell::new(ArrVal {
+        elem: Type::Str,
+        items: items.into_iter().map(Value::Str).collect(),
+    })))
+}
+
+fn some(inner: Type, value: Value) -> Value {
+    Value::Enum(EnumVal {
+        name: "Option".to_string(),
+        type_args: vec![inner],
+        variant: "Some".to_string(),
+        fields: vec![value],
+    })
+}
+
+fn none(inner: Type) -> Value {
+    Value::Enum(EnumVal {
+        name: "Option".to_string(),
+        type_args: vec![inner],
+        variant: "None".to_string(),
+        fields: Vec::new(),
+    })
+}
+
+pub(crate) fn call_stdlib(
+    canon: &str,
+    args: &[Value],
+    line: usize,
+) -> Result<Option<Value>, EvalErr> {
+    let out = match canon {
+        "str_to_bytes" => {
+            check_args(args, 1, "`str_to_bytes`/`akshara_ank`", line)?;
+            let s = want_str(&args[0], "`str_to_bytes`", "a Str", line)?;
+            int_array(stdlib::str_to_bytes(s))
+        }
+        "bytes_to_str" => {
+            check_args(args, 1, "`bytes_to_str`/`ank_akshara`", line)?;
+            let b = want_int_arr(&args[0], "`bytes_to_str`", line)?;
+            let v = stdlib::bytes_to_str(&b, "`bytes_to_str`/`ank_akshara`")
+                .map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            match v {
+                Some(s) => some(Type::Str, Value::Str(s)),
+                None => none(Type::Str),
+            }
+        }
+        "bytes_to_hex" => {
+            check_args(args, 1, "`bytes_to_hex`/`shodashank_lekha`", line)?;
+            let b = want_int_arr(&args[0], "`bytes_to_hex`", line)?;
+            let s = stdlib::bytes_to_hex(&b, "`bytes_to_hex`/`shodashank_lekha`")
+                .map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            Value::Str(s)
+        }
+        "hex_to_bytes" => {
+            check_args(args, 1, "`hex_to_bytes`/`shodashank_patha`", line)?;
+            let s = want_str(&args[0], "`hex_to_bytes`", "a Str", line)?;
+            match stdlib::hex_to_bytes(s) {
+                Some(b) => some(Type::Array(Box::new(Type::Int)), int_array(b)),
+                None => none(Type::Array(Box::new(Type::Int))),
+            }
+        }
+        "bytes_to_base64" => {
+            check_args(args, 1, "`bytes_to_base64`/`chatusashtyank_lekha`", line)?;
+            let b = want_int_arr(&args[0], "`bytes_to_base64`", line)?;
+            let s = stdlib::bytes_to_base64(&b, "`bytes_to_base64`/`chatusashtyank_lekha`")
+                .map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            Value::Str(s)
+        }
+        "base64_to_bytes" => {
+            check_args(args, 1, "`base64_to_bytes`/`chatusashtyank_patha`", line)?;
+            let s = want_str(&args[0], "`base64_to_bytes`", "a Str", line)?;
+            match stdlib::base64_to_bytes(s) {
+                Some(b) => some(Type::Array(Box::new(Type::Int)), int_array(b)),
+                None => none(Type::Array(Box::new(Type::Int))),
+            }
+        }
+        "utf8_valid" => {
+            check_args(args, 1, "`utf8_valid`/`utf8_pariksha`", line)?;
+            let s = want_str(&args[0], "`utf8_valid`", "a Str", line)?;
+            Value::Bool(stdlib::utf8_valid(s))
+        }
+        "path_join" | "path_basename" | "path_dirname" | "path_extension" | "path_normalize" => {
+            let label = match canon {
+                "path_join" => "`path_join`/`marg_yojay`",
+                "path_basename" => "`path_basename`/`marg_anta_nama`",
+                "path_dirname" => "`path_dirname`/`marg_adi`",
+                "path_extension" => "`path_extension`/`marg_uttara`",
+                _ => "`path_normalize`/`marg_shodhay`",
+            };
+            let total = if canon == "path_join" { 2 } else { 1 };
+            check_args(args, total, label, line)?;
+            let a = want_str(&args[0], label, "a Str path", line)?;
+            let s = match canon {
+                "path_join" => {
+                    let b = want_str(&args[1], label, "a Str path", line)?;
+                    stdlib::path_join(a, b)
+                }
+                "path_basename" => stdlib::path_basename(a),
+                "path_dirname" => stdlib::path_dirname(a),
+                "path_extension" => stdlib::path_extension(a),
+                _ => stdlib::path_normalize(a),
+            };
+            Value::Str(s)
+        }
+        "list_dir" => {
+            check_args(args, 1, "`list_dir`/`koshtha_suchi`", line)?;
+            let p = want_str(&args[0], "`list_dir`", "a Str path", line)?;
+            let names =
+                stdlib::list_dir(p).map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            str_array(names)
+        }
+        "make_dir" | "make_dir_all" | "remove_dir" | "remove_dir_all" | "set_cwd" => {
+            let label = match canon {
+                "make_dir" => "`make_dir`/`koshtha_kuru`",
+                "make_dir_all" => "`make_dir_all`/`koshtha_sarvam_kuru`",
+                "remove_dir" => "`remove_dir`/`koshtha_apanay`",
+                "remove_dir_all" => "`remove_dir_all`/`koshtha_sarvam_apanay`",
+                _ => "`set_cwd`/`vartaman_marg_sthapay`",
+            };
+            check_args(args, 1, label, line)?;
+            let p = want_str(&args[0], label, "a Str path", line)?;
+            let r = match canon {
+                "make_dir" => stdlib::make_dir(p),
+                "make_dir_all" => stdlib::make_dir_all(p),
+                "remove_dir" => stdlib::remove_dir(p),
+                "remove_dir_all" => stdlib::remove_dir_all(p),
+                _ => stdlib::set_cwd(p),
+            };
+            r.map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            Value::Unit
+        }
+        "rename_path" | "copy_file" => {
+            let label = if canon == "rename_path" {
+                "`rename_path`/`marg_nama_parivartay`"
+            } else {
+                "`copy_file`/`patra_pratilipi`"
+            };
+            check_args(args, 2, label, line)?;
+            let a = want_str(&args[0], label, "a Str path", line)?;
+            let b = want_str(&args[1], label, "a Str path", line)?;
+            let r = if canon == "rename_path" {
+                stdlib::rename_path(a, b)
+            } else {
+                stdlib::copy_file(a, b)
+            };
+            r.map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            Value::Unit
+        }
+        "file_size" => {
+            check_args(args, 1, "`file_size`/`patra_pariman`", line)?;
+            let p = want_str(&args[0], "`file_size`", "a Str path", line)?;
+            Value::Int(
+                stdlib::file_size(p).map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?,
+            )
+        }
+        "is_file" | "is_dir" | "path_exists" => {
+            let label = match canon {
+                "is_file" => "`is_file`/`patra_pariksha`",
+                "is_dir" => "`is_dir`/`koshtha_pariksha`",
+                _ => "`path_exists`/`marg_asti`",
+            };
+            check_args(args, 1, label, line)?;
+            let p = want_str(&args[0], label, "a Str path", line)?;
+            let b = match canon {
+                "is_file" => stdlib::is_file(p),
+                "is_dir" => stdlib::is_dir(p),
+                _ => stdlib::path_exists(p),
+            };
+            Value::Bool(b)
+        }
+        "cwd" => {
+            check_args(args, 0, "`cwd`/`vartaman_marg`", line)?;
+            Value::Str(stdlib::cwd().map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?)
+        }
+        "run_command" | "command_output" => {
+            let label = if canon == "run_command" {
+                "`run_command`/`adesh_chalay`"
+            } else {
+                "`command_output`/`adesh_phala`"
+            };
+            check_args(args, 2, label, line)?;
+            let prog = want_str(&args[0], label, "a Str program name", line)?;
+            let cargs = want_str_arr(&args[1], label, line)?;
+            if canon == "run_command" {
+                let code = stdlib::run_command(prog, &cargs)
+                    .map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+                Value::Int(code)
+            } else {
+                let text = stdlib::command_output(prog, &cargs)
+                    .map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+                Value::Str(text)
+            }
+        }
+        "set_env" | "unset_env" => {
+            let label = if canon == "set_env" {
+                "`set_env`/`paryavarana_sthapay`"
+            } else {
+                "`unset_env`/`paryavarana_apanay`"
+            };
+            if canon == "set_env" {
+                check_args(args, 2, label, line)?;
+                let name = want_str(&args[0], label, "a Str name", line)?;
+                let value = want_str(&args[1], label, "a Str value", line)?;
+                stdlib::set_env(name, value)
+                    .map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            } else {
+                check_args(args, 1, label, line)?;
+                let name = want_str(&args[0], label, "a Str name", line)?;
+                stdlib::unset_env(name).map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            }
+            Value::Unit
+        }
+        "now_secs" => {
+            check_args(args, 0, "`now_secs`/`vartaman_kshan`", line)?;
+            Value::Int(stdlib::now_secs().map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?)
+        }
+        "now_ms" => {
+            check_args(args, 0, "`now_ms`/`vartaman_kshan_sukshma`", line)?;
+            Value::Int(stdlib::now_ms().map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?)
+        }
+        "sleep_ms" => {
+            check_args(args, 1, "`sleep_ms`/`kshan_vilamb`", line)?;
+            let ms = want_int(&args[0], "`sleep_ms`", "an Int", line)?;
+            stdlib::sleep_ms(ms).map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            Value::Unit
+        }
+        "format_utc" => {
+            check_args(args, 1, "`format_utc`/`utc_lekha`", line)?;
+            let secs = want_int(&args[0], "`format_utc`", "an Int", line)?;
+            Value::Str(
+                stdlib::format_utc(secs).map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?,
+            )
+        }
+        "parse_utc" => {
+            check_args(args, 1, "`parse_utc`/`utc_patha`", line)?;
+            let s = want_str(&args[0], "`parse_utc`", "a Str", line)?;
+            match stdlib::parse_utc(s) {
+                Some(v) => some(Type::Int, Value::Int(v)),
+                None => none(Type::Int),
+            }
+        }
+        "lines" => {
+            check_args(args, 1, "`lines`/`pankti_vibhaj`", line)?;
+            let s = want_str(&args[0], "`lines`", "a Str", line)?;
+            str_array(stdlib::string_lines(s))
+        }
+        "pad_start" | "pad_end" => {
+            let label = if canon == "pad_start" {
+                "`pad_start`/`adi_purnay`"
+            } else {
+                "`pad_end`/`anta_purnay`"
+            };
+            check_args(args, 3, label, line)?;
+            let s = want_str(&args[0], label, "a Str", line)?;
+            let width = want_int(&args[1], label, "an Int width", line)?;
+            let fill = want_str(&args[2], label, "a Str fill", line)?;
+            let out = stdlib::pad_string(s, width, fill, canon == "pad_start")
+                .map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            Value::Str(out)
+        }
+        "is_ascii" => {
+            check_args(args, 1, "`is_ascii`/`ascii_pariksha`", line)?;
+            let s = want_str(&args[0], "`is_ascii`", "a Str", line)?;
+            Value::Bool(stdlib::is_ascii(s))
+        }
+        "sha256" => {
+            check_args(args, 1, "`sha256`/`sara_lekha`", line)?;
+            let s = want_str(&args[0], "`sha256`", "a Str", line)?;
+            Value::Str(stdlib::sha256_hex(s))
+        }
+        "hmac_sha256" => {
+            check_args(args, 2, "`hmac_sha256`/`sara_lekha_kunjika`", line)?;
+            let key = want_str(&args[0], "`hmac_sha256`", "a Str key", line)?;
+            let msg = want_str(&args[1], "`hmac_sha256`", "a Str message", line)?;
+            Value::Str(stdlib::hmac_sha256_hex(key, msg))
+        }
+        "random_bytes" => {
+            check_args(args, 1, "`random_bytes`/`yadricchha_ank`", line)?;
+            let n = want_int(&args[0], "`random_bytes`", "an Int count", line)?;
+            let bytes =
+                stdlib::random_bytes(n).map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            int_array(bytes)
+        }
+        "constant_time_eq" => {
+            check_args(args, 2, "`constant_time_eq`/`samay_samata_pariksha`", line)?;
+            let a = want_str(&args[0], "`constant_time_eq`", "a Str", line)?;
+            let b = want_str(&args[1], "`constant_time_eq`", "a Str", line)?;
+            Value::Bool(stdlib::constant_time_eq(a, b))
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(out))
+}

@@ -1,0 +1,13 @@
+// 0.41 standard JSON module — Romanized Sanskrit aliases vishleshan/rachna.
+agama "std:json" as json
+
+kriya pradarshay(text: vakya) -> vakya {
+    phala milana json.vishleshan(text) {
+        Result.Ok(value) => json.rachna(value)
+        Result.Err(msg) => "error: " + msg
+    }
+}
+
+likh_pankti(pradarshay("{\"name\":\"Rama\",\"age\":30,\"skills\":[\"ram\", \"sita\"]}"))
+likh_pankti(pradarshay("[true, false, null, 2.5]"))
+likh_pankti(pradarshay("{\"a\":1,}"))

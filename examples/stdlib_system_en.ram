@@ -1,0 +1,12 @@
+// 0.41 system & data standard library — English style.
+// Bytes/encoding, lexical paths, UTC time, text padding, hashing and HMAC.
+
+println("hex = ", bytes_to_hex(str_to_bytes("राम")))
+println("b64 = ", bytes_to_base64(str_to_bytes("namaste")))
+println("path = ", path_join("data", "file.txt"), " | ", path_basename("/a/b/c.txt"), " | ", path_dirname("/a/b/c.txt"), " | ", path_extension("a.tar.gz"), " | ", path_normalize("a/./b/../c"))
+println("utc = ", format_utc(951782400), " | ", parse_utc("2000-02-29T00:00:00Z"))
+println("lines = ", lines("a\r\nb\n"), " | pad = [", pad_start("राम", 5, "०"), "][", pad_end("abc", 5, "."), "]")
+println("sha256 = ", sha256("abc"))
+println("hmac = ", hmac_sha256("key", "The quick brown fox jumps over the lazy dog"))
+assert(constant_time_eq("abc", "abc"))
+assert(!constant_time_eq("abc", "abd"))

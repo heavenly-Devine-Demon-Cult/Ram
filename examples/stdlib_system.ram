@@ -1,0 +1,12 @@
+// 0.41 system & data standard library — Romanized Sanskrit style.
+// Bytes/encoding, lexical paths, UTC time, text padding, hashing and HMAC.
+
+likh_pankti("hex = ", shodashank_lekha(akshara_ank("राम")))
+likh_pankti("b64 = ", chatusashtyank_lekha(akshara_ank("namaste")))
+likh_pankti("path = ", marg_yojay("data", "file.txt"), " | ", marg_anta_nama("/a/b/c.txt"), " | ", marg_adi("/a/b/c.txt"), " | ", marg_uttara("a.tar.gz"), " | ", marg_shodhay("a/./b/../c"))
+likh_pankti("utc = ", utc_lekha(951782400), " | ", utc_patha("2000-02-29T00:00:00Z"))
+likh_pankti("lines = ", pankti_vibhaj("a\r\nb\n"), " | pad = [", adi_purnay("राम", 5, "०"), "][", anta_purnay("abc", 5, "."), "]")
+likh_pankti("sha256 = ", sara_lekha("abc"))
+likh_pankti("hmac = ", sara_lekha_kunjika("key", "The quick brown fox jumps over the lazy dog"))
+pratijñā(samay_samata_pariksha("abc", "abc"))
+pratijñā(!samay_samata_pariksha("abc", "abd"))

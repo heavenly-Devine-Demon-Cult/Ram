@@ -29,6 +29,9 @@ impl<'a> Interp<'a> {
             builtins::canonical(name)
         };
         if let Some(canon) = canon {
+            if let Some(value) = super::stdlib_call::call_stdlib(canon, &args, line)? {
+                return Ok(value);
+            }
             match canon {
                 "range" => {
                     if args.len() != 2 {

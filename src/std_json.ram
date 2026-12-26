@@ -1,0 +1,495 @@
+// Standard JSON module, embedded into the RAM compiler as `std:json`.
+// Import it with:  agama "std:json" as json
+//
+// The parser is strict RFC 8259 JSON with deterministic 1-based character
+// error positions and no trailing input. It returns Result<Json, Str>.
+// Stringify emits compact JSON, preserves object insertion order, escapes
+// control characters and quotes, and emits `null` for non-finite Floats.
+
+pub enum Json {
+    Nothing
+    Boolean(Bool)
+    Integer(Int)
+    Real(Float)
+    Text(Str)
+    Array([Json])
+    Object(Map<Json>)
+}
+
+struct Parser {
+    text: Str,
+    pos: Int
+}
+
+fn err_at(pos: Int, msg: Str) -> Str {
+    return "JSON error at character " + to_str(pos + 1) + ": " + msg
+}
+
+fn fail<T>(pos: Int, msg: Str) -> Result<T, Str> {
+    return Result<T, Str>.Err(err_at(pos, msg))
+}
+
+fn is_digit(c: Str) -> Bool {
+    if c == "" {
+        return false
+    }
+    dhruva cp = codepoint(c, 0)
+    return cp >= 48 && cp <= 57
+}
+
+fn is_ws(c: Str) -> Bool {
+    return c == " " || c == "\n" || c == "\r" || c == "\t"
+}
+
+trait JsonReader {
+    fn peek(self) -> Str
+    fn advance(mut self) -> Unit
+    fn skip_ws(mut self) -> Unit
+    fn parse_document(mut self) -> Result<Json, Str>
+    fn parse_value(mut self) -> Result<Json, Str>
+    fn parse_string(mut self) -> Result<Str, Str>
+    fn parse_number(mut self) -> Result<Json, Str>
+    fn parse_array(mut self) -> Result<Json, Str>
+    fn parse_object(mut self) -> Result<Json, Str>
+    fn parse_hex4(mut self) -> Result<Int, Str>
+}
+
+impl JsonReader for Parser {
+    fn peek(self) -> Str {
+        if self.pos >= len(self.text) {
+            return ""
+        }
+        return self.text[self.pos]
+    }
+
+    fn advance(mut self) -> Unit {
+        self.pos += 1;
+    }
+
+    fn skip_ws(mut self) -> Unit {
+        while is_ws(self.peek()) {
+            self.pos += 1
+        }
+    }
+
+    fn parse_document(mut self) -> Result<Json, Str> {
+        self.skip_ws()
+        if self.peek() == "" {
+            return fail<Json>(self.pos, "empty input")
+        }
+        dhruva value = self.parse_value()?
+        self.skip_ws()
+        if self.peek() != "" {
+            return fail<Json>(self.pos, "unexpected trailing content")
+        }
+        return Result<Json, Str>.Ok(value)
+    }
+
+    fn parse_value(mut self) -> Result<Json, Str> {
+        self.skip_ws()
+        dhruva c = self.peek()
+        if c == "" {
+            return fail<Json>(self.pos, "expected a JSON value")
+        }
+        if c == "{" {
+            return self.parse_object()
+        }
+        if c == "[" {
+            return self.parse_array()
+        }
+        if c == "\"" {
+            match self.parse_string() {
+                Result.Ok(s) => { return Result<Json, Str>.Ok(Json.Text(s)) }
+                Result.Err(e) => { return Result<Json, Str>.Err(e) }
+            }
+            return fail<Json>(self.pos, "internal string error")
+        }
+        if c == "t" {
+            if self.text[self.pos..self.pos + 4] == "true" {
+                self.pos += 4
+                return Result<Json, Str>.Ok(Json.Boolean(true))
+            }
+            return fail<Json>(self.pos, "invalid literal (expected true)")
+        }
+        if c == "f" {
+            if self.text[self.pos..self.pos + 5] == "false" {
+                self.pos += 5
+                return Result<Json, Str>.Ok(Json.Boolean(false))
+            }
+            return fail<Json>(self.pos, "invalid literal (expected false)")
+        }
+        if c == "n" {
+            if self.text[self.pos..self.pos + 4] == "null" {
+                self.pos += 4
+                return Result<Json, Str>.Ok(Json.Nothing)
+            }
+            return fail<Json>(self.pos, "invalid literal (expected null)")
+        }
+        if c == "-" || is_digit(c) {
+            return self.parse_number()
+        }
+        return fail<Json>(self.pos, "unexpected character `" + c + "`")
+    }
+
+    fn parse_string(mut self) -> Result<Str, Str> {
+        if self.peek() != "\"" {
+            return fail<Str>(self.pos, "expected string")
+        }
+        self.advance()
+        let mut out = ""
+        while true {
+            dhruva c = self.peek()
+            if c == "" {
+                return fail<Str>(self.pos, "unterminated string")
+            }
+            if c == "\"" {
+                self.advance()
+                return Result<Str, Str>.Ok(out)
+            }
+            if codepoint(c, 0) < 32 {
+                return fail<Str>(self.pos, "unescaped control character in string")
+            }
+            if c == "\\" {
+                self.advance()
+                dhruva e = self.peek()
+                if e == "" {
+                    return fail<Str>(self.pos, "unterminated escape sequence")
+                }
+                self.advance()
+                if e == "\"" {
+                    out += "\""
+                } else if e == "\\" {
+                    out += "\\"
+                } else if e == "/" {
+                    out += "/"
+                } else if e == "b" {
+                    out += from_codepoint(8)
+                } else if e == "f" {
+                    out += from_codepoint(12)
+                } else if e == "n" {
+                    out += "\n"
+                } else if e == "r" {
+                    out += "\r"
+                } else if e == "t" {
+                    out += "\t"
+                } else if e == "u" {
+                    dhruva start_pos = self.pos
+                    let mut cp = 0
+                    match self.parse_hex4() {
+                        Result.Ok(v) => { cp = v; }
+                        Result.Err(e) => { return Result<Str, Str>.Err(e) }
+                    }
+                    if cp >= 55296 && cp <= 56319 {
+                        if self.peek() != "\\" {
+                            return fail<Str>(start_pos, "high surrogate must be followed by a low surrogate")
+                        }
+                        self.advance()
+                        if self.peek() != "u" {
+                            return fail<Str>(start_pos, "high surrogate must be followed by a low surrogate")
+                        }
+                        self.advance()
+                        let mut lo = 0
+                        match self.parse_hex4() {
+                            Result.Ok(v) => { lo = v; }
+                            Result.Err(e) => { return Result<Str, Str>.Err(e) }
+                        }
+                        if lo < 56320 || lo > 57343 {
+                            return fail<Str>(start_pos, "invalid low surrogate")
+                        }
+                        cp = 65536 + ((cp - 55296) * 1024) + (lo - 56320)
+                    } else if cp >= 56320 && cp <= 57343 {
+                        return fail<Str>(start_pos, "unpaired low surrogate")
+                    }
+                    out += from_codepoint(cp)
+                } else {
+                    return fail<Str>(self.pos - 1, "unknown escape sequence")
+                }
+            } else {
+                out += c
+                self.advance()
+            }
+        }
+        return Result<Str, Str>.Ok(out)
+    }
+
+    fn parse_hex4(mut self) -> Result<Int, Str> {
+        dhruva start_pos = self.pos
+        let mut value = 0
+        let mut i = 0
+        while i < 4 {
+            dhruva c = self.peek()
+            if c == "" {
+                return fail<Int>(start_pos, "incomplete \\u escape")
+            }
+            dhruva cp = codepoint(c, 0)
+            let mut digit = -1
+            if cp >= 48 && cp <= 57 {
+                digit = cp - 48
+            } else if cp >= 65 && cp <= 70 {
+                digit = cp - 55
+            } else if cp >= 97 && cp <= 102 {
+                digit = cp - 87
+            }
+            if digit < 0 {
+                return fail<Int>(self.pos, "invalid hexadecimal digit in \\u escape")
+            }
+            value = value * 16 + digit
+            self.advance()
+            i += 1
+        }
+        return Result<Int, Str>.Ok(value)
+    }
+
+    fn parse_number(mut self) -> Result<Json, Str> {
+        dhruva start_pos = self.pos
+        if self.peek() == "-" {
+            self.advance()
+        }
+        dhruva c = self.peek()
+        if !is_digit(c) {
+            return fail<Json>(self.pos, "expected digit in number")
+        }
+        if c == "0" {
+            self.advance()
+            if is_digit(self.peek()) {
+                return fail<Json>(self.pos, "leading zeros are not allowed")
+            }
+        } else {
+            while is_digit(self.peek()) {
+                self.advance()
+            }
+        }
+        let mut is_float = false
+        if self.peek() == "." {
+            is_float = true
+            self.advance()
+            if !is_digit(self.peek()) {
+                return fail<Json>(self.pos, "expected digit after decimal point")
+            }
+            while is_digit(self.peek()) {
+                self.advance()
+            }
+        }
+        if self.peek() == "e" || self.peek() == "E" {
+            is_float = true
+            self.advance()
+            if self.peek() == "+" || self.peek() == "-" {
+                self.advance()
+            }
+            if !is_digit(self.peek()) {
+                return fail<Json>(self.pos, "expected digit in exponent")
+            }
+            while is_digit(self.peek()) {
+                self.advance()
+            }
+        }
+        dhruva token = self.text[start_pos..self.pos]
+        if is_float {
+            return match try_to_float(token) {
+                Option.Some(f) => Result<Json, Str>.Ok(Json.Real(f)),
+                Option.None => fail<Json>(start_pos, "invalid floating-point number")
+            }
+        }
+        return match try_to_int(token) {
+            Option.Some(n) => Result<Json, Str>.Ok(Json.Integer(n)),
+            Option.None => fail<Json>(start_pos, "integer is out of range")
+        }
+    }
+
+    fn parse_array(mut self) -> Result<Json, Str> {
+        self.advance()
+        let mut items: [Json] = []
+        self.skip_ws()
+        if self.peek() == "]" {
+            self.advance()
+            return Result<Json, Str>.Ok(Json.Array(items))
+        }
+        while true {
+            let value = self.parse_value()?
+            push(items, value)
+            self.skip_ws()
+            dhruva c = self.peek()
+            if c == "," {
+                self.advance()
+                self.skip_ws()
+                if self.peek() == "]" {
+                    return fail<Json>(self.pos, "trailing comma in array")
+                }
+            } else if c == "]" {
+                self.advance()
+                return Result<Json, Str>.Ok(Json.Array(items))
+            } else if c == "" {
+                return fail<Json>(self.pos, "unterminated array")
+            } else {
+                return fail<Json>(self.pos, "expected `,` or `]` in array")
+            }
+        }
+        return Result<Json, Str>.Ok(Json.Array(items))
+    }
+
+    fn parse_object(mut self) -> Result<Json, Str> {
+        self.advance()
+        let mut map: Map<Json> = Map<Json>()
+        self.skip_ws()
+        if self.peek() == "}" {
+            self.advance()
+            return Result<Json, Str>.Ok(Json.Object(map))
+        }
+        while true {
+            self.skip_ws()
+            if self.peek() != "\"" {
+                return fail<Json>(self.pos, "object key must be a string")
+            }
+            let mut key = ""
+            match self.parse_string() {
+                Result.Ok(k) => { key = k; }
+                Result.Err(e) => { return Result<Json, Str>.Err(e) }
+            }
+            self.skip_ws()
+            if self.peek() != ":" {
+                return fail<Json>(self.pos, "expected `:` after object key")
+            }
+            self.advance()
+            dhruva value = self.parse_value()?
+            map_set(map, key, value)
+            self.skip_ws()
+            dhruva c = self.peek()
+            if c == "," {
+                self.advance()
+                self.skip_ws()
+                if self.peek() == "}" {
+                    return fail<Json>(self.pos, "trailing comma in object")
+                }
+            } else if c == "}" {
+                self.advance()
+                return Result<Json, Str>.Ok(Json.Object(map))
+            } else if c == "" {
+                return fail<Json>(self.pos, "unterminated object")
+            } else {
+                return fail<Json>(self.pos, "expected `,` or `}` in object")
+            }
+        }
+        return Result<Json, Str>.Ok(Json.Object(map))
+    }
+}
+
+pub fn parse(text: Str) -> Result<Json, Str> {
+    let mut parser = Parser { text: text, pos: 0 }
+    return parser.parse_document()
+}
+
+fn hex_digits(value: Int) -> Str {
+    dhruva digits = "0123456789abcdef"
+    let mut out = ""
+    let mut divisor = 4096
+    while divisor >= 1 {
+        dhruva nibble = (value / divisor) % 16
+        out += digits[nibble]
+        divisor = divisor / 16
+    }
+    return out
+}
+
+fn quote_string(text: Str) -> Str {
+    let mut out = "\""
+    for c in text {
+        if c == "\"" {
+            out += "\\\""
+        } else if c == "\\" {
+            out += "\\\\"
+        } else if c == "\n" {
+            out += "\\n"
+        } else if c == "\r" {
+            out += "\\r"
+        } else if c == "\t" {
+            out += "\\t"
+        } else if c == from_codepoint(8) {
+            out += "\\b"
+        } else if c == from_codepoint(12) {
+            out += "\\f"
+        } else if codepoint(c, 0) < 32 {
+            out += "\\u" + hex_digits(codepoint(c, 0))
+        } else {
+            out += c
+        }
+    }
+    return out + "\""
+}
+
+fn float_text(value: Float) -> Str {
+    if value - value != 0.0 {
+        return "null"
+    }
+    dhruva s = to_str(value)
+    if !contains(s, ".") && !contains(s, "e") && !contains(s, "E") {
+        return s + ".0"
+    }
+    return s
+}
+
+pub fn stringify(value: Json) -> Str {
+    return match value {
+        Json.Nothing => "null",
+        Json.Boolean(b) => to_str(b),
+        Json.Integer(n) => to_str(n),
+        Json.Real(f) => float_text(f),
+        Json.Text(s) => quote_string(s),
+        Json.Array(items) => {
+            let mut parts: [Str] = []
+            for item in items {
+                push(parts, stringify(item))
+            }
+            "[" + join(parts, ",") + "]"
+        }
+        Json.Object(map) => {
+            let mut parts: [Str] = []
+            for pair in map.iter() {
+                dhruva key: Str = pair.0
+                dhruva val: Json = pair.1
+                push(parts, quote_string(key) + ":" + stringify(val))
+            }
+            "{" + join(parts, ",") + "}"
+        }
+    }
+}
+
+pub fn kind(value: Json) -> Str {
+    return match value {
+        Json.Nothing => "null",
+        Json.Boolean(_) => "bool",
+        Json.Integer(_) => "int",
+        Json.Real(_) => "float",
+        Json.Text(_) => "string",
+        Json.Array(_) => "array",
+        Json.Object(_) => "object"
+    }
+}
+
+pub fn get(value: Json, key: Str) -> Option<Json> {
+    return match value {
+        Json.Object(map) => map_get(map, key),
+        _ => Option<Json>.None
+    }
+}
+
+pub fn at(value: Json, index: Int) -> Option<Json> {
+    return match value {
+        Json.Array(items) => {
+            if index < 0 || index >= len(items) {
+                Option<Json>.None
+            } else {
+                Option<Json>.Some(items[index])
+            }
+        }
+        _ => Option<Json>.None
+    }
+}
+
+// Romanized Sanskrit aliases for the public entry points.
+pub fn vishleshan(text: Str) -> Result<Json, Str> {
+    return parse(text)
+}
+
+pub fn rachna(value: Json) -> Str {
+    return stringify(value)
+}

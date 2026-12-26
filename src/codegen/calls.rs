@@ -325,6 +325,9 @@ impl Cg {
         args: &[Expr],
         line_no: usize,
     ) -> Result<(String, CType), String> {
+        if let Some(result) = self.emit_stdlib_builtin(canon, args, line_no)? {
+            return Ok(result);
+        }
         match canon {
             "range" => {
                 if args.len() != 2 {

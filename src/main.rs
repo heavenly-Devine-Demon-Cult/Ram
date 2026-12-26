@@ -24,6 +24,7 @@ mod loader;
 mod match_check;
 mod parser;
 mod project;
+mod stdlib;
 mod test_runner;
 mod token;
 

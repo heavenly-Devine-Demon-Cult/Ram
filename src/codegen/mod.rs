@@ -17,6 +17,7 @@ mod lower;
 mod pattern;
 mod program;
 mod runtime;
+mod stdlib_calls;
 mod stmt;
 mod traits;
 

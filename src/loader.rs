@@ -169,7 +169,7 @@ pub fn load_program_with_packages(
         stack: Vec::new(),
         packages: packages.cloned(),
     };
-    let root = loader.load_file(&canon, path, current_package)?;
+    let root = loader.load_file(&canon, path, current_package, None)?;
     loader.build_namespaces()?;
     let mut resolved = Vec::with_capacity(loader.modules.len());
     for id in 0..loader.modules.len() {
@@ -185,15 +185,26 @@ pub fn load_program_with_packages(
     Ok(loader.assemble(&resolved, root))
 }
 
+fn std_module_source(name: &str) -> Option<&'static str> {
+    match name {
+        "json" => Some(include_str!("std_json.ram")),
+        _ => None,
+    }
+}
+
 impl Loader {
     fn load_file(
         &mut self,
         canon: &Path,
         display: &str,
         current_package: Option<&str>,
+        embedded: Option<&str>,
     ) -> Result<usize, String> {
-        let src =
-            fs::read_to_string(canon).map_err(|e| format!("cannot read `{}`: {}", display, e))?;
+        let src = match embedded {
+            Some(text) => text.to_string(),
+            None => fs::read_to_string(canon)
+                .map_err(|e| format!("cannot read `{}`: {}", display, e))?,
+        };
         let toks = lexer::lex(&src).map_err(|e| format!("{}:{}", display, e))?;
         let stmts = parser::parse(toks).map_err(|e| format!("{}:{}", display, e))?;
         check_top_level_only(&stmts, display)?;
@@ -222,87 +233,104 @@ impl Loader {
             match s {
                 Stmt::Import { path, alias, line } => {
                     let mut target_package = current_package.map(str::to_string);
-                    let target_path = if let Some(rest) = path.strip_prefix("pkg:") {
-                        let Some((pkg_name, rel)) = rest.split_once('/') else {
-                            return Err(format!(
-                                "{}:{}: package import `{}` must name a file, e.g. `pkg:name/module.ram`",
-                                display, line, path
-                            ));
-                        };
-                        if rel.is_empty() {
-                            return Err(format!(
-                                "{}:{}: package import `{}` is missing a file path",
-                                display, line, path
-                            ));
-                        }
-                        if rel.starts_with('/') || rel.split(['/', '\\']).any(|p| p == "..") {
-                            return Err(format!(
-                                "{}:{}: package import `{}` must stay inside the package source directory",
-                                display, line, path
-                            ));
-                        }
-                        let Some(env) = &self.packages else {
-                            return Err(format!(
-                                "{}:{}: package import `{}` requires a ram.toml project",
-                                display, line, path
-                            ));
-                        };
-                        let Some(owner) = current_package else {
-                            return Err(format!(
-                                "{}:{}: package import `{}` has no owning package context",
-                                display, line, path
-                            ));
-                        };
-                        let Some(owner_info) = env.packages.get(owner) else {
-                            return Err(format!(
-                                "{}:{}: internal error: unknown current package `{}` for import `{}`",
-                                display, line, owner, path
-                            ));
-                        };
-                        let resolved = if pkg_name == owner {
-                            Some(owner.to_string())
+                    let (target_canon, target_embedded): (PathBuf, Option<&'static str>) =
+                        if let Some(std_name) = path.strip_prefix("std:") {
+                            let Some(source) = std_module_source(std_name) else {
+                                return Err(format!(
+                                    "{}:{}: unknown standard module `{}` (available: std:json)",
+                                    display, line, path
+                                ));
+                            };
+                            (PathBuf::from(format!("std:{}", std_name)), Some(source))
                         } else {
-                            owner_info.deps.get(pkg_name).cloned()
+                            let target_path = if let Some(rest) = path.strip_prefix("pkg:") {
+                                let Some((pkg_name, rel)) = rest.split_once('/') else {
+                                    return Err(format!(
+                                        "{}:{}: package import `{}` must name a file, e.g. `pkg:name/module.ram`",
+                                        display, line, path
+                                    ));
+                                };
+                                if rel.is_empty() {
+                                    return Err(format!(
+                                        "{}:{}: package import `{}` is missing a file path",
+                                        display, line, path
+                                    ));
+                                }
+                                if rel.starts_with('/') || rel.split(['/', '\\']).any(|p| p == "..")
+                                {
+                                    return Err(format!(
+                                        "{}:{}: package import `{}` must stay inside the package source directory",
+                                        display, line, path
+                                    ));
+                                }
+                                let Some(env) = &self.packages else {
+                                    return Err(format!(
+                                        "{}:{}: package import `{}` requires a ram.toml project",
+                                        display, line, path
+                                    ));
+                                };
+                                let Some(owner) = current_package else {
+                                    return Err(format!(
+                                        "{}:{}: package import `{}` has no owning package context",
+                                        display, line, path
+                                    ));
+                                };
+                                let Some(owner_info) = env.packages.get(owner) else {
+                                    return Err(format!(
+                                        "{}:{}: internal error: unknown current package `{}` for import `{}`",
+                                        display, line, owner, path
+                                    ));
+                                };
+                                let resolved = if pkg_name == owner {
+                                    Some(owner.to_string())
+                                } else {
+                                    owner_info.deps.get(pkg_name).cloned()
+                                };
+                                let Some(resolved) = resolved else {
+                                    return Err(format!(
+                                        "{}:{}: unknown package `{}` in import `{}`; add it to [dependencies] in ram.toml (or use the current package name `{}`)",
+                                        display, line, pkg_name, path, owner
+                                    ));
+                                };
+                                let Some(info) = env.packages.get(&resolved) else {
+                                    return Err(format!(
+                                        "{}:{}: internal error: missing resolved package `{}` for import `{}`",
+                                        display, line, resolved, path
+                                    ));
+                                };
+                                target_package = Some(resolved);
+                                info.source_dir.join(rel)
+                            } else {
+                                dir.join(&path)
+                            };
+                            let target_canon = fs::canonicalize(&target_path).map_err(|e| {
+                                format!("{}:{}: cannot import `{}`: {}", display, line, path, e)
+                            })?;
+                            if let Some(pos) = self.stack.iter().position(|p| p == &target_canon) {
+                                let mut chain: Vec<String> = self.stack[pos..]
+                                    .iter()
+                                    .map(|p| p.display().to_string())
+                                    .collect();
+                                chain.push(target_canon.display().to_string());
+                                return Err(format!(
+                                    "{}:{}: import cycle: {}",
+                                    display,
+                                    line,
+                                    chain.join(" -> ")
+                                ));
+                            }
+                            (target_canon, None)
                         };
-                        let Some(resolved) = resolved else {
-                            return Err(format!(
-                                "{}:{}: unknown package `{}` in import `{}`; add it to [dependencies] in ram.toml (or use the current package name `{}`)",
-                                display, line, pkg_name, path, owner
-                            ));
-                        };
-                        let Some(info) = env.packages.get(&resolved) else {
-                            return Err(format!(
-                                "{}:{}: internal error: missing resolved package `{}` for import `{}`",
-                                display, line, resolved, path
-                            ));
-                        };
-                        target_package = Some(resolved);
-                        info.source_dir.join(rel)
-                    } else {
-                        dir.join(&path)
-                    };
-                    let target_canon = fs::canonicalize(&target_path).map_err(|e| {
-                        format!("{}:{}: cannot import `{}`: {}", display, line, path, e)
-                    })?;
-                    // Cycle check: walk the import stack stored on Loader.
-                    if let Some(pos) = self.stack.iter().position(|p| p == &target_canon) {
-                        let mut chain: Vec<String> = self.stack[pos..]
-                            .iter()
-                            .map(|p| p.display().to_string())
-                            .collect();
-                        chain.push(target_canon.display().to_string());
-                        return Err(format!(
-                            "{}:{}: import cycle: {}",
-                            display,
-                            line,
-                            chain.join(" -> ")
-                        ));
-                    }
                     let target_id = if let Some(&tid) = self.by_path.get(&target_canon) {
                         tid
                     } else {
                         let target_display = target_canon.display().to_string();
-                        self.load_file(&target_canon, &target_display, target_package.as_deref())?
+                        self.load_file(
+                            &target_canon,
+                            &target_display,
+                            target_package.as_deref(),
+                            target_embedded,
+                        )?
                     };
                     let canon_str = target_canon.display().to_string();
                     // Store the canonical target path; the resolver looks it up
@@ -1716,6 +1744,24 @@ impl<'a> Resolver<'a> {
                 field,
                 line,
             } => {
+                // A unit enum variant such as `Color.Red` parses as field
+                // access. Canonicalize the enum name for module-owned enums.
+                if let Expr::Ident { name, line: iline } = target.as_ref() {
+                    if !self.is_local(name) {
+                        if let Some(sym) = self.visible.get(name) {
+                            if sym.kind == SymKind::Enum {
+                                return Ok(Expr::Field {
+                                    target: Box::new(Expr::Ident {
+                                        name: sym.canonical.clone(),
+                                        line: *iline,
+                                    }),
+                                    field: field.clone(),
+                                    line: *line,
+                                });
+                            }
+                        }
+                    }
+                }
                 if let Some(path) = flatten_field_path(e) {
                     if path.len() >= 2 && !self.is_local(&path[0]) {
                         if let Some(&target_mod) = self.aliases.get(&path[0]) {

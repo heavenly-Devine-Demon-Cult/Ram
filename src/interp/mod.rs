@@ -22,6 +22,7 @@ mod iter;
 mod match_validate;
 mod pattern;
 mod state;
+mod stdlib_call;
 mod traits;
 mod values;
 

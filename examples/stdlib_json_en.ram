@@ -1,0 +1,13 @@
+// 0.41 standard JSON module — English API.
+import "std:json" as json
+
+fn show(text: Str) -> Str {
+    return match json.parse(text) {
+        Result.Ok(value) => json.stringify(value)
+        Result.Err(msg) => "error: " + msg
+    }
+}
+
+println(show("{\"name\":\"Rama\",\"age\":30,\"skills\":[\"ram\", \"sita\"]}"))
+println(show("[true, false, null, 2.5]"))
+println(show("{\"a\":1,}"))

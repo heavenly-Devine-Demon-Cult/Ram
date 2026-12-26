@@ -73,6 +73,8 @@ fn ram_new_and_init_create_working_projects() {
     assert!(ok, "project doc failed: {}", stderr);
     assert!(stdout.contains("# RAM API: demo_app"), "{}", stdout);
     assert!(stdout.contains("## Project and Testing"), "{}", stdout);
+    assert!(stdout.contains("## Standard Library"), "{}", stdout);
+    assert!(stdout.contains("std:json"), "{}", stdout);
 
     if find_cc().is_some() {
         let (ok, stdout, stderr) = cmd_in(&proj, &["test"]);
