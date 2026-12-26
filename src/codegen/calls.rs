@@ -305,11 +305,15 @@ impl Cg {
         line_no: usize,
     ) -> Result<(String, CType), String> {
         match canon {
-            "map" | "filter" | "reduce" | "sort_by" => {
+            "map" | "filter" | "reduce" | "sort_by" | "any" | "all" | "find" | "flat_map" => {
                 let label = match canon {
                     "map" => "map/pratyek_parivartay",
                     "filter" => "filter/pratyek_chayana",
                     "reduce" => "reduce/sankalan",
+                    "any" => "any/kashchit",
+                    "all" => "all/sakala",
+                    "find" => "find/anveshay",
+                    "flat_map" => "flat_map/pratyek_vistara",
                     _ => "sort_by/kramay_anusar",
                 };
                 let need = if canon == "reduce" { 3 } else { 2 };
@@ -390,6 +394,93 @@ impl Cg {
                     return Ok((code, it));
                 }
                 let (fc, ft) = self.emit_expr(&args[1])?;
+                if canon == "any" || canon == "all" || canon == "find" {
+                    let expected = func_ct(vec![elem], CType::Bool);
+                    if ft != expected {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type {}, found {}",
+                            line_no,
+                            label,
+                            expected.name(),
+                            ft.name()
+                        ));
+                    }
+                    let src = self.fresh("psrc");
+                    let fvar = self.fresh("pfn");
+                    let i = self.fresh("pi");
+                    let av = self.fresh("pav");
+                    let ans = self.fresh("pans");
+                    if canon == "find" {
+                        let et = self.builtin_enum_ct("Option", &[elem]);
+                        let etn = et.c_name();
+                        let otmp = self.fresh("popt");
+                        let found =
+                            store_u64(elem, &decode_u64(elem, &format!("{}->data[{}]", src, i)));
+                        let code = format!(
+                            "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; {etn} {otmp} = {{0}}; {otmp}.tag = 1; for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[1]; {av}[0] = {src}->data[{i}]; if (ram_closure_call({fvar}, 1, {av})) {{ {otmp}.tag = 0; {otmp}.p0 = {found}; break; }} }} {otmp}; }})"
+                        );
+                        return Ok((code, et));
+                    }
+                    let code = if canon == "any" {
+                        format!(
+                            "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; bool {ans} = false; for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[1]; {av}[0] = {src}->data[{i}]; if (ram_closure_call({fvar}, 1, {av})) {{ {ans} = true; break; }} }} {ans}; }})"
+                        )
+                    } else {
+                        format!(
+                            "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; bool {ans} = true; for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[1]; {av}[0] = {src}->data[{i}]; if (!ram_closure_call({fvar}, 1, {av})) {{ {ans} = false; break; }} }} {ans}; }})"
+                        )
+                    };
+                    return Ok((code, CType::Bool));
+                }
+                if canon == "flat_map" {
+                    let (fps, fret) = match ft {
+                        CType::Func(ps, r) => (ps, *r),
+                        other => {
+                            return Err(format!(
+                                "{}: `{}` expects a callback returning an array, found {}",
+                                line_no,
+                                label,
+                                other.name()
+                            ))
+                        }
+                    };
+                    if fps.len() != 1 || fps[0] != elem {
+                        return Err(format!(
+                            "{}: `{}` expects a callback of type fn({}) -> [..], found {}",
+                            line_no,
+                            label,
+                            elem.name(),
+                            ft.name()
+                        ));
+                    }
+                    let Some(inner) = fret.elem() else {
+                        return Err(format!(
+                            "{}: `{}` callback must return an array, found {}",
+                            line_no,
+                            label,
+                            fret.name()
+                        ));
+                    };
+                    let Some(out_ct) = CType::from_elem(inner) else {
+                        return Err(format!(
+                            "{}: `{}` callback return element type {} cannot be stored in an array",
+                            line_no,
+                            label,
+                            inner.name()
+                        ));
+                    };
+                    let src = self.fresh("flsrc");
+                    let fvar = self.fresh("flfn");
+                    let out = self.fresh("flout");
+                    let i = self.fresh("fli");
+                    let j = self.fresh("flj");
+                    let av = self.fresh("flav");
+                    let sub = self.fresh("flsub");
+                    let code = format!(
+                        "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; RamArr* {out} = ram_arr_new({src}->len); for (int64_t {i} = 0; {i} < {src}->len; {i}++) {{ uint64_t {av}[1]; {av}[0] = {src}->data[{i}]; RamArr* {sub} = (RamArr*)(uintptr_t)ram_closure_call({fvar}, 1, {av}); for (int64_t {j} = 0; {j} < {sub}->len; {j}++) ram_arr_push({out}, {sub}->data[{j}]); }} {out}; }})"
+                    );
+                    return Ok((code, out_ct));
+                }
                 if canon == "filter" {
                     let expected = func_ct(vec![elem], CType::Bool);
                     if ft != expected {

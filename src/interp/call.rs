@@ -42,11 +42,15 @@ impl<'a> Interp<'a> {
                     }
                     return Ok(Value::Unit);
                 }
-                "map" | "filter" | "reduce" | "sort_by" => {
+                "map" | "filter" | "reduce" | "sort_by" | "any" | "all" | "find" | "flat_map" => {
                     let label = match canon {
                         "map" => "map/pratyek_parivartay",
                         "filter" => "filter/pratyek_chayana",
                         "reduce" => "reduce/sankalan",
+                        "any" => "any/kashchit",
+                        "all" => "all/sakala",
+                        "find" => "find/anveshay",
+                        "flat_map" => "flat_map/pratyek_vistara",
                         _ => "sort_by/kramay_anusar",
                     };
                     let need = if canon == "reduce" { 3 } else { 2 };
@@ -164,6 +168,114 @@ impl<'a> Interp<'a> {
                         }
                         return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
                             elem: ret_ty,
+                            items: out,
+                        }))));
+                    }
+                    if canon == "any" || canon == "all" || canon == "find" {
+                        let expected = Type::Func(vec![elem.clone()], Box::new(Type::Bool));
+                        let clo = self.expect_callback(&args[1], &expected, label, line)?;
+                        let mut i = 0usize;
+                        loop {
+                            let item = {
+                                let b = arr.borrow();
+                                b.items.get(i).cloned()
+                            };
+                            let Some(item) = item else { break };
+                            let got = self.call_closure(clo.clone(), vec![item.clone()], line)?;
+                            let keep = match got {
+                                Value::Bool(b) => b,
+                                other => {
+                                    return err(format!(
+                                        "{}: `{}` callback must return Bool, found {}",
+                                        line,
+                                        label,
+                                        other.ty_name()
+                                    ))
+                                }
+                            };
+                            if keep {
+                                if canon == "any" {
+                                    return Ok(Value::Bool(true));
+                                }
+                                if canon == "all" {
+                                    i += 1;
+                                    continue;
+                                }
+                                return Ok(Value::Enum(EnumVal {
+                                    name: "Option".to_string(),
+                                    type_args: vec![elem.clone()],
+                                    variant: "Some".to_string(),
+                                    fields: vec![item],
+                                }));
+                            }
+                            if canon == "all" {
+                                return Ok(Value::Bool(false));
+                            }
+                            i += 1;
+                        }
+                        if canon == "find" {
+                            return Ok(Value::Enum(EnumVal {
+                                name: "Option".to_string(),
+                                type_args: vec![elem],
+                                variant: "None".to_string(),
+                                fields: Vec::new(),
+                            }));
+                        }
+                        return Ok(Value::Bool(canon == "all"));
+                    }
+                    if canon == "flat_map" {
+                        let ret_ty = match args[1].type_of() {
+                            Type::Func(ps, r) if ps.len() == 1 && ps[0] == elem => *r,
+                            other => {
+                                return err(format!(
+                                    "{}: `{}` expects a callback of type fn({}) -> [..], found {}",
+                                    line,
+                                    label,
+                                    type_name(&elem),
+                                    type_name(&other)
+                                ))
+                            }
+                        };
+                        let inner_ty = match &ret_ty {
+                            Type::Array(inner) => (**inner).clone(),
+                            _ => {
+                                return err(format!(
+                                    "{}: `{}` callback must return an array, found {}",
+                                    line,
+                                    label,
+                                    type_name(&ret_ty)
+                                ))
+                            }
+                        };
+                        let expected = Type::Func(vec![elem.clone()], Box::new(ret_ty.clone()));
+                        let clo = self.expect_callback(&args[1], &expected, label, line)?;
+                        let mut out = Vec::new();
+                        let mut i = 0usize;
+                        loop {
+                            let item = {
+                                let b = arr.borrow();
+                                b.items.get(i).cloned()
+                            };
+                            let Some(item) = item else { break };
+                            let mapped = self.call_closure(clo.clone(), vec![item], line)?;
+                            match mapped {
+                                Value::Array(a) => {
+                                    let b = a.borrow();
+                                    out.extend(b.items.iter().cloned());
+                                }
+                                other => {
+                                    return err(format!(
+                                        "{}: `{}` callback must return an array, found {}",
+                                        line,
+                                        label,
+                                        other.ty_name()
+                                    ))
+                                }
+                            }
+                            i += 1;
+                        }
+                        return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                            elem: inner_ty,
                             items: out,
                         }))));
                     }

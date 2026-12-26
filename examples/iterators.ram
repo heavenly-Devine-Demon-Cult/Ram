@@ -1,0 +1,24 @@
+// Eager iterator-style array helpers: any, all, find and flat_map (Romanized Sanskrit).
+kriya samam(n: purnanka) -> tarka {
+    phala n % 2 == 0
+}
+
+kriya brihat(n: purnanka) -> tarka {
+    phala n > 3
+}
+
+kriya dviguna(n: purnanka) -> [purnanka] {
+    phala [n, n * 10]
+}
+
+dhruva sankhya = [1, 2, 3, 4]
+dhruva khali: [purnanka] = []
+dhruva akshara = ["a", "bb"]
+
+likh_pankti(kashchit(sankhya, samam), " ", kashchit(khali, samam), " ", sakala(sankhya, samam), " ", sakala([2, 4, 6], samam))
+likh_pankti(anveshay(sankhya, samam), " ", anveshay(sankhya, brihat), " ", anveshay(khali, samam))
+likh_pankti(pratyek_vistara(sankhya, dviguna), " ", pratyek_vistara(akshara, kriya(s: vakya) -> [purnanka] { phala [maap(s), maap(s) + 1] }))
+milana anveshay(sankhya, samam) {
+    Some(v) => likh_pankti("found=", v)
+    None => likh_pankti("none")
+}

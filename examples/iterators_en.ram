@@ -1,0 +1,24 @@
+// Eager iterator-style array helpers: any, all, find and flat_map.
+fn is_even(n: Int) -> Bool {
+    return n % 2 == 0
+}
+
+fn is_big(n: Int) -> Bool {
+    return n > 3
+}
+
+fn duplicate(n: Int) -> [Int] {
+    return [n, n * 10]
+}
+
+let numbers = [1, 2, 3, 4]
+let empty: [Int] = []
+let letters = ["a", "bb"]
+
+println(any(numbers, is_even), " ", any(empty, is_even), " ", all(numbers, is_even), " ", all([2, 4, 6], is_even))
+println(find(numbers, is_even), " ", find(numbers, is_big), " ", find(empty, is_even))
+println(flat_map(numbers, duplicate), " ", flat_map(letters, fn(s: Str) -> [Int] { return [len(s), len(s) + 1] }))
+match find(numbers, is_even) {
+    Some(v) => println("found=", v)
+    None => println("none")
+}

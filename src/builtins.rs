@@ -473,6 +473,38 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "क्रमय_अनुसार",
         meaning: "return a stably sorted copy of an array using a comparator fn(a, b) -> Int (negative, zero, positive); kramay 'arrange' + anusara 'according to' (ModernCoinage)",
     },
+    Builtin {
+        canonical: "any",
+        english: "any",
+        sanskrit_ascii: "kashchit",
+        sanskrit_iast: "kaścit",
+        sanskrit_devanagari: "कश्चित्",
+        meaning: "return true if any element of an array satisfies a predicate fn(element) -> Bool (kaścit 'anyone, something'; used as a quantifier; ModernExtension)",
+    },
+    Builtin {
+        canonical: "all",
+        english: "all",
+        sanskrit_ascii: "sakala",
+        sanskrit_iast: "sakala",
+        sanskrit_devanagari: "सकल",
+        meaning: "return true if every element of an array satisfies a predicate fn(element) -> Bool (sakala 'whole, all'; ModernExtension)",
+    },
+    Builtin {
+        canonical: "find",
+        english: "find",
+        sanskrit_ascii: "anveshay",
+        sanskrit_iast: "anveṣay",
+        sanskrit_devanagari: "अन्वेषय",
+        meaning: "return the first element of an array satisfying a predicate as Option<T>, or None (anveṣay 'cause to seek, search'; causative; ModernExtension)",
+    },
+    Builtin {
+        canonical: "flat_map",
+        english: "flat_map",
+        sanskrit_ascii: "pratyek_vistara",
+        sanskrit_iast: "pratyeka_vistāra",
+        sanskrit_devanagari: "प्रत्येक_विस्तार",
+        meaning: "apply an array-returning function to every element and concatenate the results into one array (pratyeka 'each' + vistāra 'expansion'; ModernCoinage)",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.
