@@ -1,0 +1,12 @@
+{
+  "title": "Tuples",
+  "description": "Fixed-size tuples, tuple indexing and arrays of tuples.",
+  "language": "sanskrit",
+  "category": "Types",
+  "order": 17,
+  "tags": [
+    "tuples",
+    "arrays"
+  ],
+  "code": "// Tuples: fixed groups of values, returned or stored together.\nrachana bindu {\n    x: purnanka\n    y: purnanka\n}\n\nrachana peti {\n    jodi: (purnanka, vakya)\n    sankhya: purnanka\n}\n\nkriya yugma(n: purnanka, s: vakya) -> (purnanka, vakya) {\n    phala (n * 2, s + \"!\")\n}\n\ndhruva p = yugma(21, \"ram\")\nlikh_pankti(p)\nlikh_pankti(p.0, \" \", p.1)\n\ndhruva q = (1, \"a\", satya, 2.5)\nlikh_pankti(q.2, \" \", q.3, \" \", q == (1, \"a\", satya, 2.5))\ndhruva eka = (42,)\nlikh_pankti(eka, \" \", eka.0)\n\ndhruva jodiyan = [(1, \"a\"), (2, \"b\"), (3, \"c\")]\nlikh_pankti(jodiyan)\nlikh_pankti(jodiyan[1].1, \" \", suchi(jodiyan, (2, \"b\")), \" \", antargata(jodiyan, (9, \"z\")))\nprati j madhye jodiyan {\n    likh_pankti(j.0, \":\", j.1)\n}\n\ncara badlav = [(3, \"c\"), (1, \"a\")]\nbadlav[1] = (9, \"z\")\nyojay(badlav, (4, \"d\"))\nlikh_pankti(badlav, \" \", viparyay(badlav))\n\ndhruva b = bindu { x: 3, y: 4 }\ndhruva jodi = (b, \"tag\")\nlikh_pankti(jodi, \" \", jodi.0.x)\n\ndhruva pet = peti { jodi: (7, \"x\"), sankhya: 1 }\nlikh_pankti(pet, \" \", pet.jodi.1)\n\ndhruva ant = [(1, \"a\"), (2, \"b\")]\ndhruva eka_jodi = (ant,)\nlikh_pankti(eka_jodi == ([(1, \"a\"), (2, \"b\")],))\n"
+}

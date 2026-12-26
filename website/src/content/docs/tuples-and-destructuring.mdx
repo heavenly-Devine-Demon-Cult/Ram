@@ -1,0 +1,110 @@
+---
+title: Tuples and Destructuring
+description: Fixed-size tuples, tuple indexing, destructuring let bindings, patterns and parameter destructuring.
+section: Language
+order: 8
+---
+
+Tuples are fixed-size groups of values. Write them with parentheses and commas; a one-element tuple needs a trailing comma: `(42,)`.
+
+```ram
+let p = (7, "ram")
+let q = (1, "a", true, 2.5)
+let single = (42,)
+```
+
+Tuple types are written `(Int, Str)` or `(Int, Str, Bool, Float)`. Elements can be any non-`Unit` type, including structs, arrays, enums, `Option`/`Result`, maps and other tuples.
+
+## Reading elements
+
+Read elements with a literal index: `t.0`, `t.1`. Tuple indexes are not variables and negative indexing is not supported.
+
+```ram
+let p = (7, "ram")
+println(p.0, " ", p.1)   // 7 ram
+```
+
+Tuples can be stored in variables, struct fields, arrays or another tuple, passed to functions and returned from one.
+
+```ram
+fn pair(n: Int, s: Str) -> (Int, Str) {
+    return (n * 2, s + "!")
+}
+
+let result = pair(21, "ram")
+println(result)      // (42, ram!)
+```
+
+## Equality and printing
+
+`==` and `!=` compare tuples deeply and structurally. Printing a tuple prints its elements in parentheses, such as `(1, a, true)`. Tuples are immutable values, so putting one in an array shares an immutable tuple rather than letting one element change another.
+
+Arrays of tuples work with indexing, `push`/`pop`, `for`, `reverse`, `contains` and `index_of`:
+
+```ram
+let pairs = [(1, "a"), (2, "b"), (3, "c")]
+println(index_of(pairs, (2, "b")))   // 1
+```
+
+There is no ordering comparison on tuples and no `()` unit expression.
+
+## Destructuring let
+
+`let` can bind several names at once from a tuple or struct value:
+
+```ram
+struct Point { x: Int, y: Int }
+
+let p = Point { x: 3, y: 4 }
+let Point { x, y } = p
+let (a, b) = (7, "ram")
+let ((n1, n2), Point { x: bx, y: by }) = ((1, 2), Point { x: 5, y: 6 })
+let (first, _, last) = (10, "skip", 30)
+let mut (p, q) = (1, 2)
+```
+
+Struct patterns use field shorthand (`Point { x, y }`), can rename a field with `field: binding` (`Point { x, y: py }`), and can nest tuple or struct patterns. `_` ignores a position or field. Duplicate binding names are rejected.
+
+Add one annotation for the whole value if needed:
+
+```ram
+let (m, s): (Int, Str) = (5, "paanch")
+```
+
+All names in one pattern share the `let`/`let mut` mutability. Generic struct destructuring can use explicit arguments (`let Box<Int> { value: v } = b`) or infer them from the value.
+
+## Patterns in match and function parameters
+
+The same tuple and struct patterns work in `match` arms, including nested patterns, literals, guards and or-patterns. See [Enums and Pattern Matching](/documentation/enums).
+
+Named function parameters can destructure tuples and structs, including nested cases and generic struct patterns:
+
+```ram
+fn pair_sum((a, b): (Int, Int)) -> Int {
+    return a + b
+}
+
+fn origin(Point { x, y }: Point) -> Bool {
+    return x == 0 && y == 0
+}
+
+fn box_value(Box { value }: Box<Int>) -> Int {
+    return value
+}
+```
+
+Pattern bindings in parameters are immutable. Lambda parameters and `for` loop variables still take plain names.
+
+## Limitations
+
+- Tuples are immutable and read only with literal `.0`/`.1` indexes.
+- Lambda parameters and `for` loop variables cannot destructure; named-function parameters, `let` and `match` patterns can.
+- Arrays, maps, strings as a whole and ranges do not have destructuring patterns, and there is no `name @ pattern` syntax.
+- No ordering comparison on tuples; `sort` only handles `[Int]`, `[Float]` and `[Str]`, so use `sort_by` for arrays of tuples.
+- `Unit` is not allowed as a tuple element type.
+
+## Next
+
+- [Structs](/documentation/structs)
+- [Arrays](/documentation/arrays)
+- [Generics](/documentation/generics)

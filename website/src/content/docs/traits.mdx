@@ -1,0 +1,100 @@
+---
+title: Traits
+description: Traits, default method bodies, impl blocks, generic bounds and static dispatch.
+section: Language
+order: 14
+---
+
+A trait declares method signatures, optionally with default bodies, and an impl block supplies or overrides them for a type. Traits use `trait`/`lakshana` and implementations use `impl`/`anushthana`.
+
+```ram
+trait Show {
+    fn show(self) -> Str
+    fn shout(self) -> Str {
+        return self.show() + "!"
+    }
+}
+
+struct Point { x: Int, y: Int }
+
+impl Show for Point {
+    fn show(self) -> Str {
+        return "Point(" + to_str(self.x) + ", " + to_str(self.y) + ")"
+    }
+}
+
+fn describe<T: Show>(item: T) -> Str {
+    return item.shout()
+}
+
+let p = Point { x: 3, y: 4 }
+println(p.show())          // Point(3, 4)
+println(p.shout())         // Point(3, 4)!
+println(describe(p))       // Point(3, 4)!
+println(Show.show(p))      // explicit trait-qualified call
+```
+
+## Default methods and overrides
+
+A trait method may have a default body instead of a semicolon. A default may call other methods on `self` (required or default), use parameters and local bindings, and mention `Self`.
+
+An impl that omits a defaulted method inherits that body; providing the method overrides it, and a method with no default is still required. Default bodies are concretized for the receiver type and, for generic impls, for the impl's type arguments before running or building.
+
+```ram
+impl Show for Circle {
+    fn show(self) -> Str {
+        return "Circle(" + to_str(self.r) + ")"
+    }
+    fn shout(self) -> Str {
+        return "Circle[" + to_str(self.r) + "]"
+    }
+}
+```
+
+## What impl blocks can target
+
+Impl blocks may target structs, enums, primitives, `Option`/`Result` instances or generic types. Generic impls can carry their own bounds:
+
+```ram
+struct Box<T> { value: T }
+
+impl<T: Show> Show for Box<T> {
+    fn show(self) -> Str {
+        return "Box(" + self.value.show() + ")"
+    }
+}
+```
+
+Generic functions and impl blocks accept one or more bounds on a type parameter (`T: Show + Area`); calling them with a type that does not implement every required trait is rejected. Both backends check those bounds before running or building.
+
+Provided impl methods must match the trait's parameter and return types, and duplicate impls of the same trait for the same type are rejected.
+
+## Method calls and ambiguity
+
+Method syntax `value.show()` works when the receiver's type has exactly one matching impl. If two traits declare the same method name, write `Trait.method(value, ...)` to choose. Inside a generic function, a method call on a parameter bounded by a trait that declares that method resolves through the bound first. Function-valued struct fields still take priority over trait methods for `field.method(...)` calls.
+
+## `Self`
+
+`Self` is accepted in method signatures, default bodies and return types (the receiver's concrete type), and in local annotations such as `let same: Self = self`. Construct concrete values with the concrete type name; `Self { ... }` is not supported yet.
+
+## Static dispatch
+
+Traits use static dispatch through monomorphization, not dynamic trait objects. Each concrete implementation call is specialized, so traits work in the interpreter and native builds without a vtable or boxing. Each trait method receives `self` by value and cannot mutate the receiver.
+
+## Modules
+
+Trait declarations can be marked `pub`/`prakasha`, imported through module aliases and `use`, and qualified explicitly as `module.Trait.method(value, ...)`. Impl blocks in modules are available to importers. See [Modules and Imports](/documentation/modules-and-imports).
+
+## Limitations
+
+- No dynamic trait objects, associated types, generic traits, operator overloading or mutable `self`-field mutation in trait methods.
+- Trait declarations must be top-level, and methods inside an impl block cannot be generic themselves.
+- `Self` works in method signatures, default bodies, return types and local annotations, but constructing a value with `Self { ... }` is not supported yet.
+- Default bodies are checked when expanded for a concrete receiver (the interpreter checks them when a defaulted method runs, while native compilation checks them when it emits the used implementation), so an unused broken default body may go unnoticed until then.
+- A generic bound is checked at generic function call sites and impl selection; method calls inside generic impl bodies on fields whose type is a bounded impl parameter do not automatically prefer the bound and may need an explicit `Trait.method(...)` call when another trait also declares that method.
+
+## Next
+
+- [Generics](/documentation/generics)
+- [Modules and Imports](/documentation/modules-and-imports)
+- [Built-in Functions](/documentation/built-in-functions)

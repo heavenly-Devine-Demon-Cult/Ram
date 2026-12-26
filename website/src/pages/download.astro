@@ -13,15 +13,23 @@ cargo build --release
 
 const verifyCommands = `./target/release/ram run examples/fib.ram
 ./target/release/ram check examples/tour.ram
+./target/release/ram doc examples/traits_default.ram
 ./target/release/ram build examples/fib.ram -o fib
 ./fib`;
 
 const releases = [
-  { version: '0.24.0', note: 'Enum arrays in native builds: declarations, literals, indexing, push/pop, iteration, printing, reverse and search.' },
-  { version: '0.23.0', note: 'Literal payload patterns and enum equality with == and !=.' },
-  { version: '0.22.0', note: 'Match guards and or-patterns.' },
-  { version: '0.21.0', note: 'Static match exhaustiveness and unreachable-arm checks.' },
-  { version: '0.20.0', note: 'Interpreter speed pass for variable lookups.' },
+  { version: '0.36.0', note: 'Standard library extras: try_to_int/try_to_float, Unicode codepoint/from_codepoint, Markdown API docs with ram doc and a dependency-free VS Code/VSCodium syntax extension.' },
+  { version: '0.35.0', note: 'Iterator-style array helpers: any, all, find and flat_map, with short-circuiting, Option results and Sanskrit aliases.' },
+  { version: '0.34.0', note: 'Trait default method bodies, overrides, generic impl defaults and Self in default bodies and local annotations.' },
+  { version: '0.33.0', note: 'Nested pattern matching across enums, tuples, structs and literals, or-pattern bindings, Bool coverage and function-parameter destructuring.' },
+  { version: '0.32.0', note: 'Traits, generic bounds and static dispatch: trait declarations, impl blocks, trait-qualified calls, Self and trait exports from modules.' },
+  { version: '0.31.0', note: 'First-class functions and closures: function types, lambdas, higher-order map/filter/reduce/sort_by and function-valued fields.' },
+  { version: '0.30.0', note: 'Generic data types: generic structs and enums, recursive generic enums and explicit type arguments.' },
+  { version: '0.29.0', note: 'Named modules: pub visibility, selective use imports, aliases and qualified types, patterns and traits.' },
+  { version: '0.28.0', note: 'Map collections with Option lookups, let destructuring for tuples and structs, and map key iteration.' },
+  { version: '0.27.0', note: 'Option/Result with ? propagation, generic functions and non-scalar enum payloads.' },
+  { version: '0.26.0', note: 'Tuples with destructuring and automatic memory management with a conservative GC in native builds.' },
+  { version: '0.25.0', note: 'Nested arrays, deep structural equality and general array search.' },
 ];
 ---
 
@@ -70,6 +78,11 @@ const releases = [
           The binary is written to <code class="font-mono text-[13px]">./target/release/ram</code>.
           Copy it to a directory on your <code class="font-mono text-[13px]">PATH</code> if you want
           to run <code class="font-mono text-[13px]">ram</code> from anywhere.
+        </p>
+        <p class="mt-3 text-sm leading-relaxed text-text-muted">
+          For editor highlighting, the repository also includes a dependency-free VS Code/VSCodium
+          extension in <code class="font-mono text-[13px]">editors/vscode</code>; see{' '}
+          <code class="font-mono text-[13px]">editors/README.md</code> for local installation.
         </p>
       </section>
 

@@ -9,34 +9,36 @@ order: 1
 
 All keyword forms are resolved in the lexer, so `kriya`, `fn` and `क्रिया` compile to the same thing. A program can mix styles freely.
 
-> **Beta software.** RAM is an early beta. It is fine for small programs, experiments and learning, but the language, syntax, builtins and generated C can still change without notice. Please don't use it for anything important yet.
+> **Beta software.** RAM is an early beta. It is fine for small programs, experiments and learning, but the language, syntax, builtins and generated C can still change without notice. There are real gaps too: no dynamic trait objects, associated types, generic traits, nested module hierarchies or GUI yet. Please don't use it for anything important.
 
 ## How it runs
 
 RAM ships with two backends:
 
-- **Tree-walking interpreter** — `ram run file.ram` executes quickly without a C compiler, useful for development and testing.
-- **Native C backend** — `ram build file.ram` emits C11, compiles it with `clang` or `gcc`, and produces a standalone binary.
+- **Tree-walking interpreter** — `ram run file.ram` executes quickly without a C compiler, using Rust reference counting for memory, useful for development and testing.
+- **Native C backend** — `ram build file.ram` emits C11, compiles it with `clang` or `gcc`, and produces a standalone binary with a built-in conservative mark-sweep garbage collector.
 
-Both backends enforce the same type, mutability and return rules. The compiler has no external crates.
+Both backends enforce the same type, mutability and return rules, including trait default methods, generic specialization and pattern checks. The compiler has no external Rust crates.
 
 ## Current status
 
-Version **0.24.0** is usable for real console programs: arguments, stdin, input validation, file read/write/append/remove, line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, labelled loops, structs, enums with pattern matching, and imports all work in both the interpreter and native builds.
+Version **0.36.0** is usable for real console programs: arguments, stdin (including reading all of it), input validation, fallible string-to-number parsing, Unicode code point helpers, file read/write/append/remove and line-by-line reading/writing, environment variables, string functions, ASCII case conversion, string repetition and iteration, formatting, math helpers, array sorting/reversing/searching, higher-order and iterator-style array helpers, Markdown API docs and `.ram` VS Code highlighting, labelled loops, structs, enums with nested pattern matching and non-scalar payloads, built-in `Option`/`Result` with `?`, generic functions, user-defined generic structs and enums with explicit type arguments, traits with default methods, generic bounds and static dispatch, string-keyed `Map` collections, destructuring `let` and named-function parameters, tuples, rich nested patterns in `match`, first-class functions and closures, automatic memory management in native builds, and named modules with visibility and selective imports all work in both the interpreter and native builds.
 
 ## What makes RAM different
 
 - **A single language, three scripts.** English, Romanized Sanskrit, IAST and Devanagari keywords are all first-class.
-- **Plain, small core.** Types are `Int`, `Float`, `Bool`, `Str`, `Unit`, structs, enums and typed arrays. Bindings are immutable by default.
-- **An honest toolchain.** A simple interpreter for fast feedback and a C backend for native binaries, with parity tests between the two.
+- **Plain, small core with room to grow.** Types include `Int`, `Float`, `Bool`, `Str`, `Unit`, tuples, `Option`/`Result`, `Map`, generic structs and enums, function types and typed arrays. Bindings are immutable by default.
+- **Traits without a runtime cost.** Traits support default methods, overrides and generic bounds through static dispatch and monomorphization, so they work the same way in the interpreter and native builds.
+- **An honest toolchain.** A simple interpreter for fast feedback, a C backend for native binaries and a small `ram doc` / editor-highlighting layer, with parity tests between the two backends.
 
 ## What RAM does not have yet
 
-Memory is never freed, there is no `Option`/`Result` error type, and there is no GUI or terminal UI layer. Closures, generics, nested arrays in native mode, and higher-order array helpers are also still on the roadmap. See [Ecosystem](/ecosystem#roadmap) for the full list.
+There are no dynamic trait objects, associated types or generic traits yet. Closures capture by immutable snapshot, generic functions cannot be used as bare values, and `match` has no array/string/range destructuring patterns or `name @ pattern` bindings; lambda parameters and `for` loop variables still take plain names. Higher-order helpers are eager, not a lazy iterator protocol. There is no GUI or terminal UI layer, nested module hierarchies, package manager, REPL, formatter or language server. The bundled VS Code/VSCodium extension provides syntax highlighting only, and `ram doc` prints Markdown API docs but is not a full reference-site generator. See [Ecosystem](/ecosystem#roadmap) for the full list.
 
 ## Where to go next
 
 - [Installation](/documentation/installation) — build the compiler from source.
 - [Getting Started](/documentation/getting-started) — write and run your first program.
 - [Language Syntax](/documentation/language-syntax) — keywords, statements and expressions.
+- [Tooling and Editor Support](/documentation/tooling) — `ram doc` and the VS Code/VSCodium extension.
 - [Examples](/documentation/examples) — complete programs in both keyword styles.

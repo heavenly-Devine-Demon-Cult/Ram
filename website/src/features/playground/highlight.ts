@@ -34,7 +34,7 @@ const IDENT_START = /[\p{L}_]/u;
 const IDENT_PART = /[\p{L}\p{N}_]/u;
 const TWO_CHAR_OPS = new Set(['->', '=>', '..', '==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/=', '%=']);
 const PUNCTUATION = new Set(['[', ']', '{', '}', '(', ')', ',', ';', ':', '.']);
-const OPERATORS = new Set(['+', '-', '*', '/', '%', '<', '>', '=', '!', '|', '&']);
+const OPERATORS = new Set(['+', '-', '*', '/', '%', '<', '>', '=', '!', '|', '&', '?']);
 
 function classifyIdentifier(word: string, nextChar: string): TokenType {
   if (KEYWORDS.has(word)) return 'keyword';

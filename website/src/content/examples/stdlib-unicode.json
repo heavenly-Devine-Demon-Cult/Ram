@@ -1,0 +1,14 @@
+{
+  "title": "Fallible parsing and Unicode",
+  "description": "try_to_int/try_to_float Option results, Unicode code points and Sanskrit aliases.",
+  "language": "english",
+  "category": "Text",
+  "order": 31,
+  "tags": [
+    "strings",
+    "unicode",
+    "option",
+    "builtins"
+  ],
+  "code": "// Fallible parsing and Unicode code point helpers.\nprintln(try_to_int(\" 42 \"), \" \", try_to_int(\"nope\"), \" \", try_to_float(\"-1.5\"), \" \", try_to_float(\"x\"))\nprintln(codepoint(\"aनमस्ते\", 1), \" \", from_codepoint(2344), \" \", from_codepoint(128512))\nprintln(codepoint(\"abc\", 0), \" \", varnanka(\"नमस्ते\", 0), \" \", from_codepoint(2344))\nmatch try_to_int(\"7\") {\n    Some(n) => println(\"parsed=\", n)\n    None => println(\"bad\")\n}\n"
+}

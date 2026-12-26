@@ -9,7 +9,7 @@ const docs = defineCollection({
     description: z.string(),
     section: z.string(),
     order: z.number(),
-    version: z.string().default('0.24'),
+    version: z.string().default('0.36'),
   }),
 });
 

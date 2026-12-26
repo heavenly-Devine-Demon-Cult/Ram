@@ -11,9 +11,9 @@ const docs = await getDocsSorted();
 const sections = buildDocNav(docs);
 const sectionDescriptions: Record<string, string> = {
   'Getting Started': 'What RAM is, how to build the compiler and how to run your first program.',
-  Language: 'Syntax, types, bindings, functions, arrays, structs, enums and imports.',
-  Reference: 'Built-in functions, file operations, error handling and example programs.',
-  Toolchain: 'The tree-walking interpreter, the native C backend and troubleshooting.',
+  Language: 'Syntax, types, functions, arrays, tuples, structs, enums, maps, modules, generics and traits.',
+  Reference: 'Built-in functions, file operations, Option/Result error handling and example programs.',
+  Toolchain: 'The tree-walking interpreter, the native C backend, garbage collection, API docs, editor support and troubleshooting.',
 };
 ---
 

@@ -2,7 +2,7 @@
 title: Built-in Functions
 description: Complete reference for RAM builtins in English and Sanskrit.
 section: Reference
-order: 11
+order: 15
 ---
 
 Builtins can be called by their English name or any accepted Sanskrit form (Romanized ASCII, IAST or Devanagari). Matching is by exact code points; there is no Unicode normalization yet. User-defined functions can shadow builtins.
@@ -24,7 +24,7 @@ Builtins can be called by their English name or any accepted Sanskrit form (Roma
 
 | English | Sanskrit | Notes |
 |---|---|---|
-| `len` | `maap` | Unicode code-point count of a string, or array length |
+| `len` | `maap` | Unicode code-point count of a string, array length, or Map entry count |
 | `split` | `vibhaj` | split on a separator, or `""` for one item per code point |
 | `join` | `sanyojay` | join `[Str]` with a separator |
 | `trim` | `shodhay` | strip leading/trailing ASCII whitespace |
@@ -33,7 +33,7 @@ Builtins can be called by their English name or any accepted Sanskrit form (Roma
 | `repeat` | `punaravritti` | repeat a string `n` times (`n >= 0`) |
 | `contains` | `antargata` | substring test, or element-in-array test |
 | `replace` | `parivartay` | replace all occurrences |
-| `index_of` | `suchi` | code-point index of a substring or element; `-1` if absent |
+| `index_of` | `suchi` | code-point index of a substring, or array index of an element; `-1` if absent |
 | `starts_with` | `purvapada` | prefix test (exact code points) |
 | `ends_with` | `uttarapada` | suffix test (exact code points) |
 | `to_upper` | `maha_akshara` | ASCII-only uppercase; other characters unchanged |
@@ -67,8 +67,24 @@ likh_pankti(fmt("{1} before {0}", "one", "two"))
 | `to_float` | `dashamsha_kuru` | `Str` to `Float` |
 | `is_int` | `purnanka_asti` | would `to_int` succeed? |
 | `is_float` | `dashamsha_asti` | would `to_float` succeed? |
+| `try_to_int` | `purnanka_pariksha` | parse a `Str` as `Option<Int>`; `Option.None` on failure |
+| `try_to_float` | `dashamsha_pariksha` | parse a `Str` as `Option<Float>`; `Option.None` on failure |
+| `codepoint` | `varnanka` | Unicode code point number at a code-point index |
+| `from_codepoint` | `varnanka_akshara` | one-character `Str` for a valid Unicode code point |
 
-Surrounding whitespace is allowed when parsing numbers. Bad conversions stop the program with a runtime error, so validate input with `is_int` / `is_float` first.
+Surrounding whitespace is allowed when parsing numbers. `to_int` and `to_float` stop the program with a runtime error on bad input, while `try_to_int` and `try_to_float` return `Option.Some(value)` or `Option.None` and can be matched or used with `?`. All four follow the same parsing rules. `is_int` / `is_float` are the boolean check variants.
+
+`codepoint(string, index)` counts code points, so it works with multi-byte UTF-8 text; negative or out-of-range indices are runtime errors. `from_codepoint(code)` returns the one-character string for any valid Unicode scalar value; surrogates, negative values and values above `0x10FFFF` are runtime errors. `from_codepoint(0)` creates a string containing a NUL byte, which C output helpers truncate, so printable code points are the safe round-trip case.
+
+The Romanized Sanskrit forms are `purnanka_pariksha`, `dashamsha_pariksha`, `varnanka` and `varnanka_akshara`. IAST forms `pūrṇāṅka_parīkṣā`, `daśāṃśa_parīkṣā`, `varṇāṅka` and `varṇāṅka_akṣara`, and Devanagari forms such as `पूर्णाङ्क_परीक्षा`, `दशांश_परीक्षा`, `वर्णाङ्क` and `वर्णाङ्क_अक्षर`, are accepted too.
+
+```ram
+match try_to_int(" 42 ") {
+    Some(n) => println("parsed: ", n)
+    None => println("not a number")
+}
+println(codepoint("aनमस्ते", 1), " ", from_codepoint(2344))
+```
 
 ## Math
 
@@ -87,11 +103,44 @@ Surrounding whitespace is allowed when parsing numbers. Bad conversions stop the
 | `pop` | `apanay` | remove and return the last element |
 | `sort` | `kramay` | new ascending copy of `[Int]`, `[Float]` or `[Str]` |
 | `reverse` | `viparyay` | new reversed copy of any array type |
-| `contains` | `antargata` | element-in-array test for scalar and enum arrays |
-| `index_of` | `suchi` | first matching index, or `-1`, for scalar and enum arrays |
+| `contains` | `antargata` | element-in-array test for any array type |
+| `index_of` | `suchi` | first matching index, or `-1`, for any array type |
 | `len` | `maap` | array length |
+| `map` | `pratyek_parivartay` | new array with `fn(elem) -> R` applied to each element |
+| `filter` | `pratyek_chayana` | new array of elements whose `fn(elem) -> Bool` predicate is true |
+| `reduce` | `sankalan` | fold an array into an accumulator with `fn(acc, elem) -> acc` |
+| `sort_by` | `kramay_anusar` | stably sorted copy using comparator `fn(a, b) -> Int` |
+| `any` | `kashchit` | true if any element satisfies `fn(elem) -> Bool` (short-circuits) |
+| `all` | `sakala` | true if every element satisfies `fn(elem) -> Bool` (short-circuits) |
+| `find` | `anveshay` | first matching element as `Option<T>`, or `Option.None` |
+| `flat_map` | `pratyek_vistara` | apply `fn(elem) -> [R]` to each element and concatenate results |
 
-`sort` leaves the original array alone. Floats put NaN at the end; strings sort by UTF-8 bytes, which matches code-point order.
+`sort` leaves the original array alone. Floats put NaN at the end; strings sort by UTF-8 bytes, which matches code-point order. `map`, `filter`, `reduce`, `sort_by`, `any`, `all`, `find` and `flat_map` take named function values or lambdas and are eager. IAST forms such as `pratyeka_parivartay`, `pratyeka_cayana`, `saṅkalana`, `kramay_anusāra`, `kaścit`, `anveṣay` and `pratyeka_vistāra` are accepted; `kashchit`, `sakala`, `anveshay` and `pratyek_vistara` are the Romanized forms. Devanagari forms such as `कश्चित्`, `सकल`, `अन्वेषय` and `प्रत्येक_विस्तार` work too.
+
+```ram
+let doubled = map(xs, fn(x: Int) -> Int { x * 2 })
+let evens = filter(xs, is_even)
+let total = reduce(xs, 0, add)
+let sorted = sort_by(xs, fn(a: Int, b: Int) -> Int { b - a })
+let has_even = any(xs, is_even)
+let all_positive = all(xs, is_positive)
+let first_even = find(xs, is_even)
+let expanded = flat_map(xs, fn(x: Int) -> [Int] { [x, x * 10] })
+```
+
+## Maps
+
+| English | Sanskrit | Notes |
+|---|---|---|
+| `map_set` | `kosh_nikshepay` | insert or replace a key in a mutable `Map` |
+| `map_get` | `kosh_praap` | look up a key, returning `Option<V>` |
+| `map_has` | `kosh_asti` | whether a key is present in a `Map` |
+| `map_remove` | `kosh_apanay` | remove a key, returning `Option<V>` |
+| `map_keys` | `kosh_kunjikah` | all keys as `[Str]` in insertion order |
+| `map_values` | `kosh_mulya` | all values as `[V]` in insertion order |
+| `map_clear` | `kosh_rikt` | remove every entry from a mutable `Map` |
+
+Map builtin names are ModernCoinage terms; IAST forms such as `kośa_prāp`, `kośa_kuñjikāḥ` and `kośa_rikt` are accepted too. See [Maps](/documentation/maps).
 
 ## Files and environment
 

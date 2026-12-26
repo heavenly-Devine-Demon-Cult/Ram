@@ -82,7 +82,7 @@ let f = to_float("2.5")
 let s = to_str(123)
 ```
 
-`to_int` and `to_float` fail with a runtime error on bad input. Guard them with the checking builtins:
+`to_int` and `to_float` fail with a runtime error on bad input. Guard them with the checking builtins, or use `try_to_int` / `try_to_float` to get an `Option`:
 
 ```ram
 let raw = read_line()
@@ -90,6 +90,11 @@ if is_int(raw) {
     println("you entered ", to_int(raw))
 } else {
     println("not a number")
+}
+
+match try_to_int(raw) {
+    Some(n) => println("parsed: ", n)
+    None => println("not a number")
 }
 ```
 

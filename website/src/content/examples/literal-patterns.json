@@ -1,0 +1,12 @@
+{
+  "title": "Literal patterns",
+  "description": "Literal payload patterns, wildcards and enum equality.",
+  "language": "english",
+  "category": "Types",
+  "order": 27,
+  "tags": [
+    "enums",
+    "match"
+  ],
+  "code": "// Literal payload patterns and enum equality.\nenum Thing {\n    Nothing\n    Number(Int)\n    Text(Str)\n    Flag(Bool)\n    Pair(Int, Str)\n}\n\nfn describe(t: Thing) -> Str {\n    return match t {\n        Number(0) => \"zero\"\n        Number(-1) => \"minus-one\"\n        Number(n) if n > 100 => \"big\"\n        Number(_) => \"int\"\n        Text(\"ok\") | Text(\"yes\") => \"agree\"\n        Text(_) => \"word\"\n        Flag(true) => \"true\"\n        Flag(false) => \"false\"\n        Flag(_) => \"bool\"\n        Pair(0, \"zero\") => \"pair-zero\"\n        Pair(_, _) => \"pair\"\n        Nothing => \"zero-unit\"\n    }\n}\n\nprintln(describe(Thing.Number(0)), \" \", describe(Thing.Number(-1)), \" \", describe(Thing.Number(200)), \" \", describe(Thing.Number(5)))\nprintln(describe(Thing.Text(\"ok\")), \" \", describe(Thing.Text(\"yes\")), \" \", describe(Thing.Text(\"no\")))\nprintln(describe(Thing.Flag(true)), \" \", describe(Thing.Flag(false)), \" \", describe(Thing.Pair(0, \"zero\")), \" \", describe(Thing.Pair(1, \"zero\")))\nprintln(Thing.Number(2) == Thing.Number(2), \" \", Thing.Number(2) == Thing.Number(3), \" \", Thing.Text(\"ok\") != Thing.Text(\"no\"), \" \", Thing.Nothing == Thing.Nothing)\n"
+}

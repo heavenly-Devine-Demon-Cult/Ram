@@ -1,0 +1,13 @@
+{
+  "title": "Array iterator helpers",
+  "description": "Eager any, all, find and flat_map helpers with named functions and lambdas.",
+  "language": "english",
+  "category": "Collections",
+  "order": 30,
+  "tags": [
+    "arrays",
+    "functions",
+    "iterators"
+  ],
+  "code": "// Eager iterator-style array helpers: any, all, find and flat_map.\nfn is_even(n: Int) -> Bool {\n    return n % 2 == 0\n}\n\nfn is_big(n: Int) -> Bool {\n    return n > 3\n}\n\nfn duplicate(n: Int) -> [Int] {\n    return [n, n * 10]\n}\n\nlet numbers = [1, 2, 3, 4]\nlet empty: [Int] = []\nlet letters = [\"a\", \"bb\"]\n\nprintln(any(numbers, is_even), \" \", any(empty, is_even), \" \", all(numbers, is_even), \" \", all([2, 4, 6], is_even))\nprintln(find(numbers, is_even), \" \", find(numbers, is_big), \" \", find(empty, is_even))\nprintln(flat_map(numbers, duplicate), \" \", flat_map(letters, fn(s: Str) -> [Int] { return [len(s), len(s) + 1] }))\nmatch find(numbers, is_even) {\n    Some(v) => println(\"found=\", v)\n    None => println(\"none\")\n}\n"
+}

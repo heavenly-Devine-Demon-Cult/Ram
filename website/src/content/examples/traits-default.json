@@ -1,0 +1,13 @@
+{
+  "title": "Default trait methods",
+  "description": "Trait default method bodies, overrides, generic impl defaults and Self in default bodies.",
+  "language": "english",
+  "category": "Types",
+  "order": 29,
+  "tags": [
+    "traits",
+    "generics",
+    "default-methods"
+  ],
+  "code": "// Default trait methods, overrides and generic bounds (English).\ntrait Show {\n    fn show(self) -> Str\n    fn shout(self) -> Str {\n        return self.show() + \"!\"\n    }\n    fn twice(self) -> Str {\n        let same: Self = self\n        return same.show() + \" \" + same.show()\n    }\n}\n\nstruct Point {\n    x: Int,\n}\n\nstruct Circle {\n    r: Float,\n}\n\nstruct Box<T> {\n    value: T,\n}\n\nimpl Show for Point {\n    fn show(self) -> Str {\n        return \"Point(\" + to_str(self.x) + \")\"\n    }\n}\n\nimpl Show for Circle {\n    fn show(self) -> Str {\n        return \"Circle(\" + to_str(self.r) + \")\"\n    }\n    fn shout(self) -> Str {\n        return \"Circle[\" + to_str(self.r) + \"]\"\n    }\n}\n\nimpl<T: Show> Show for Box<T> {\n    fn show(self) -> Str {\n        return \"Box(\" + self.value.show() + \")\"\n    }\n}\n\nfn show_all<T: Show>(item: T) -> Str {\n    return item.shout() + \" / \" + item.twice()\n}\n\nlet point = Point { x: 3 };\nlet circle = Circle { r: 2.5 };\nlet boxed = Box<Point> { value: point };\n\nprintln(point.show(), \" \", point.shout(), \" \", point.twice());\nprintln(circle.show(), \" \", circle.shout());\nprintln(boxed.show(), \" \", boxed.shout());\nprintln(show_all(point));\nprintln(Show.shout(circle));\n"
+}

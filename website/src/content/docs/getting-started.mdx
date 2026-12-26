@@ -13,7 +13,17 @@ This guide assumes you have built the `ram` binary. See [Installation](/document
 ./target/release/ram run examples/fib.ram
 ```
 
-`examples/` contains programs for arrays, structs, enums, patterns, modules, files, I/O and more. Most have a pure-English twin ending in `_en.ram`.
+`examples/` contains programs for arrays, nested arrays, tuples, destructuring, structs, enums, rich nested patterns, `Option`/`Result`, generic functions and data types, maps, first-class functions and closures, iterator-style array helpers, traits with default methods, fallible parsing, Unicode code points, modules, files, I/O and more. Most have a pure-English twin ending in `_en.ram`.
+
+Try a few of the newer examples:
+
+```sh
+./target/release/ram run examples/traits_default.ram
+./target/release/ram run examples/rich_patterns.ram
+./target/release/ram run examples/iterators.ram
+./target/release/ram run examples/stdlib_unicode.ram
+./target/release/ram run examples/functions.ram
+```
 
 ## Your first program
 
@@ -80,12 +90,19 @@ while i < 10 {
 
 # Inspect the generated C
 ./target/release/ram emit-c hello.ram
+
+# Print Markdown API docs for a file's declarations
+./target/release/ram doc hello.ram
 ```
+
+See [Tooling and Editor Support](/documentation/tooling) for `ram doc` and the bundled VS Code/VSCodium syntax extension.
 
 ## The shape of the language
 
 - Bindings are immutable by default with `dhruva` / `let`; use `cara` / `let mut` to make one mutable.
 - Functions are declared with `kriya` / `fn`, parameters are typed, and the last expression can be returned with `phala` / `return`.
+- Structs and enums can be generic (`Box<T>`, `List<T>`), and traits with impl blocks provide methods, default bodies and bounds.
+- Tuples, destructuring `let` and named-function parameters, nested `match` patterns, `Option`/`Result` with `?`, `Map<V>`, closures, eager array helpers and named modules are all available in both backends.
 - Newlines and semicolons both terminate statements.
 - Comments start with `//`.
 

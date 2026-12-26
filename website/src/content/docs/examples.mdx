@@ -2,7 +2,7 @@
 title: Examples
 description: Complete RAM programs covering the language and standard builtins.
 section: Reference
-order: 16
+order: 18
 ---
 
 Every example ships with the repository under `examples/`, and most have a pure-English twin ending in `_en.ram`. Run any of them with the interpreter or compile them natively:
@@ -84,35 +84,178 @@ dhruva a = akriti.vritta(2.5)
 likh_pankti(kshetraphala(a))
 ```
 
-## Strings and formatting
+## Traits and generic bounds
 
 ```ram
-dhruva parts = vibhaj("ram,lang,systems", ",")
-likh_pankti(sanyojay(parts, " | "))
-likh_pankti(shodhay("  namaste \n"))
-likh_pankti(parivartay("a-b-a", "a", "om"))
-likh_pankti(samskara("{} has {} parts", "ram,lang", 2))
+trait Show {
+    fn show(self) -> Str
+}
+
+struct Point { x: Int, y: Int }
+
+impl Show for Point {
+    fn show(self) -> Str {
+        return "Point(" + to_str(self.x) + ", " + to_str(self.y) + ")"
+    }
+}
+
+fn describe<T: Show>(item: T) -> Str {
+    return item.show()
+}
+
+let p = Point { x: 3, y: 4 }
+println(describe(p))
+println(Show.show(p))
 ```
 
-## Arrays
+## Default trait methods
 
 ```ram
-cara nums = [3, 1, 4, 1, 5, 9, 2, 6]
-push(nums, 7)
-dhruva last = pop(nums)
-likh_pankti("sorted: ", sort(nums))
-likh_pankti("reversed: ", reverse(nums))
-likh_pankti("index of 4: ", index_of(nums, 4))
+trait Show {
+    fn show(self) -> Str
+    fn shout(self) -> Str {
+        return self.show() + "!"
+    }
+}
+
+struct Point { x: Int }
+
+impl Show for Point {
+    fn show(self) -> Str {
+        return "Point(" + to_str(self.x) + ")"
+    }
+}
+
+fn show_all<T: Show>(item: T) -> Str {
+    return item.shout()
+}
+
+let point = Point { x: 3 }
+println(point.show())
+println(point.shout())
+println(show_all(point))
 ```
 
-## Modules
+## Rich nested patterns
 
 ```ram
-agama "lib/shapes.ram"
+struct Point { x: Int, y: Int }
 
-dhruva kendra = bindu(0, 0)
-dhruva sthana = bindu(3, 4)
-likh_pankti("distance = ", duri(kendra, sthana))
+fn point_value(p: Point) -> Int {
+    return match p {
+        Point { x: 0, y } => y
+        Point { x, y: 0 } => x
+        Point { x, y } if x == y => x * 10
+        Point { x, y } => x + y
+    }
+}
+
+fn pair_sum((a, b): (Int, Int)) -> Int {
+    return a + b
+}
+```
+
+Named-function parameters can destructure tuples and structs; pattern matching also supports enums with nested payloads, or-pattern bindings and `Bool` coverage.
+
+## Option, Result and ?
+
+```ram
+fn divide(a: Int, b: Int) -> Result<Int, Str> {
+    if b == 0 {
+        return Result<Int, Str>.Err("division by zero")
+    }
+    return Result<Int, Str>.Ok(a / b)
+}
+
+fn times_five(r: Result<Int, Str>) -> Result<Int, Str> {
+    let v = r?
+    return Result<Int, Str>.Ok(v * 5)
+}
+
+match times_five(divide(100, 4)) {
+    Result.Ok(v) => println(fmt("good result: {}", v)),
+    Result.Err(e) => println("error:", e)
+}
+```
+
+## Tuples and destructuring
+
+```ram
+fn pair(n: Int, s: Str) -> (Int, Str) {
+    return (n * 2, s + "!")
+}
+
+let p = pair(21, "ram")
+println(p.0, " ", p.1)
+
+let (a, b) = (7, "ram")
+println(fmt("{} {}", a, b))
+```
+
+## Closures and higher-order helpers
+
+```ram
+fn make_adder(amount: Int) -> fn(Int) -> Int {
+    fn(x: Int) -> Int { x + amount }
+}
+
+let add_five = make_adder(5)
+let numbers = [1, 2, 3, 4, 5]
+println(map(numbers, add_five))
+println(filter(numbers, fn(x: Int) -> Bool { x % 2 == 1 }))
+println(reduce(numbers, 0, fn(acc: Int, x: Int) -> Int { acc + x }))
+println(sort_by(numbers, fn(a: Int, b: Int) -> Int { b - a }))
+```
+
+## Iterator-style array helpers
+
+```ram
+fn is_even(n: Int) -> Bool { return n % 2 == 0 }
+
+let numbers = [1, 2, 3, 4]
+println(any(numbers, is_even))
+println(all([2, 4, 6], is_even))
+println(find(numbers, is_even))
+println(flat_map(numbers, fn(x: Int) -> [Int] { [x, x * 10] }))
+```
+
+## Fallible parsing and Unicode code points
+
+```ram
+println(try_to_int(" 42 "), " ", try_to_int("nope"), " ", try_to_float("-1.5"), " ", try_to_float("x"))
+println(codepoint("aनमस्ते", 1), " ", from_codepoint(2344), " ", from_codepoint(128512))
+println(codepoint("abc", 0), " ", varnanka("नमस्ते", 0), " ", from_codepoint(2344))
+match try_to_int("7") {
+    Some(n) => println("parsed=", n)
+    None => println("bad")
+}
+```
+
+`try_to_int` and `try_to_float` return `Option` values instead of stopping on bad text. `codepoint` and `from_codepoint` work with Unicode code points, and the Romanized Sanskrit aliases `purnanka_pariksha`, `dashamsha_pariksha`, `varnanka` and `varnanka_akshara` are interchangeable.
+
+## Maps
+
+```ram
+let mut scores: Map<Int> = Map<Int>()
+map_set(scores, "ram", 10)
+map_set(scores, "sita", 20)
+println(map_get(scores, "ram"))
+println(map_has(scores, "sita"))
+println(map_keys(scores))
+println(map_values(scores))
+for k in scores { println(k) }
+```
+
+## Named modules
+
+```ram
+agama "lib/geometry.ram" as jyamiti
+upayoga jyamiti.duri as antaram
+upayoga jyamiti.Bindu
+
+dhruva kendra = Bindu { x: 0, y: 0 }
+dhruva sthana = jyamiti.bindu(3, 4)
+likh_pankti("duri = ", antaram(kendra, sthana))
 ```
 
 ## In the repository
@@ -122,13 +265,27 @@ likh_pankti("distance = ", duri(kendra, sthana))
 | `examples/fib.ram` | recursion and loops |
 | `examples/tour.ram` | a guided language tour |
 | `examples/arrays.ram` | arrays, push/pop, iteration |
+| `examples/nested_arrays.ram` | nested arrays, deep equality, struct/array search |
+| `examples/tuples.ram` | tuples, tuple indexing, arrays of tuples |
+| `examples/destructuring.ram` | destructuring `let` with tuples, structs and nesting |
 | `examples/structs.ram` | structs, value semantics, nested fields |
 | `examples/enums.ram` | enums and `match` |
 | `examples/patterns.ram` | guards and or-patterns |
+| `examples/rich_patterns.ram` | nested enum/tuple/struct patterns, or-pattern bindings and parameter destructuring |
 | `examples/enum_arrays.ram` | arrays of enum values |
+| `examples/option_result.ram` | `Option`, `Result`, `?`, generic functions, non-scalar payloads |
+| `examples/generics.ram` | generic structs, recursive generic enums, explicit type arguments |
+| `examples/maps.ram` | `Map` collections, Option results and key iteration |
+| `examples/functions.ram` | first-class functions, closures, function-valued fields |
+| `examples/higher_order.ram` | `map`, `filter`, `reduce`, `sort_by` |
+| `examples/iterators.ram` | `any`, `all`, `find`, `flat_map` |
+| `examples/traits.ram` | traits, impl blocks, generic bounds, static dispatch |
+| `examples/traits_default.ram` | default trait methods, overrides, generic impl defaults and `Self` |
 | `examples/strings.ram` | string builtins |
+| `examples/stdlib_unicode.ram` | fallible parsing, Unicode code points and Sanskrit aliases |
 | `examples/fmt.ram` | template formatting |
-| `examples/modules.ram` | imports and a library file |
+| `examples/modules.ram` | open imports and a library file |
+| `examples/modules_named.ram` | named modules, `pub`, aliases and `use` |
 | `examples/io.ram` | args, stdin, files, conversions |
 | `examples/labels.ram` | labelled loops |
 | `examples/text_files.ram` | line files, case conversion, deletion |

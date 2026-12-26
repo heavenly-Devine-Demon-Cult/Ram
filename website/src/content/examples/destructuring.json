@@ -1,0 +1,13 @@
+{
+  "title": "Destructuring let",
+  "description": "Destructure tuples and structs in let bindings, with nesting and wildcards.",
+  "language": "english",
+  "category": "Language",
+  "order": 18,
+  "tags": [
+    "tuples",
+    "structs",
+    "destructuring"
+  ],
+  "code": "// Destructuring let: tuples, structs, wildcards, nesting and mutability.\nstruct Point {\n    x: Int\n    y: Int\n}\n\nlet Point { x, y } = Point { x: 3, y: 4 }\nprintln(x + y)\nprintln(x)\n\nlet (a, b) = (7, \"ram\")\nprintln(fmt(\"{} {}\", a, b))\n\nlet (m, s): (Int, Str) = (5, \"paanch\")\nprintln(fmt(\"{} {}\", m, s))\n\nlet ((n1, n2), Point { x: bx, y: by }) = ((1, 2), Point { x: 5, y: 6 })\nprintln(fmt(\"{} {} {} {}\", n1, n2, bx, by))\n\nlet (first, _, last) = (10, \"skip\", 30)\nprintln(first + last)\n\nlet mut (p, q) = (1, 2)\np = p + 8\nprintln(p + q)\n"
+}

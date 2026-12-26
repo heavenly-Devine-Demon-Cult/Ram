@@ -59,10 +59,11 @@ RAM itself is platform-agnostic Rust and C11 code, and the project targets deskt
 cargo test
 ```
 
-The test suite builds every example natively, runs it, and compares the output against the interpreter. Native tests are skipped automatically when no C compiler is available.
+The end-to-end suite is split by feature under `tests/cli/` and compares native builds against the interpreter. Native tests are skipped automatically when no C compiler is available.
 
 ## Next steps
 
 - [Getting Started](/documentation/getting-started)
+- [Tooling and Editor Support](/documentation/tooling) — `ram doc` and the VS Code/VSCodium extension
 - [Native Compilation](/documentation/native-compilation)
 - [Troubleshooting](/documentation/troubleshooting)

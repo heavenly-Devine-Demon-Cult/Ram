@@ -10,7 +10,7 @@ export interface VersionInfo {
  * the shape lets future versions mount under /documentation/vX.Y/ without
  * changing the search, sidebar or layout components.
  */
-export const CURRENT_VERSION = '0.24.0';
+export const CURRENT_VERSION = '0.36.0';
 
 export const VERSIONS: VersionInfo[] = [
   {

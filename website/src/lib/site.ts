@@ -9,7 +9,7 @@ export const SITE = {
   tagline: 'Sanskrit within, speed without.',
   description:
     'RAM is an independent, general-purpose programming language written in Rust. Sanskrit-derived keywords, English aliases, a tree-walking interpreter and a native C backend.',
-  version: '0.24.0',
+  version: '0.36.0',
   repoOwner: 'heavenly-Devine-Demon-Cult',
   repoName: 'Ram',
   repoUrl: 'https://github.com/heavenly-Devine-Demon-Cult/Ram',

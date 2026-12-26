@@ -17,7 +17,11 @@ Every keyword has an English form and a Sanskrit form. The Sanskrit form can be 
 | `struct` | `rachana` | रचना |
 | `enum` | `varga` | वर्ग |
 | `match` | `milana` | मिलन |
+| `trait` | `lakshana` | लक्षण |
+| `impl` | `anushthana` | अनुष्ठान |
 | `import` | `agama` | आगम |
+| `use` | `upayoga` | उपयोग |
+| `pub` | `prakasha` | प्रकाश |
 | `let` | `dhruva` | ध्रुव |
 | `let mut` | `cara` | चर |
 | `if` / `else` | `yadi` / `anyatha` | यदि / अन्यथा |
@@ -27,18 +31,18 @@ Every keyword has an English form and a Sanskrit form. The Sanskrit form can be 
 | `break` / `continue` | `viram` / `punah` | विरम् / पुनः |
 | `true` / `false` | `satya` / `asatya` | सत्य / असत्य |
 
-Type names also have Sanskrit forms: `Int`/`purnanka`/`पूर्णाङ्क`, `Float`/`dashamsha`/`दशांश`, `Bool`/`tarka`/`तर्क`, `Str`/`vakya`/`वाक्य`, `Unit`/`shunya`/`शून्य`.
+Type names also have Sanskrit forms: `Int`/`purnanka`/`पूर्णाङ्क`, `Float`/`dashamsha`/`दशांश`, `Bool`/`tarka`/`तर्क`, `Str`/`vakya`/`वाक्य`, `Unit`/`shunya`/`शून्य`. The built-in generic types `Option`, `Result`, `Map` and the variant names `Some`, `None`, `Ok`, `Err` use fixed English names.
 
 The lexer resolves all of these by exact code points. A file can mix English and Sanskrit keywords freely.
 
 ## Statements
 
-- Immutable binding: `let x = 1;` / `dhruva x = 1`
+- Immutable binding: `let x = 1;` / `dhruva x = 1`, including destructuring: `let (a, b) = pair`
 - Mutable binding: `let mut x = 1;` / `cara x = 1`
 - Assignment: `x = 2`, plus `+= -= *= /= %=`
 - `while`, `for`, `if`/`else`, `break`, `continue`, `return`
-- Function, struct and enum declarations
-- `import "path.ram"` / `agama "path.ram"`
+- Function, struct, enum, trait and impl declarations
+- `import "path.ram" as name` / `agama "path.ram" as name`, plus `use` / `pub`
 
 Semicolons are optional when a newline ends the statement.
 
@@ -46,7 +50,7 @@ Semicolons are optional when a newline ends the statement.
 
 Operators, from binding tightest to loosest:
 
-- Indexing and calls: `a[i]`, `f(x)`, `s.p`
+- Indexing, calls and field access: `a[i]`, `f(x)`, `s.p`, tuple element `t.0`
 - Unary: `-x`, `!x`
 - Multiplicative: `*`, `/`, `%` (integer remainder only)
 - Additive: `+`, `-`
@@ -54,10 +58,31 @@ Operators, from binding tightest to loosest:
 - Equality: `==`, `!=`
 - Logical: `&&`, `||` (short-circuiting)
 
-`if` and `match` are expressions, so they can appear on the right side of a binding or in a `return`.
+`if`, `match` and blocks are expressions, so they can appear on the right side of a binding or in a `return`. The `?` operator unwraps `Option.Some`/`Result.Ok` and early-returns `Option.None`/`Result.Err` in a function with the matching return type.
+
+`match` patterns can match enums, tuples, structs and scalar literals, and can nest with bindings, wildcards, guards and or-patterns. Named-function parameters can destructure tuples and structs.
 
 ```ram
 cara label = yadi total > 20 { "big" } else { "small" }
+```
+
+## Function types and lambdas
+
+A function type is written `fn(Int, Str) -> Bool` or `kriya(...) -> ...`; an omitted return type means `Unit`. Anonymous functions use the same keyword and require parameter type annotations:
+
+```ram
+let double = fn(x: Int) -> Int { x * 2 }
+let add = kriya(a: purnanka, b: purnanka) -> purnanka { a + b }
+```
+
+## Generic types and explicit arguments
+
+Generic declarations use angle brackets, and generic struct literals or enum constructors accept explicit type arguments:
+
+```ram
+struct Box<T> { value: T }
+let b = Box<Int> { value: 42 }
+let xs: List<Int> = List.Cons(1, List.Nil)
 ```
 
 ## Ranges

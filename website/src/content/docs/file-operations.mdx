@@ -2,7 +2,7 @@
 title: File Operations
 description: Reading, writing, appending, line files and environment variables.
 section: Reference
-order: 12
+order: 16
 ---
 
 RAM's file helpers work on UTF-8 text. Failures — missing files, permission errors, invalid UTF-8 — stop the program with a runtime error.
@@ -76,4 +76,6 @@ There is no way to set or unset environment variables from RAM yet. The interpre
 
 - No directory listing, rename, metadata or binary mode.
 - No standard library module for paths yet.
-- Errors are fatal runtime errors — there is no `Result` type to catch them.
+- File helpers still stop with fatal runtime errors — `Option`/`Result` are for your own functions, not builtin file failures.
+- `append_file` appends text without adding a newline itself; `remove_file` removes files, not directories.
+- `read_lines` splits on `\n` only (a lone `\r` is not a separator) and strips one trailing `\r` from each line; `write_lines` always puts a newline after every line.

@@ -1,0 +1,13 @@
+{
+  "title": "Higher-order helpers",
+  "description": "map, filter, reduce and sort_by with named functions and lambdas.",
+  "language": "english",
+  "category": "Collections",
+  "order": 23,
+  "tags": [
+    "functions",
+    "arrays",
+    "higher-order"
+  ],
+  "code": "// Higher-order array helpers (English style).\n\nfn is_odd(n: Int) -> Bool {\n    return n % 2 == 1;\n}\n\nfn add(a: Int, b: Int) -> Int {\n    return a + b;\n}\n\nfn descending(a: Int, b: Int) -> Int {\n    return b - a;\n}\n\nfn length_difference(a: Str, b: Str) -> Int {\n    return len(a) - len(b);\n}\n\nlet numbers = [1, 2, 3, 4, 5];\n\nprintln(map(numbers, fn(x: Int) -> Int { x * 2 }));\nprintln(filter(numbers, is_odd));\nprintln(reduce(numbers, 0, add));\nprintln(reduce(numbers, 100, fn(acc: Int, x: Int) -> Int { acc - x }));\nprintln(sort_by(numbers, descending));\n\nlet words = [\"bbb\", \"a\", \"cc\"];\nprintln(sort_by(words, length_difference));\n\nlet rows = [[1, 2], [3, 4]];\nprintln(map(rows, fn(row: [Int]) -> Int { reduce(row, 0, add) }));\n\nlet empty: [Int] = [];\nprintln(map(empty, fn(x: Int) -> Int { x + 1 }));\nprintln(reduce(empty, 7, add));\n"
+}

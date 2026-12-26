@@ -1,0 +1,12 @@
+{
+  "title": "Nested arrays",
+  "description": "Nested arrays, deep equality and struct/array search.",
+  "language": "english",
+  "category": "Collections",
+  "order": 26,
+  "tags": [
+    "arrays",
+    "equality"
+  ],
+  "code": "// Nested arrays, deep equality, and struct/array search.\nstruct Point {\n    x: Int\n    name: Str\n}\n\nstruct Box {\n    grid: [[Int]]\n    points: [Point]\n}\n\nlet grid: [[Int]] = [[1, 2], [3, 4], [5]]\nprintln(grid)\nprintln(len(grid), \" \", grid[1][0])\nprintln(grid == [[1, 2], [3, 4], [5]], \" \", grid[0] == [1, 3])\nprintln(contains(grid, [3, 4]), \" \", index_of(grid, [5]))\n\nlet p = Point { x: 1, name: \"ram\" }\nlet same = Point { x: 1, name: \"ram\" }\nlet other = Point { x: 2, name: \"ram\" }\nprintln(p == same, \" \", p != other)\nlet ps: [Point] = [p, other]\nprintln(contains(ps, same), \" \", index_of(ps, same))\n\nlet b1 = Box { grid: grid, points: ps }\nlet b2 = Box { grid: [[1, 2], [3, 4], [5]], points: [p, other] }\nprintln(b1 == b2)\nprintln(b1)\n"
+}

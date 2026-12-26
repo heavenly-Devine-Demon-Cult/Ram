@@ -1,16 +1,17 @@
 ---
 title: Arrays
-description: Typed arrays, indexing, mutation, slicing and helpers.
+description: Typed arrays, nested arrays, indexing, mutation, slicing and higher-order helpers.
 section: Language
 order: 7
 ---
 
-Arrays are typed and written `[T]`, where `T` is a scalar, struct or enum.
+Arrays are typed and written `[T]`, where `T` can be any type: scalars, structs, enums, tuples, `Option`/`Result`, `Map`, function types or another array.
 
 ```ram
 cara nums: [purnanka] = [3, 1, 4, 1, 5, 9]
 dhruva names = ["ram", "sita", "lakshmana"]
 cara flags: [tarka] = [satya, asatya]
+dhruva grid: [[purnanka]] = [[1, 2], [3, 4], [5]]
 ```
 
 An empty literal needs a type annotation:
@@ -85,11 +86,39 @@ likh_pankti(contains(rev, 2))         // true
 likh_pankti(index_of(rev, 3))         // 0
 ```
 
-`contains` and `index_of` work on arrays of `Int`, `Float`, `Bool`, `Str` and enums. `sort` does not accept `[Bool]`, struct arrays or enum arrays.
+`contains` and `index_of` work on any array (scalar, enum, struct, tuple or nested array), returning the first equal element's index or `-1`; equality follows the same rules (`NaN` never equals anything, `-0.0` equals `0.0`). `sort` works on `[Int]`, `[Float]` and `[Str]`; floats put NaN at the end and strings sort by UTF-8 bytes. `sort` rejects `[Bool]`, struct arrays, enum arrays and nested arrays — use `sort_by` for other element types or custom order. `contains` and `index_of` work on arrays of any element type.
+
+## Higher-order and iterator-style helpers
+
+`map`, `filter`, `reduce`, `sort_by`, `any`, `all`, `find` and `flat_map` take a function value (a named function or a lambda). They are eager operations over arrays:
+
+```ram
+let doubled = map(xs, fn(x: Int) -> Int { x * 2 })
+let evens = filter(xs, is_even)
+let total = reduce(xs, 0, add)
+let sorted = sort_by(xs, fn(a: Int, b: Int) -> Int { b - a })
+let has_even = any(xs, is_even)
+let all_positive = all(xs, is_positive)
+let first_even = find(xs, is_even)
+let expanded = flat_map(xs, fn(x: Int) -> [Int] { [x, x * 10] })
+```
+
+- `map(array, fn(elem) -> R)` returns `[R]`.
+- `filter(array, fn(elem) -> Bool)` keeps elements where the predicate is true.
+- `reduce(array, init, fn(acc, elem) -> acc)` folds left to right starting from `init`.
+- `sort_by(array, fn(a, b) -> Int)` returns a stably sorted copy using the comparator's sign (negative means `a` comes before `b`). The original array is never changed by `sort_by`.
+- `any(array, fn(elem) -> Bool)` returns `true` as soon as one element satisfies the predicate.
+- `all(array, fn(elem) -> Bool)` returns `false` as soon as one element fails the predicate.
+- `find(array, fn(elem) -> Bool)` returns `Option<T>`: `Some(first)` or `None`, so it matches `Some(v)` / `None`.
+- `flat_map(array, fn(elem) -> [R])` calls the function for each element and concatenates the returned arrays into one `[R]`. The callback return type must be written explicitly in an inline lambda.
+
+Callbacks can be named function values or lambdas and work with every element type, including strings, structs, enums and nested arrays. `map`, `filter`, `reduce`, `any`, `all`, `find` and `flat_map` read the live array length while iterating, so a callback that appends to the source array affects the iteration; `sort_by` and `flat_map` never change the original array.
+
+The Romanized Sanskrit names are `pratyek_parivartay`, `pratyek_chayana`, `sankalan`, `kramay_anusar`, `kashchit`, `sakala`, `anveshay` and `pratyek_vistara` (with IAST forms such as `pratyeka_parivartay`, `pratyeka_cayana`, `saṅkalana`, `kramay_anusāra`, `kaścit`, `anveṣay` and `pratyeka_vistāra`). The first four are ModernCoinage terms; `kashchit`, `sakala` and `anveshay` are ModernExtension uses of older words.
 
 ## Value vs. reference
 
-Reference values share storage: passing an array around (or binding it to another name) refers to the same array. Slicing, `sort` and `reverse` return independent arrays.
+Reference values share storage: passing an array around (or binding it to another name) refers to the same array. Slicing, `sort` and `reverse` return independent outer arrays. Nested arrays hold references to their inner arrays.
 
 ```ram
 cara xs = [1, 2]
@@ -98,11 +127,13 @@ push(xs, 3)
 likh_pankti(ys)   // [1, 2, 3] — same storage
 ```
 
+`==` and `!=` compare arrays structurally, element by element, so `[1, 2] == [1, 2]` is true and nested arrays compare all the way down; ordering comparisons are not defined for arrays.
+
 Structs are value types, so assigning a struct copies its fields. See [Structs](/documentation/structs).
 
-## Arrays of structs and enums
+## Arrays of structs, enums and tuples
 
-Arrays can hold structs and enum values:
+Arrays can hold structs, enums and tuples:
 
 ```ram
 rachana Point {
@@ -113,10 +144,13 @@ rachana Point {
 cara points = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
 ```
 
-For arrays of structs, whole-element replacement works, but `points[0].x = 5` is not supported yet. Read the element into a mutable binding, change it, and assign it back.
+For arrays of structs, whole-element replacement works, but `points[0].x = 5` is not supported yet. Read the element into a mutable binding, change it, and assign it back. Enum arrays support literals, indexing, assignment, `push`/`pop`, `for`, printing, `reverse`, function parameters and returns, struct fields and `contains`/`index_of`. Arrays of tuples support indexing, `push`/`pop`, `for`, `reverse`, `contains` and `index_of`.
 
-## Native limitations
+## Limitations
 
-Nested arrays such as `[[Int]]` work in the interpreter but are rejected by the native backend. Element-wise mutation of structs and enums inside arrays is not supported in either backend yet.
+- `sort` only handles `[Int]`, `[Float]` and `[Str]`; `sort_by` is a stable insertion sort on a copy, so it is quadratic rather than a fast general-purpose sort.
+- `map`, `filter`, `sort_by`, `any`, `all`, `find` and `flat_map` each take one array and one exact-arity callback, and `reduce` takes an initial value; the helpers are eager, with no lazy iterator protocol, zip, enumerate, chunks, grouping or binary search.
+- Element-wise mutation of structs and enums inside arrays is not supported (`arr[0].x = v` is rejected); read, change the copy, and assign it back.
+- No negative indexing, and slices need both bounds.
 
 See also: [Built-in Functions](/documentation/built-in-functions) for the full array helper list.

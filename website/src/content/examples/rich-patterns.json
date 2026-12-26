@@ -1,0 +1,13 @@
+{
+  "title": "Rich patterns",
+  "description": "Nested enum, tuple and struct patterns, or-pattern bindings, guards and parameter destructuring.",
+  "language": "english",
+  "category": "Types",
+  "order": 28,
+  "tags": [
+    "patterns",
+    "match",
+    "destructuring"
+  ],
+  "code": "// Nested patterns, or-pattern bindings, tuple/struct matching and parameter destructuring.\nenum Thing {\n    Nothing\n    Number(Int)\n    Pair(Int, Int)\n    Text(Str)\n}\n\nstruct Point {\n    x: Int,\n    y: Int,\n}\n\nstruct Box<T> {\n    value: T,\n}\n\nfn describe(t: Thing) -> Str {\n    return match t {\n        Pair(0, 0) => \"zero-pair\"\n        Pair(0, n) | Pair(n, 0) => \"axis:\" + to_str(n)\n        Pair(a, b) if a == b => \"same:\" + to_str(a)\n        Pair(a, b) => \"pair:\" + to_str(a + b)\n        Number(1 | 2 | 3) => \"small\"\n        Number(n) => \"number:\" + to_str(n)\n        Text(\"ok\" | \"yes\") => \"agree\"\n        Text(s) => \"word:\" + s\n        Nothing => \"empty\"\n    }\n}\n\nfn point_value(p: Point) -> Int {\n    return match p {\n        Point { x: 0, y } => y\n        Point { x, y: 0 } => x\n        Point { x, y } if x == y => x * 10\n        Point { x, y } => x + y\n    }\n}\n\nfn pair_sum((a, b): (Int, Int)) -> Int {\n    return a + b\n}\n\nfn box_value(Box { value }: Box<Int>) -> Int {\n    return value\n}\n\nprintln(describe(Thing.Pair(0, 0)), \" \", describe(Thing.Pair(0, 4)), \" \", describe(Thing.Pair(3, 3)), \" \", describe(Thing.Pair(2, 5)))\nprintln(describe(Thing.Number(2)), \" \", describe(Thing.Number(9)), \" \", describe(Thing.Text(\"yes\")), \" \", describe(Thing.Text(\"ram\")), \" \", describe(Thing.Nothing))\nprintln(point_value(Point { x: 0, y: 7 }), \" \", point_value(Point { x: 7, y: 0 }), \" \", point_value(Point { x: 4, y: 4 }), \" \", point_value(Point { x: 2, y: 5 }))\nprintln(pair_sum((3, 4)), \" \", box_value(Box<Int> { value: 12 }))\n"
+}

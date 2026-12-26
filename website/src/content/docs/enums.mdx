@@ -1,11 +1,11 @@
 ---
 title: Enums and Pattern Matching
-description: Sum types, payload variants, match expressions, guards and exhaustiveness.
+description: Sum types, rich nested patterns, guards, or-patterns, exhaustiveness and destructuring.
 section: Language
-order: 9
+order: 10
 ---
 
-Enums are sum types declared with `enum` or `varga`. A variant can be a unit variant or carry scalar payload fields.
+Enums are sum types declared with `enum` or `varga`. A variant can be a unit variant or carry any non-`Unit` payload, including scalar types, structs, arrays, tuples, other enums, generic instances, `Option`, `Result` and `Map`.
 
 ```ram
 varga akriti {
@@ -15,7 +15,13 @@ varga akriti {
 }
 ```
 
-Payload fields can be `Int`, `Float`, `Bool` or `Str`.
+```ram
+enum Shape {
+    Dot(Point)
+    Line([Int])
+    Pair((Int, Str))
+}
+```
 
 ## Building values
 
@@ -29,7 +35,7 @@ dhruva c = akriti.bindu
 
 ## Matching
 
-`match` / `milana` inspects an enum value. Each arm has a pattern, `=>`, and a result expression or block.
+`match` / `milana` inspects a value. Each arm has a pattern, `=>`, and a result expression or block.
 
 ```ram
 kriya kshetraphala(a: akriti) -> dashamsha {
@@ -42,63 +48,91 @@ kriya kshetraphala(a: akriti) -> dashamsha {
 }
 ```
 
-Patterns can be unqualified (`vritta(r)`) or qualified (`akriti.vritta(r)`).
-
-## Wildcards and literal patterns
-
-`_` is a wildcard. Inside a payload list, `_` ignores that field:
+Patterns can be unqualified (`vritta(r)`) or qualified (`akriti.vritta(r)`), and `_` is a wildcard. Patterns nest arbitrarily: an enum field can hold another enum pattern, a tuple, a struct pattern, a literal, a binding or another wildcard.
 
 ```ram
-ayata(w, _) => w
+match value {
+    Peti { mulya: Some(Point { x: 0, y }) } => y
+    yugma((n, "hi", (true, m))) => n + m
+    _ => 0
+}
 ```
 
-A payload field can also be a literal, such as a number, `"ok"`, `satya`, or a negative number. Literals and bindings can be mixed:
+## Matching beyond enums
+
+`match` can inspect tuples (`(a, b)`), structs (`Point { x: 0, y }`), `Option`/`Result`, enums and scalar values (`0`, `"ok"`, `true`). Struct patterns support field shorthand, renaming with `field: binding`, and nesting; Generic struct patterns can infer type arguments from the matched value.
 
 ```ram
-ayata(0, h) => h
-shabda("ok") => 1
+match point {
+    Point { x: 0, y } => y
+    Point { x, y: 0 } => x
+    Point { x, y } if x == y => x * 10
+    Point { x, y } => x + y
+}
 ```
 
-A literal must match the variant field's type.
+## Literals, guards and or-patterns
 
-## Guards
+Payload fields can be literals such as numbers, strings, `true`/`false` or negative numbers. A literal must match the field's type.
 
-Add `if` after a pattern to make an arm conditional. Guards can use the pattern's bindings and must evaluate to a `Bool`.
+Add `if` after a pattern to make an arm conditional. Guards can use the pattern's bindings and must evaluate to `Bool`. Arms are checked in order; if a guard fails, matching falls through to later arms.
 
 ```ram
-chinha(n) yadi n > 0 => "positive"
+chinha(n) if n > 0 => "positive"
 ```
 
-Arms are checked in order. The first arm whose pattern matches and whose guard is true wins; if a guard fails, matching falls through to later arms.
-
-## Or-patterns
-
-List alternatives with `|`:
+List alternatives with `|`. Or-pattern alternatives may bind names, but every alternative must bind the same names with the same types; `_` cannot be mixed with `|`.
 
 ```ram
-rakta | harita => "warm"
+Pair(0, n) | Pair(n, 0) => "axis:" + to_str(n)
+Number(1 | 2 | 3) => "small"
+Text("ok") | Text("yes") => "agree"
 ```
-
-Or-pattern alternatives cannot bind names yet, so use `_` for their payload fields. `_` cannot be mixed with `|`.
 
 ## Exhaustiveness and unreachable arms
 
-RAM statically checks that `match` covers every variant, either by listing them all or by ending with `_`.
+RAM statically checks that `match` covers the input:
 
-- Guarded arms and patterns with literal payloads do not count toward coverage, because a guard can fail and a literal only matches one value. Add a binding or `_` arm for that variant.
+- Enum matches must cover every variant, either by listing them all or by ending with `_`.
+- Tuple and struct matches must cover all combinations; fall back with `_` where a component's domain is open-ended.
+- `Bool` is finite, so `true` and `false` together are exhaustive.
+- `Int`, `Float` and `Str` matches need a binding or `_` fallback, so `0 | 1` alone is rejected as non-exhaustive.
+- Guarded arms do not count toward coverage because a guard can fail.
 - Duplicate variants, arms after an unguarded `_`, and duplicated or already-covered or-pattern alternatives are rejected as unreachable.
-- Pattern bindings are immutable and local to their arm.
-- All arms must have the same result type.
+- Pattern bindings are immutable and local to their arm; all arms must have the same result type.
 
-## Equality
+Exhaustiveness and unreachable arms are checked statically whenever the scrutinee's type is known (all native programs, and interpreter matches whose type can be inferred). If the interpreter cannot infer an untyped parameter's type, the same check runs when the match is reached; the generated runtime fallback for an unmatched value is still `no match arm matched`.
 
-Two values of the same enum type can be compared with `==` and `!=`. The variant and all payload fields must match. Ordering comparisons are not defined for enums.
+## Equality and printing
+
+Two values of the same enum type can be compared with `==` and `!=`. The variant and all payload fields must match, including nested arrays, structs and other enums. Ordering comparisons are not defined for enums.
 
 ```ram
 yadi a == akriti.vritta(2.5) {
     likh_pankti("same circle")
 }
 ```
+
+Enum values print with their type and variant, for example `akriti.vritta(2.5)`; for generic enums the base name is printed, such as `Maybe.Just(5)`.
+
+## Generic and recursive enums
+
+Enums can declare type parameters and be recursive because payloads are heap-boxed:
+
+```ram
+enum List<T> {
+    Cons(T, List<T>)
+    Nil
+}
+
+let xs: List<Int> = List.Cons(1, List.Cons(2, List.Nil))
+```
+
+See [Generics](/documentation/generics) for explicit type arguments and inference.
+
+## Built-in enums
+
+`Option<T>` and `Result<T, E>` are reserved built-in enum types with `Some`/`None` and `Ok`/`Err` variants, plus `?` propagation. See [Error Handling](/documentation/error-handling).
 
 ## Enum arrays
 
@@ -112,15 +146,19 @@ prati s madhye xs {
 }
 ```
 
-Enum arrays support literals, indexing, assignment, `push`/`pop`, `for`, printing, `reverse`, function parameters and returns, struct fields, and `contains`/`index_of`. `sort` does not accept enum arrays.
+Enum arrays support literals, indexing, assignment, `push`/`pop`, `for`, printing, `reverse`, function parameters and returns, struct fields, and `contains`/`index_of`. `sort` does not accept enum arrays; use `sort_by`.
 
 ## Limitations
 
-- Payloads are scalars only — no struct, array or enum payloads yet.
-- `match` only inspects enums; there is no general destructuring.
-- There is no built-in `Option` or `Result` type yet.
+- Arrays, maps, strings as a whole and ranges do not have destructuring patterns (bind them and use normal expressions/literals), and there is no `name @ pattern` syntax.
+- Struct pattern type arguments are accepted syntactically without checking mismatched generic arguments in the pattern itself.
+- Lambdas and `for` loop variables take plain names; destructuring works in `match`, `let` and named-function parameters.
+- `Int`, `Float` and `Str` matches need a binding or `_` fallback, so `0 | 1` alone is rejected as non-exhaustive; guarded arms never count toward coverage.
+- Enum equality (`==`/`!=`) only compares two values of the same enum type; there is no ordering comparison.
 
 ## Next
 
+- [Option and Result](/documentation/error-handling)
+- [Generics](/documentation/generics)
+- [Traits](/documentation/traits)
 - [Modules and Imports](/documentation/modules-and-imports)
-- [Built-in Functions](/documentation/built-in-functions)

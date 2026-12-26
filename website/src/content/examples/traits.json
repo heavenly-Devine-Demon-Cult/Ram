@@ -1,0 +1,13 @@
+{
+  "title": "Traits",
+  "description": "Traits, impl blocks, generic bounds and static dispatch.",
+  "language": "english",
+  "category": "Types",
+  "order": 24,
+  "tags": [
+    "traits",
+    "generics",
+    "dispatch"
+  ],
+  "code": "// Traits, generic bounds and static dispatch (English style).\n\ntrait Show {\n    fn show(self) -> Str\n}\n\ntrait Area {\n    fn area(self) -> Float\n}\n\nstruct Point {\n    x: Int,\n    y: Int,\n}\n\nstruct Circle {\n    r: Float,\n}\n\nstruct Box<T> {\n    value: T,\n}\n\nimpl Show for Point {\n    fn show(self) -> Str {\n        return \"Point(\" + to_str(self.x) + \", \" + to_str(self.y) + \")\"\n    }\n}\n\nimpl Area for Point {\n    fn area(self) -> Float {\n        return 0.0\n    }\n}\n\nimpl Show for Circle {\n    fn show(self) -> Str {\n        return \"Circle(\" + to_str(self.r) + \")\"\n    }\n}\n\nimpl Area for Circle {\n    fn area(self) -> Float {\n        return 3.14 * self.r * self.r\n    }\n}\n\nimpl<T: Show> Show for Box<T> {\n    fn show(self) -> Str {\n        return \"Box(\" + self.value.show() + \")\"\n    }\n}\n\nfn describe<T: Show>(item: T) -> Str {\n    return item.show()\n}\n\nfn report<T: Show + Area>(item: T) -> Str {\n    return item.show() + \" area=\" + to_str(item.area())\n}\n\nlet point = Point { x: 3, y: 4 }\nlet circle = Circle { r: 2.5 }\nlet box = Box<Point> { value: Point { x: 1, y: 2 } }\n\nprintln(describe(point))\nprintln(report(circle))\nprintln(describe(box))\nprintln(Show.show(point))\n"
+}

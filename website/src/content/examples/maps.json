@@ -1,0 +1,13 @@
+{
+  "title": "Maps",
+  "description": "String-keyed Map collections with Option lookups and key iteration.",
+  "language": "sanskrit",
+  "category": "Collections",
+  "order": 19,
+  "tags": [
+    "maps",
+    "option",
+    "collections"
+  ],
+  "code": "// Map<vakya> / Map<value>: string-keyed maps, Option results and key iteration.\nrachana bindu {\n    x: purnanka\n    y: purnanka\n}\n\nkriya paao(m: Map<purnanka>, k: vakya) -> purnanka {\n    phala milana kosh_praap(m, k) {\n        Option.Some(v) => v,\n        Option.None => -1,\n    }\n}\n\nkriya kul<V>(m: Map<V>) -> purnanka {\n    phala maap(m)\n}\n\ncara ank: Map<purnanka> = Map<purnanka>()\nkosh_nikshepay(ank, \"ram\", 10)\nkosh_nikshepay(ank, \"sita\", 20)\nkosh_nikshepay(ank, \"ram\", 15)\nlikh_pankti(maap(ank))\nlikh_pankti(ank)\nlikh_pankti(kosh_asti(ank, \"sita\"))\nlikh_pankti(kosh_kunjikah(ank))\nlikh_pankti(kosh_mulya(ank))\nlikh_pankti(paao(ank, \"ram\"))\nlikh_pankti(paao(ank, \"hanuman\"))\nlikh_pankti(kul(ank))\n\nmilana kosh_apanay(ank, \"sita\") {\n    Option.Some(v) => likh_pankti(v),\n    Option.None => likh_pankti(\"nahi\"),\n}\n\nlikh_pankti(kosh_asti(ank, \"sita\"))\nprati k madhye ank {\n    likh_pankti(k)\n}\n\nkosh_rikt(ank)\nlikh_pankti(maap(ank))\nlikh_pankti(ank)\n\ndhruva p = bindu { x: 3, y: 4 }\ncara sabda: Map<bindu> = Map<bindu>()\nkosh_nikshepay(sabda, \"p\", p)\nlikh_pankti(sabda)\nlikh_pankti(kosh_praap(sabda, \"p\"))\n"
+}

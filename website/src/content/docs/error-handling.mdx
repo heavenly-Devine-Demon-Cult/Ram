@@ -1,11 +1,51 @@
 ---
 title: Error Handling
-description: Compile-time checks, runtime failures and how RAM reports errors today.
+description: Option, Result, ? propagation, compile-time checks and runtime failures.
 section: Reference
-order: 13
+order: 17
 ---
 
-RAM is strict about types and binding rules, but it does not have a `Result` or `Option` type yet. Understanding which failures are caught early and which stop the program is important.
+RAM has built-in `Option<T>` and `Result<T, E>` enums for recoverable failures, while type errors and invalid operations are caught statically or stop the program with a runtime error.
+
+## Option and Result
+
+`Option<T>` and `Result<T, E>` are reserved built-in enum types. Construct them as `Option.Some(1)`, `Option.None`, `Result.Ok(42)` or `Result.Err("bad")`. Matching works like any other enum:
+
+```ram
+fn divide(a: Int, b: Int) -> Result<Int, Str> {
+    if b == 0 {
+        return Result<Int, Str>.Err("division by zero")
+    }
+    return Result<Int, Str>.Ok(a / b)
+}
+
+match divide(10, 0) {
+    Result.Ok(v) => println("result: ", v),
+    Result.Err(e) => println("error: ", e)
+}
+```
+
+When the type cannot be inferred from the surrounding annotation, assignment, return type or function parameter, give the constructor explicit type arguments, for example `Option<Int>.None`, `Option<Str>.Some("hi")`, `Result<Int, Str>.Ok(1)` or `Result<Int, Str>.Err("bad")`.
+
+The names `Option`, `Result`, `Some`, `None`, `Ok` and `Err` are fixed English names, not Sanskrit keywords.
+
+## The ? operator
+
+The `?` operator is allowed inside a function returning `Option` or `Result`; its operand must have exactly the same concrete type as the function's return type. `Some(x)` and `Ok(x)` unwrap to `x`, while `None` and `Err(e)` return that value from the function immediately.
+
+```ram
+fn times_five(r: Result<Int, Str>) -> Result<Int, Str> {
+    let v = r?
+    return Result<Int, Str>.Ok(v * 5)
+}
+
+fn plus_ten(x: Int) -> Option<Int> {
+    let v = find(x)?
+    return Option.Some(v + 10)
+}
+```
+
+There is no automatic error conversion between different error types, and `?` is rejected in functions returning anything else. `Option` and `Result` values support printing, `==`/`!=`, arrays, struct fields, tuple elements, enum payloads and `Map` values.
 
 ## Compile-time errors
 
@@ -15,9 +55,12 @@ Both backends reject programs before running them for:
 - Assigning to an immutable binding.
 - Undeclared names and wrong argument counts.
 - Missing return values and wrong return types.
-- Non-exhaustive `match` and unreachable arms (when the enum type is known).
+- Nested `match` patterns, exhaustiveness and unreachable arms (when the scrutinee type is known), including `Bool` coverage.
 - Missing types on function parameters in native builds.
 - Empty array literals without a type annotation.
+- Missing or mismatched required trait methods, duplicate impls and unsatisfied generic trait bounds.
+- Or-pattern alternatives that bind different names or types.
+- Invalid `?` usage or a `?` operand whose type differs from the enclosing return type.
 
 ```sh
 ./target/release/ram check program.ram
@@ -32,15 +75,16 @@ Some failures can only be detected while running:
 - Out-of-bounds array or string indexing.
 - `pop` on an empty array.
 - Failed `to_int` / `to_float` conversions.
+- Negative or out-of-range `codepoint` indices, and invalid `from_codepoint` values (surrogates or values outside `0..=0x10FFFF`).
 - Missing or unreadable files, invalid UTF-8.
 - Division by zero (native).
 - A `match` that reaches no arm when the interpreter could not statically prove exhaustiveness.
 
-A runtime error prints a message and stops the program with a non-zero exit status. There is currently no way to catch it.
+A runtime error prints a message and stops the program with a non-zero exit status. There are no exceptions and no way to catch a runtime error.
 
 ## Validating input
 
-For user input and parsed numbers, check first:
+For user input and parsed numbers, either check first with `is_int` / `is_float`, or parse directly into an `Option` with `try_to_int` / `try_to_float`:
 
 ```ram
 dhruva raw = read_line()
@@ -50,9 +94,14 @@ yadi is_int(raw) {
 } else {
     likh_pankti("not an integer: ", raw)
 }
+
+milana try_to_int(raw) {
+    Some(n) => likh_pankti("parsed: ", n)
+    None => likh_pankti("not a number: ", raw)
+}
 ```
 
-`is_int` and `is_float` follow the same parsing rules as `to_int` and `to_float`, so a successful check means the conversion will succeed.
+`try_to_int` and `try_to_float` return `Option<Int>` / `Option<Float>` (`None` on failure), so they work with `match` or `?` in a function returning `Option`. `is_int`, `is_float`, `try_to_int` and `try_to_float` follow the same parsing rules as `to_int` and `to_float`, so a successful check means the conversion will succeed.
 
 ## Exit codes
 
@@ -65,9 +114,12 @@ yadi len(args()) == 0 {
 }
 ```
 
-## What is planned
+## Limitations
 
-An `Option` / `Result`-style error type built on enums is on the roadmap, along with the larger memory-management and standard-library work. Until then, keep failures close to the edges of your program and validate external input.
+- No exceptions, automatic error conversion or `From`-style trait.
+- `?` only works when the operand's concrete type exactly matches the enclosing function's return type.
+- Bad files, non-fallible `to_int`/`to_float` conversions, invalid code point operations and other builtin failures still stop the program with a runtime error; `try_to_int`/`try_to_float` are the fallible parse helpers.
+- `Option`/`Result` constructor names and variants are English-only; there are no Sanskrit aliases for them yet.
 
 ## Next
 

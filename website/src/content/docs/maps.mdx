@@ -1,0 +1,78 @@
+---
+title: Maps
+description: String-keyed Map collections, mutation, iteration and structural equality.
+section: Language
+order: 11
+---
+
+`Map<V>` is a built-in string-keyed dictionary with values of type `V` (keys are always `Str`). Create one with an explicit value type, or let the type come from an annotation:
+
+```ram
+let mut scores: Map<Int> = Map<Int>()
+map_set(scores, "ram", 10)
+map_set(scores, "sita", 20)
+println(map_get(scores, "ram"))   // Option.Some(10)
+println(map_has(scores, "ram"))   // true
+println(map_keys(scores))         // [ram, sita]
+println(map_values(scores))       // [10, 20]
+println(len(scores))              // 2
+for k in scores { println(k) }    // keys in insertion order
+```
+
+`Map()` with no type argument works when an annotation or surrounding expected type supplies `V`, as in `let mut m: Map<Int> = Map()`. `Map<Unit>` is rejected.
+
+## Builtins
+
+| English | Sanskrit | Notes |
+|---|---|---|
+| `map_set` | `kosh_nikshepay` | insert or replace a key in a mutable `Map` |
+| `map_get` | `kosh_praap` | look up a key, returning `Option<V>` |
+| `map_has` | `kosh_asti` | whether a key is present |
+| `map_remove` | `kosh_apanay` | remove a key, returning `Option<V>` |
+| `map_keys` | `kosh_kunjikah` | all keys as `[Str]` in insertion order |
+| `map_values` | `kosh_mulya` | all values as `[V]` in insertion order |
+| `map_clear` | `kosh_rikt` | remove every entry |
+
+Re-setting an existing key keeps its position and replaces its value. `map_remove` shifts the remaining entries so insertion order stays stable. The Romanized Sanskrit names are ModernCoinage terms (`kosa` storehouse + `niksip` deposit, and so on); IAST forms such as `kośa_prāp` are accepted too.
+
+## Mutability and reference semantics
+
+`map_set`, `map_remove` and `map_clear` mutate the map and require their first argument to be a mutable Map variable (`let mut`/`cara`); `map_get`, `map_has`, `map_keys` and `map_values` only read.
+
+Maps are reference values: assigning a map or passing it to a function shares the same entries, so a mutation through one handle is visible through the other.
+
+```ram
+let mut m: Map<Int> = Map()
+map_set(m, "a", 1)
+let alias = m
+map_set(m, "b", 2)
+println(len(alias))   // 2
+```
+
+## Equality, fields and iteration
+
+Equality (`==`/`!=`) compares maps structurally and ignores insertion order, including when values are structs, enums, arrays or nested maps.
+
+Maps can be struct fields, enum payloads, tuple elements, array elements and generic type arguments:
+
+```ram
+fn count<V>(m: Map<V>) -> Int {
+    return len(m)
+}
+```
+
+`for k in map` yields keys in insertion order. Do not rely on modifying a map while iterating over it.
+
+## Limitations
+
+- Keys must be `Str`; there are no integer/struct keys, custom hash/equality or ordering comparison.
+- Lookup is linear in the number of entries, so very large maps are slower than a hash table would be.
+- Mutating operations require a mutable variable holding the map; an indexed map expression or struct field cannot be passed directly, and there is no index syntax like `m[k] = v`.
+- There is no iteration over key/value pairs yet (iterate keys and use `map_get`).
+- `Map<Unit>` is rejected.
+
+## Next
+
+- [Built-in Functions](/documentation/built-in-functions)
+- [Option and Result](/documentation/error-handling)
+- [Generics](/documentation/generics)

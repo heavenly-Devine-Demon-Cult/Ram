@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Common build and runtime problems and how to resolve them.
 section: Toolchain
-order: 17
+order: 21
 ---
 
 ## `ram build` cannot find a C compiler
@@ -19,11 +19,11 @@ The binary lives at `target/release/ram` after `cargo build --release`. Either c
 
 ## Type errors in the native build that the interpreter accepted
 
-Native builds require every function parameter to have a type annotation, and reject nested arrays such as `[[Int]]`. Run `ram check file.ram` to see the static errors before building.
+Native builds require every function parameter to have a type annotation. Run `ram check file.ram` to see the static errors before building.
 
 ## `match` is not exhaustive
 
-Every variant of the enum must be covered. Remember that guarded arms and literal payload patterns do not count toward coverage. Add a binding or wildcard arm for the remaining variants.
+Match checks cover enums, tuples, structs, `Bool` and scalar values. Enum variants must be covered; tuple and struct matches need all combinations; `Bool` is covered by `true` and `false` together; `Int`, `Float` and `Str` matches need a binding or `_` fallback. Guarded arms do not count toward coverage; `Int`, `Float` and `Str` matches need a binding or `_` fallback, so `0 | 1` alone is rejected as non-exhaustive. Or-pattern alternatives must bind the same names with the same types.
 
 ## `match` arm types differ
 
@@ -31,7 +31,23 @@ All arms of a `match` expression must have the same result type. If one arm retu
 
 ## Cannot assign to a binding
 
-Bindings are immutable by default. Use `cara` / `let mut` for values you intend to change. Function parameters and pattern bindings are immutable too.
+Bindings are immutable by default. Use `cara` / `let mut` for values you intend to change. Function parameters and pattern bindings are immutable too. Closures capture bindings by immutable snapshot, so assigning to a captured variable is rejected.
+
+## Trait or generic bound errors
+
+Every impl must provide every required trait method (one without a default body) with matching parameter and return types; default methods may be inherited or overridden, and duplicate impls of the same trait for the same type are rejected. Calling a generic function with a type that does not implement every required bound is rejected before running or building. Default bodies are checked when expanded for a concrete receiver, so an unused broken default body may go unnoticed until that method is used. If two traits declare the same method name, use `Trait.method(value, ...)` to choose.
+
+## Pattern errors
+
+Patterns can nest enum payloads, tuples, structs, literals, bindings, wildcards and or-patterns. Arrays, maps, strings as a whole and ranges do not have destructuring patterns, there is no `name @ pattern` syntax, and lambda parameters or `for` loop variables cannot destructure. Named-function parameters can destructure tuples and structs.
+
+## Generic constructor type cannot be inferred
+
+A bare generic constructor such as `let x = Box { value: 1 }` is rejected. Write explicit type arguments (`Box<Int> { value: 1 }`, `Option<Int>.None`) or add a type annotation so the expected type supplies them.
+
+## `?` is rejected
+
+The `?` operator is only allowed inside a function returning `Option` or `Result`, and its operand must have exactly the same concrete type as the function's return type. There is no automatic error conversion between different error types.
 
 ## Array index out of bounds
 
@@ -39,7 +55,19 @@ Indices are zero-based and checked at runtime. Use `len(xs)` / `maap(xs)` and ve
 
 ## `to_int` or `to_float` fails at runtime
 
-Guard conversions with `is_int` / `is_float` first. Surrounding whitespace is allowed, but empty strings, partial numbers and non-numeric text fail.
+Guard conversions with `is_int` / `is_float` first, or use `try_to_int` / `try_to_float` to get an `Option` instead of a runtime error. Surrounding whitespace is allowed, but empty strings, partial numbers and non-numeric text fail.
+
+## `codepoint` or `from_codepoint` fails at runtime
+
+`codepoint(s, i)` indexes by Unicode code point, so negative indices and indices at or past the string length are runtime errors. `from_codepoint(code)` rejects surrogates (`0xD800..=0xDFFF`), negative values and values above `0x10FFFF`. Note that `from_codepoint(0)` creates a NUL byte that native C output helpers may truncate; use printable code points for round-tripping text.
+
+## `ram doc` fails or omits declarations
+
+`ram doc` loads and statically checks the file first, so parse or type errors must be fixed before docs are generated. It documents only the file's own root declarations; imported module declarations are intentionally omitted. See [Tooling and Editor Support](/documentation/tooling).
+
+## VS Code does not highlight `.ram` files
+
+The extension is bundled in the repository at `editors/vscode`, not published to a marketplace yet. Copy or symlink that folder into your editor's extensions directory (for example `~/.vscode/extensions/ram-language`), reload the window, and check that `.ram` files use the `ram` language mode. It provides syntax highlighting only, not diagnostics or completion; use `ram check` for feedback.
 
 ## Unexpected empty file or extra blank line
 
@@ -55,7 +83,11 @@ RAM rejects empty structs, `Unit` fields and recursive by-value structs. `arr[0]
 
 ## Import errors
 
-Import paths are relative to the importing file. Cycles are reported with the file chain. There are no selective imports or aliases yet.
+Import paths are relative to the importing file. Cycles are reported with the file chain. Named imports with `as` require `pub`/`prakasha` on exported items; use `use`/`upayoga` for selective imports. `use` paths are limited to one dot (`use module.item`).
+
+## Native memory usage grows unexpectedly
+
+The native GC is conservative and runs when allocation crosses a threshold (8 MiB by default). Set `RAM_GC_LOG=1` to see collection statistics or lower the threshold with `RAM_GC_THRESHOLD=<bytes>` while debugging. Stale stack roots can delay reclamation slightly, but unreachable objects are eventually freed.
 
 ## Tests fail because no C compiler is available
 

@@ -2,7 +2,7 @@
 title: Interpreter
 description: How ram run works, what it shares with the native backend, and where it differs.
 section: Toolchain
-order: 14
+order: 19
 ---
 
 The tree-walking interpreter is the fastest way to run a RAM program. It needs no C compiler.
@@ -19,12 +19,12 @@ Arguments after the file name are passed to the program and appear in `args()` /
 
 ## What it does
 
-1. Loads the file and resolves `import` / `agama` declarations.
+1. Loads the file and resolves imports, visibility, aliases and module initialization order.
 2. Lexes Unicode source and resolves keywords in English, Romanized Sanskrit, IAST and Devanagari.
 3. Parses into a language-neutral AST.
 4. Statically checks the things it can, then walks the AST to execute.
 
-The interpreter and the native backend enforce the same type, mutability and return rules.
+The interpreter and the native backend enforce the same type, mutability and return rules, including generic specialization, trait bounds, impl checks and closure capture rules. Memory is managed with Rust reference counting.
 
 ## Performance
 
@@ -40,6 +40,7 @@ The interpreter is slightly more permissive and slightly different in a few corn
 - Number parsing trims Unicode whitespace in the interpreter and ASCII whitespace in native C.
 - `Float` printing uses Rust formatting in the interpreter versus `%.15g` in C, so long values may differ in the last digits.
 - Non-UTF-8 environment values error in the interpreter; native returns raw bytes.
+- Memory management uses Rust reference counting in the interpreter versus a conservative mark-sweep collector in native builds.
 
 Most programs never notice these differences, and the test suite compares native output against the interpreter for every example.
 
@@ -47,6 +48,7 @@ Most programs never notice these differences, and the test suite compares native
 
 ```sh
 ./target/release/ram check program.ram    # parse and static check
+./target/release/ram doc program.ram      # print Markdown API docs
 ./target/release/ram emit-c program.ram   # print generated C
 ./target/release/ram build program.ram    # compile natively
 ```

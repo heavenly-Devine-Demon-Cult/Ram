@@ -1,0 +1,48 @@
+---
+title: Tooling and Editor Support
+description: Generate Markdown API docs with ram doc and highlight .ram files with the bundled VS Code/VSCodium extension.
+section: Toolchain
+order: 22
+---
+
+RAM ships a small set of developer tools alongside the interpreter and native backend: the `ram doc` documentation command and a dependency-free syntax-highlighting extension for VS Code/VSCodium.
+
+## Markdown API docs with `ram doc`
+
+`ram doc <file.ram>` parses, loads and statically checks a program, then prints Markdown API documentation to stdout for the file's own root declarations:
+
+- Functions with their resolved signatures, type parameters and bounds; `pub`/`prakasha` functions are marked public.
+- Structs with their type parameters and fields.
+- Enums with their type parameters and variants.
+- Traits with their methods, marking methods that have default bodies.
+- Impl blocks and the methods they provide.
+
+Declarations from imported modules are left out. Because the program is loaded and checked first, `ram doc` fails on invalid programs in the same way `ram check` does.
+
+```sh
+./target/release/ram doc examples/traits_default.ram
+```
+
+The output starts with a `# RAM API: <file>` heading and sections such as `## Functions`, `## Structs`, `## Enums`, `## Traits` and `## Implementations`. The generator currently produces Markdown for the terminal or for saving to a file; it does not build a full static site or a language server index yet.
+
+## VS Code / VSCodium extension
+
+`editors/vscode` is a small, dependency-free language extension included in the repository. It:
+
+- Associates `.ram` files with the `ram` language id and adds an icon.
+- Provides language configuration for comments, brackets and auto-closing pairs.
+- Ships a TextMate grammar covering English, Romanized Sanskrit, IAST and Devanagari keywords, types and builtins.
+
+To try it locally, copy or symlink `editors/vscode` into your editor's extensions directory (for example `~/.vscode/extensions/ram-language`) and reload the window. See `editors/README.md` in the repository for details.
+
+The extension is a highlighting aid, not a language server. It does not provide diagnostics, completion or go-to-definition; run `ram check`, `ram run` or `ram build` for compiler feedback. Marketplace packaging is a future step.
+
+## What is not available yet
+
+There is no REPL, code formatter, language server or package manager yet. Those remain on the [roadmap](/ecosystem#roadmap).
+
+## Next
+
+- [Interpreter](/documentation/interpreter)
+- [Native Compilation](/documentation/native-compilation)
+- [Troubleshooting](/documentation/troubleshooting)

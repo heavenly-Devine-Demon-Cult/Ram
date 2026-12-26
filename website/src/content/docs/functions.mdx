@@ -1,6 +1,6 @@
 ---
 title: Functions
-description: Declaring and calling functions, recursion, parameters and returns.
+description: Declaring functions, first-class function values, closures and generic functions.
 section: Language
 order: 6
 ---
@@ -51,50 +51,116 @@ kriya classify(n: Int) -> Str {
 }
 ```
 
-## Recursion
+## Recursion and top-level definitions
 
-RAM supports recursion. There is no tail-call optimisation, so deep recursion uses stack space.
+RAM supports recursion. There is no tail-call optimisation, so deep recursion uses stack space. Top-level functions can be called before they appear in the file.
 
 ```ram
+likh_pankti(fact(6))
+
 fn fact(n: Int) -> Int {
     if n <= 1 { return 1; }
     return n * fact(n - 1);
 }
 ```
 
-## Top-level definitions
+## Parameter destructuring
 
-Top-level functions can be called before they appear in the file. Forward references between functions are resolved across the whole program.
+Named function parameters can destructure tuples and structs, including nested patterns and generic struct patterns:
 
 ```ram
-likh_pankti(double(21))
+fn pair_sum((a, b): (Int, Int)) -> Int {
+    return a + b
+}
 
-kriya double(x: purnanka) -> purnanka {
-    x * 2
+fn origin(Point { x, y }: Point) -> Bool {
+    return x == 0 && y == 0
+}
+
+fn box_value(Box { value }: Box<Int>) -> Int {
+    return value
 }
 ```
 
-## Multiple outputs
+Pattern bindings in parameters are immutable. Lambda parameters and `for` loop variables still take plain names. See [Tuples and Destructuring](/documentation/tuples-and-destructuring).
 
-There are no tuples yet. Return a struct to return several values.
+## First-class functions
+
+A function type is written `fn(Int, Str) -> Bool` or `kriya(...) -> ...`; an omitted `-> T` means `-> Unit`. Named functions can be used as values, called through variables, fields, tuple indexes or array elements, passed to other functions and returned from them.
 
 ```ram
-rachana Pair {
-    first: purnanka
-    second: purnanka
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
 }
 
-kriya make_pair(a: purnanka, b: purnanka) -> Pair {
-    Pair { first: a, second: b }
+fn apply(f: fn(Int) -> Int, x: Int) -> Int {
+    return f(x);
 }
+
+let add_ref = add;
+println(add_ref(2, 3));                 // 5
+println(apply(fn(x: Int) -> Int { x * 2 }, 7)); // 14
 ```
 
-## Builtins
+Anonymous functions use `fn(...) { ... }` or `kriya(...) { ... }`. Parameter type annotations are required; omitting the return annotation means `Unit`, so spell out the return type for non-`Unit` lambdas.
 
-User-defined functions can shadow builtins. See [Built-in Functions](/documentation/built-in-functions) for the complete list.
+Function-valued struct fields work and are called with `job.f(4)`. Arrays of function values work too:
+
+```ram
+struct Job {
+    f: fn(Int) -> Int
+    name: Str
+}
+
+let job = Job { f: add_ref, name: "add" };
+println(job.f(4));
+```
+
+Function values print as `<fn>` and `==`/`!=` compare identity. Ordering and arithmetic on functions are rejected. Anonymous functions have no self-name, so use a named top-level function for recursion.
+
+## Closures
+
+Closures capture every visible local binding by value at the moment the closure is created, with the innermost binding winning. Captured bindings are immutable inside the closure, so assigning to a captured variable is rejected. Arrays and maps are reference values: if the original variable is mutated outside the closure after creation, the closure sees the updated contents, but it cannot call `push`/`map_set` on a captured binding itself. Struct and scalar captures are snapshots.
+
+Nested closures and functions returning closures work:
+
+```ram
+fn make_adder(amount: Int) -> fn(Int) -> Int {
+    fn(x: Int) -> Int { x + amount }
+}
+
+fn make_chain(a: Int) -> fn(Int) -> fn(Int) -> Int {
+    fn(b: Int) -> fn(Int) -> Int {
+        fn(c: Int) -> Int { a + b + c }
+    }
+}
+
+println(make_adder(5)(8));    // 13
+println(make_chain(1)(2)(3)); // 6
+```
+
+## Generic functions
+
+A function can declare type parameters: `fn first<T>(xs: [T]) -> Option<T>` or `fn pick<A, B>(a: A, b: B) -> A`. Calls infer type arguments from the typed arguments, and explicit type arguments are accepted too: `pick<Int, Str>(1, "a")`.
+
+Every parameter of a generic function needs a type annotation, and every declared type parameter must be inferred from a parameter type or supplied explicitly. Generic code can take and return function types, for example `fn twice<T>(x: T, f: fn(T) -> T) -> T`.
+
+Bare generic functions are not values because they need concrete type arguments; wrap one in a lambda or call it explicitly instead.
+
+## Higher-order array helpers
+
+The eager built-in helpers `map`, `filter`, `reduce`, `sort_by`, `any`, `all`, `find` and `flat_map` take function values. See [Arrays](/documentation/arrays) for examples and Sanskrit names.
 
 ## Limitations
 
-- No closures or function values yet.
-- No generics, traits or method syntax.
 - No overloading; a name has one definition.
+- Closures capture by immutable snapshot; there is no mutable capture, capture-by-reference binding, partial application, variadic function type or default argument.
+- Generic functions and impl blocks support trait bounds (`T: Show + Area`); see [Generics](/documentation/generics) and [Traits](/documentation/traits).
+- Anonymous functions need parameter annotations and, for non-`Unit` results, a return annotation; lambda parameters and `for` loop variables take plain names.
+- The interpreter lets function parameters omit types; the native backend requires them.
+
+## Next
+
+- [Generics](/documentation/generics) — generic functions, structs and enums.
+- [Traits](/documentation/traits) — method interfaces, impl blocks and bounds.
+- [Built-in Functions](/documentation/built-in-functions) — the complete builtin list.

@@ -54,7 +54,7 @@ const steps = [
   },
   {
     title: 'Fork, clone and build',
-    detail: 'Run cargo build --release, then cargo test. Native test cases build every example with clang/gcc and compare it against the interpreter.',
+    detail: 'Run cargo build --release, then cargo test. End-to-end tests are split by feature under tests/cli/ and compare native builds against the interpreter.',
   },
   {
     title: 'Make the change and verify both backends',
@@ -171,8 +171,9 @@ const helpAreas = [
         <div class="mt-6 border-t border-border pt-5">
           <h3 class="text-sm font-semibold text-text">Roadmap</h3>
           <p class="mt-1.5 text-[13px] leading-relaxed text-text-muted">
-            Memory management, Option/Result error handling, closures, generics, standard library
-            growth, terminal/GUI layers and tooling.
+            Deeper traits such as associated types and dynamic dispatch, lazy iterators and
+            standard library growth, nested modules, memory-control features, terminal/GUI
+            layers, and tooling such as a REPL, formatter, language server and performance work.
           </p>
           <a
             href={withBase('/ecosystem#roadmap')}

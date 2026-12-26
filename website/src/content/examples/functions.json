@@ -1,0 +1,12 @@
+{
+  "title": "Functions and closures",
+  "description": "First-class functions, closures, function types and function-valued fields.",
+  "language": "english",
+  "category": "Functions",
+  "order": 22,
+  "tags": [
+    "functions",
+    "closures"
+  ],
+  "code": "// First-class functions, closures and generic interoperation (English style).\n\nfn add(a: Int, b: Int) -> Int {\n    return a + b;\n}\n\nfn apply(f: fn(Int) -> Int, x: Int) -> Int {\n    return f(x);\n}\n\nfn make_adder(amount: Int) -> fn(Int) -> Int {\n    fn(x: Int) -> Int { x + amount }\n}\n\nfn make_chain(a: Int) -> fn(Int) -> fn(Int) -> Int {\n    fn(b: Int) -> fn(Int) -> Int {\n        fn(c: Int) -> Int { a + b + c }\n    }\n}\n\nstruct Job {\n    f: fn(Int) -> Int\n    name: Str\n}\n\nfn twice<T>(x: T, f: fn(T) -> T) -> T {\n    return f(f(x));\n}\n\nlet add_ref = add;\nprintln(add_ref(2, 3));\n\nprintln(apply(fn(x: Int) -> Int { x * 2 }, 7));\n\nlet add_five = make_adder(5);\nprintln(add_five(8));\n\nprintln(make_chain(1)(2)(3));\n\nlet mut value = 10;\nlet captured = fn(x: Int) -> Int { x + value };\nvalue = 99;\nprintln(captured(1));\n\nlet job = Job { f: add_five, name: \"add\" };\nprintln(job.f(4));\n\nprintln(twice<Str>(\"ra\", fn(s: Str) -> Str { s + \"ma\" }));\n\nlet functions: [fn(Int) -> Int] = [add_five, fn(x: Int) -> Int { x * x }];\nprintln(functions[1](6));\n"
+}

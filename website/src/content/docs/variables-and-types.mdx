@@ -1,6 +1,6 @@
 ---
 title: Variables and Types
-description: Types, immutable bindings, mutability, operators and casts.
+description: Types, immutable bindings, mutability, operators and destructuring.
 section: Language
 order: 5
 ---
@@ -16,9 +16,14 @@ RAM is statically typed. Bindings are immutable by default, and mutability is ex
 | `Bool` | `tarka` | `true` / `false` (`satya` / `asatya`) |
 | `Str` | `vakya` | Immutable UTF-8 string |
 | `Unit` | `shunya` | The empty type |
-| `[T]` | `[T]` | Typed array of scalars, structs or enums |
-| `struct` | `rachana` | Named record with typed fields |
-| `enum` | `varga` | Sum type with payload variants |
+| `[T]` | `[T]` | Typed array, including nested arrays like `[[Int]]` |
+| `(A, B, ...)` | `(A, B, ...)` | Tuple, with `(T,)` for a one-element tuple |
+| `fn(A) -> R` | `kriya(A) -> R` | Function type |
+| `Map<V>` | `Map<V>` | String-keyed map with values of type `V` |
+| `Option<T>` / `Result<T, E>` | same | Built-in generic enums |
+| `struct` | `rachana` | Named record with typed fields, optionally generic |
+| `enum` | `varga` | Sum type with payload variants, optionally generic |
+| `trait` | `lakshana` | Named behavioural interface implemented with `impl` |
 
 Type annotations on bindings are optional and usually inferred. Empty array literals need an annotation:
 
@@ -50,6 +55,22 @@ cara total = 0
 total += 1
 ```
 
+## Destructuring
+
+`let` can bind several names at once from a tuple or struct. Struct patterns support shorthand and renaming, patterns can nest, and `_` ignores a position or field. All names in one pattern share the `let`/`let mut` mutability.
+
+```ram
+struct Point { x: Int, y: Int }
+
+let p = Point { x: 3, y: 4 }
+let Point { x, y } = p
+let (a, b) = (7, "ram")
+let (first, _, last) = (10, "skip", 30)
+let mut (p, q) = (1, 2)
+```
+
+The same tuple and struct patterns work in `match` arms and as patterns for named-function parameters. Lambda parameters and `for` loop variables are still plain names. See [Tuples and Destructuring](/documentation/tuples-and-destructuring) for details.
+
 ## Operators
 
 Arithmetic works on `Int` and `Float`. Mixing an `Int` and a `Float` automatically promotes the integer to a `Float`.
@@ -61,7 +82,7 @@ likh_pankti(7.0 / 2.0)        // 3.5
 likh_pankti(7 % 2)            // 1, integer remainder only
 ```
 
-Unary `-` negates numbers, `!` negates booleans. Comparison operators return `Bool`. `==` and `!=` also work on strings and enums. Structs do not support `==`.
+Unary `-` negates numbers, `!` negates booleans. Comparison operators return `Bool`. `==` and `!=` compare values structurally: strings, arrays (including nested arrays), tuples, structs, enums, maps (ignoring insertion order) and `Option`/`Result` values all work when both sides have the same type. Ordering comparisons are defined for numbers and strings, not for structs, enums, arrays, tuples or maps.
 
 Assignment operators: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
 
@@ -75,7 +96,7 @@ dhruva f = to_float("2.5")
 dhruva s = to_str(123)
 ```
 
-`is_int` and `is_float` check whether a string would convert successfully, so input can be validated before calling `to_int` or `to_float`.
+`is_int` and `is_float` check whether a string would convert successfully, so input can be validated before calling `to_int` or `to_float`. For a direct fallible conversion, `try_to_int` and `try_to_float` return `Option<Int>` / `Option<Float>` instead of stopping the program:
 
 ```ram
 yadi is_int(input) {
@@ -83,7 +104,15 @@ yadi is_int(input) {
 } else {
     likh_pankti("not a number")
 }
+
+let parsed = try_to_int(input)
+match parsed {
+    Some(n) => println("parsed: ", n)
+    None => println("not a number")
+}
 ```
+
+`codepoint` and `from_codepoint` convert between characters and Unicode code point numbers; see [Built-in Functions](/documentation/built-in-functions).
 
 Reads of an uninitialised or wrongly typed value are rejected statically by both backends.
 

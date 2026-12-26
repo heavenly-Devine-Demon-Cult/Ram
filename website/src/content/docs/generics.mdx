@@ -1,0 +1,95 @@
+---
+title: Generics
+description: Generic functions, generic structs and enums, explicit type arguments and specialization.
+section: Language
+order: 13
+---
+
+Generic declarations use type parameters in angle brackets. Both backends specialize each concrete generic function, struct and enum independently, so generic code has no runtime type-erasure layer.
+
+## Generic functions
+
+A function can declare type parameters:
+
+```ram
+fn first<T>(xs: [T]) -> Option<T> {
+    if len(xs) == 0 {
+        return Option.None
+    }
+    return Option.Some(xs[0])
+}
+
+fn pick<A, B>(a: A, b: B) -> A {
+    return a
+}
+```
+
+Calls infer type arguments from the typed arguments, and explicit type arguments are accepted too:
+
+```ram
+println(first([3, 5, 8]))
+println(pick<Int, Str>(1, "a"))
+```
+
+Every parameter of a generic function needs a type annotation, and every declared type parameter must be inferred from a parameter type or supplied explicitly. A type parameter that appears only in the return type must be supplied explicitly at the call site (`make<T>()`).
+
+Generic code can take and return function types, for example `fn twice<T>(x: T, f: fn(T) -> T) -> T`. Bare generic functions are not values because they need concrete type arguments; wrap one in a lambda or call it explicitly instead.
+
+## Generic structs and enums
+
+Structs and enums can declare type parameters:
+
+```ram
+struct Box<T> { value: T }
+struct Pair<A, B> { first: A, second: B }
+enum Maybe<T> { Just(T), Nothing }
+enum List<T> { Cons(T, List<T>), Nil }
+
+let b: Box<Int> = Box { value: 42 }
+let c = Box<Str> { value: "ram" }
+let maybe = Maybe<Int>.Just(7)
+let xs: List<Int> = List.Cons(1, List.Cons(2, List.Nil))
+```
+
+Type arguments can be nested freely: `Box<Box<Int>>`, `Map<Pair<Str, Int>>`, `Option<List<Int>>`, `(Box<Int>, Result<Str, Int>)`. They can also be used in generic function signatures and bodies.
+
+Generic struct literals and enum constructors take explicit type arguments (`Box<Int> { ... }`, `Maybe<Int>.Just(1)`, `List<Str>.Nil`), or infer them from the expected type supplied by an annotation, return type, parameter type or enclosing constructor. A bare constructor with no expected type, such as `let x = Box { value: 1 }`, is rejected; write the type arguments or add a type annotation.
+
+Generic struct destructuring can use explicit arguments (`let Box<Int> { value: v } = b`) or infer them from the value.
+
+## Recursive generics
+
+Recursive generic enums such as `List<T>` work because enum payloads are heap-boxed. Recursive by-value structs (generic or not) are rejected.
+
+```ram
+fn length<T>(xs: List<T>) -> Int {
+    return match xs {
+        List.Cons(_, t) => 1 + length<T>(t)
+        List.Nil => 0
+    };
+}
+```
+
+Generic equality, printing, arrays, maps, tuples, `Option`/`Result`, matching and exhaustiveness checking all use the concrete specialized type.
+
+## Modules
+
+Generic types can be exported from named modules with `pub`/`prakasha` and used across modules, including through aliases and `use`. See [Modules and Imports](/documentation/modules-and-imports).
+
+## Trait bounds and default methods
+
+Generic functions and impl blocks accept trait bounds such as `fn describe<T: Show>(item: T) -> Str` and `fn report<T: Show + Area>(item: T) -> Str`. Trait default methods are concretized for the receiver type and, for generic impls, for the impl's type arguments before running or building. See [Traits](/documentation/traits) for details.
+
+## Limitations
+
+- No associated types, higher-kinded types, variance annotations, existential/dynamic dispatch or return-type-only inference.
+- Generic struct literals and enum constructors need explicit type arguments or an expected type; field values alone are not used to infer a struct's type parameters.
+- Generic recursion is only possible through enums (not by-value structs).
+- Trait declarations must be top-level, and methods inside an impl block cannot be generic themselves.
+- Generic functions cannot be used as bare values.
+
+## Next
+
+- [Traits](/documentation/traits)
+- [Tuples and Destructuring](/documentation/tuples-and-destructuring)
+- [Enums and Pattern Matching](/documentation/enums)

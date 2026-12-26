@@ -1,0 +1,137 @@
+---
+title: Collections and Options
+description: Tuples, destructuring, Map collections and Option/Result error handling.
+order: 6
+level: advanced
+duration: 15 min
+---
+
+RAM's collections and error types cover most everyday data shaping without a standard library.
+
+## Tuples
+
+A tuple groups fixed values of any non-`Unit` type. Read elements with literal indexes:
+
+```ram
+fn pair(n: Int, s: Str) -> (Int, Str) {
+    return (n * 2, s + "!")
+}
+
+let p = pair(21, "ram")
+println(p.0, " ", p.1)   // 42 ram!
+println(p == (42, "ram!"))
+```
+
+A one-element tuple needs a trailing comma: `(42,)`.
+
+## Destructuring let
+
+Bind several names from a tuple or struct in one `let`:
+
+```ram
+struct Point { x: Int, y: Int }
+
+let Point { x, y } = Point { x: 3, y: 4 }
+let (a, b) = (7, "ram")
+let ((n1, n2), Point { x: bx, y: by }) = ((1, 2), Point { x: 5, y: 6 })
+let (first, _, last) = (10, "skip", 30)
+```
+
+Use `_` to ignore a field, and `field: binding` to rename a struct field. All names in one pattern share `let`/`let mut` mutability.
+
+## Maps
+
+`Map<V>` is a string-keyed dictionary with values of type `V`. Mutation needs a mutable variable:
+
+```ram
+let mut scores: Map<Int> = Map<Int>()
+map_set(scores, "ram", 10)
+map_set(scores, "sita", 20)
+println(map_get(scores, "ram"))   // Option.Some(10)
+println(map_has(scores, "ram"))   // true
+println(map_keys(scores))         // [ram, sita]
+for k in scores {
+    println(k)
+}
+```
+
+`map_get` and `map_remove` return `Option<V>`. Maps are reference values, compare structurally ignoring insertion order, and keep insertion order for keys and values.
+
+## Option and Result
+
+`Option<T>` and `Result<T, E>` are built-in enums. Match on them, or use `?` to unwrap or return early inside a function with the matching return type:
+
+```ram
+fn divide(a: Int, b: Int) -> Result<Int, Str> {
+    if b == 0 {
+        return Result<Int, Str>.Err("division by zero")
+    }
+    return Result<Int, Str>.Ok(a / b)
+}
+
+fn times_five(r: Result<Int, Str>) -> Result<Int, Str> {
+    let v = r?
+    return Result<Int, Str>.Ok(v * 5)
+}
+
+match times_five(divide(100, 4)) {
+    Result.Ok(v) => println("result: ", v),
+    Result.Err(e) => println("error: ", e)
+}
+```
+
+When the expected type is not clear from context, add explicit type arguments such as `Option<Int>.None` or `Result<Int, Str>.Err("bad")`. `?` only works when the operand's concrete type exactly matches the function's return type.
+
+## Iterator-style array helpers
+
+The eager array helpers also include `any`, `all`, `find` and `flat_map`:
+
+```ram
+fn is_even(n: Int) -> Bool { return n % 2 == 0 }
+
+let numbers = [1, 2, 3, 4, 5]
+println(any(numbers, is_even))
+println(all([2, 4, 6], is_even))
+println(find(numbers, is_even))
+println(flat_map(numbers, fn(x: Int) -> [Int] { [x, x * 10] }))
+```
+
+`any` and `all` short-circuit. `find` returns `Option<T>`, so it matches `Option.Some(v)` or `Option.None`. `flat_map` concatenates the arrays returned for each element and requires the callback's return type in an inline lambda.
+
+## Exercise
+
+Write a function `count_words(text: Str) -> Map<Int>` that splits text on spaces and counts how many times each word appears. Then print the map keys and counts in insertion order.
+
+<details>
+<summary>Show solution</summary>
+
+```ram
+fn count_words(text: Str) -> Map<Int> {
+    let mut counts: Map<Int> = Map<Int>()
+    let words = split(text, " ")
+    for word in words {
+        if map_has(counts, word) {
+            let current = match map_get(counts, word) {
+                Option.Some(n) => n,
+                Option.None => 0
+            }
+            map_set(counts, word, current + 1)
+        } else {
+            map_set(counts, word, 1)
+        }
+    }
+    return counts
+}
+
+let counts = count_words("ram ram sita")
+for key in counts {
+    println(key, " = ", map_get(counts, key))
+}
+```
+
+</details>
+
+## Where to go next
+
+- Read [Tuples and Destructuring](/documentation/tuples-and-destructuring), [Maps](/documentation/maps) and [Error Handling](/documentation/error-handling).
+- Continue with [Generics, Traits and Closures](/learn/generics-traits-and-closures).

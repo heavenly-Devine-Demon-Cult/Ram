@@ -11,7 +11,7 @@ In this tutorial you will write a small program, run it with the interpreter, an
 ## What you need
 
 - The `ram` binary built from source. See [Installation](/documentation/installation).
-- A text editor.
+- A text editor. The repository includes a dependency-free VS Code/VSCodium syntax extension in `editors/vscode` if you want highlighting.
 
 ## Step 1: Print a line
 
@@ -64,7 +64,7 @@ yavat count < 3 {
 ./hello
 ```
 
-`build` emits C, compiles it with `clang` or `gcc`, and produces a standalone binary.
+`build` emits C, compiles it with `clang` or `gcc`, and produces a standalone binary. You can also run `./target/release/ram doc hello.ram` to print Markdown API docs for a file's declarations.
 
 ## Exercise
 

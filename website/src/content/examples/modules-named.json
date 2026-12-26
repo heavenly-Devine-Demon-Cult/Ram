@@ -1,0 +1,13 @@
+{
+  "title": "Named modules",
+  "description": "Named imports, pub visibility, aliases and selective use imports.",
+  "language": "sanskrit",
+  "category": "Programs",
+  "order": 25,
+  "tags": [
+    "modules",
+    "imports",
+    "visibility"
+  ],
+  "code": "// Named module imports and selective `use`: only `prakasha` items from\n// lib/geometry.ram are exported. Plain `agama \"path\"` still means open import.\nagama \"lib/geometry.ram\" as jyamiti\nupayoga jyamiti.duri as antaram\nupayoga jyamiti.Bindu\nupayoga jyamiti.Akriti\n\ndhruva kendra = Bindu { x: 0, y: 0 }\ndhruva sthana = jyamiti.bindu(3, 4)\nlikh_pankti(\"duri = \", antaram(kendra, sthana))\nlikh_pankti(\"vritta = \", jyamiti.kshetraphala(Akriti.Vritta(2.0)))\ndhruva ayata = jyamiti.Akriti.Ayata(3.0, 4.0)\nlikh_pankti(\"ayata = \", jyamiti.kshetraphala(ayata))\ndhruva Bindu { x, y } = sthana\nlikh_pankti(\"sthana = \", x, \", \", y)\n"
+}

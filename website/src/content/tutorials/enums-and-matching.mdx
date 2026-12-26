@@ -11,21 +11,21 @@ Enums let a value be one of several variants, and `match` lets you handle each v
 ## Declaring an enum
 
 ```ram
-varga Result {
+varga Outcome {
     ok(purnanka)
     err(vakya)
     empty
 }
 ```
 
-Each variant is either a unit variant (`empty`) or carries scalar payload fields (`ok` carries an `Int`, `err` carries a `Str`). Payloads may be `Int`, `Float`, `Bool` or `Str`.
+Each variant is either a unit variant (`empty`) or carries payload fields (`ok` carries an `Int`, `err` carries a `Str`). Payloads can be any non-`Unit` type, including structs, arrays, tuples, other enums, generic instances, `Option`, `Result` and `Map`.
 
 Construct values with the enum name:
 
 ```ram
-dhruva a = Result.ok(42)
-dhruva b = Result.err("missing file")
-dhruva c = Result.empty
+dhruva a = Outcome.ok(42)
+dhruva b = Outcome.err("missing file")
+dhruva c = Outcome.empty
 ```
 
 ## Matching
@@ -33,7 +33,7 @@ dhruva c = Result.empty
 `milana` / `match` picks an arm by pattern:
 
 ```ram
-kriya describe(r: Result) -> vakya {
+kriya describe(r: Outcome) -> vakya {
     phala milana r {
         ok(n) => "ok: " + to_str(n)
         err(msg) => "error: " + msg
@@ -63,7 +63,7 @@ milana r {
 }
 ```
 
-Literal patterns do not count toward exhaustiveness — add a binding or `_` arm.
+Literal patterns only cover the values they name: `Int`, `Float` and `Str` matches need a binding or `_` fallback, while `Bool` is finite so `true` and `false` together are exhaustive.
 
 ## Guards
 
@@ -89,19 +89,55 @@ milana status {
 }
 ```
 
-Or-pattern alternatives cannot bind names yet; use `_` for payload fields.
+Or-pattern alternatives can bind names if every alternative binds the same names with the same types:
+
+```ram
+milana pair {
+    yugma(0, n) | yugma(n, 0) => n
+    _ => 0
+}
+```
+
+`_` cannot be mixed with `|`.
+
+## Nested patterns, tuples and structs
+
+Patterns nest arbitrarily: enum payloads can contain enum patterns, tuples, struct patterns, literals, bindings or wildcards. `match` also works directly on tuples, structs and scalars.
+
+```ram
+struct Point { x: Int, y: Int }
+
+fn point_value(p: Point) -> Int {
+    return match p {
+        Point { x: 0, y } => y
+        Point { x, y: 0 } => x
+        Point { x, y } if x == y => x * 10
+        Point { x, y } => x + y
+    }
+}
+
+fn pair_sum((a, b): (Int, Int)) -> Int {
+    return a + b
+}
+```
+
+Named-function parameters can destructure tuples and structs; lambda parameters and `for` loop variables are still plain names. Tuple and struct matches must cover all combinations, or end with `_`. Struct field renaming uses `field: binding`.
 
 ## Comparing enums
 
 Two values of the same enum type can be compared with `==` and `!=`:
 
 ```ram
-yadi a == Result.ok(42) {
+yadi a == Outcome.ok(42) {
     likh_pankti("matched")
 }
 ```
 
 Enum ordering (`<`, `>`) is not defined.
+
+## Built-in Option and Result
+
+`Option<T>` and `Result<T, E>` are built-in enums with `Option.Some`/`Option.None` and `Result.Ok`/`Result.Err`, plus the `?` operator for early returns. You do not declare them yourself; see [Error Handling](/documentation/error-handling).
 
 ## Exercise
 
@@ -142,5 +178,5 @@ likh_pankti(label(j), " for ", seconds(j), "s")
 ## Where to go next
 
 - Read the full [Enums reference](/documentation/enums).
-- Explore the [Built-in Functions](/documentation/built-in-functions).
+- Continue with [Collections and Options](/learn/collections-and-options).
 - Browse the [Examples](/documentation/examples) and try them in the [Playground](/playground).

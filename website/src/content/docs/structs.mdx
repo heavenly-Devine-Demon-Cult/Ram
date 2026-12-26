@@ -1,11 +1,11 @@
 ---
 title: Structs
-description: Named record types with typed fields and value semantics.
+description: Named record types with typed fields, generics, equality and value semantics.
 section: Language
-order: 8
+order: 9
 ---
 
-Structs are declared with `struct` or `rachana`. They group named, typed fields.
+Structs are declared with `struct` or `rachana`. They group named, typed fields and may declare type parameters.
 
 ```ram
 rachana Bindu {
@@ -59,17 +59,11 @@ b.x = 12.0
 // a.x is still 3.0
 ```
 
-A struct field can hold an array. Structs can also be stored in arrays and passed to or returned from functions.
+A struct field can be an array (including nested arrays), a tuple, another generic instance, a recursive enum, a map or a function type. Structs can also be stored in arrays and passed to or returned from functions.
 
-## Structs in functions
+## Equality and printing
 
-```ram
-kriya shift_x(p: Bindu, dx: dashamsha) -> Bindu {
-    phala Bindu { x: p.x + dx, y: p.y }
-}
-```
-
-## Printing
+Two structs of the same concrete type can be compared with `==` and `!=`, which compares every field recursively. Ordering comparisons are not defined for structs. Struct copies containing arrays still share those arrays.
 
 Printing a struct prints its type name and fields:
 
@@ -77,16 +71,47 @@ Printing a struct prints its type name and fields:
 likh_pankti(a)
 ```
 
+## Generic structs
+
+Structs can declare type parameters and take explicit type arguments or infer them from an expected type:
+
+```ram
+struct Box<T> { value: T }
+
+let b: Box<Int> = Box { value: 42 }
+let c = Box<Str> { value: "ram" }
+let d = Box<Int> { value: 7 }
+```
+
+A bare constructor with no expected type, such as `let x = Box { value: 1 }`, is rejected; write the type arguments or add a type annotation. Recursive by-value structs (generic or not) are rejected; use an enum for recursive data. See [Generics](/documentation/generics).
+
+Struct patterns can be matched in `match` arms and destructured in `let` and named-function parameters, including nested patterns. See [Enums and Pattern Matching](/documentation/enums) and [Tuples and Destructuring](/documentation/tuples-and-destructuring).
+
+## Function-valued fields
+
+Fields can have function types (`f: fn(Int) -> Int`), called as `box.f(3)` and stored in arrays or passed as values. Function-valued fields take priority over trait methods for `field.method(...)` calls.
+
+```ram
+struct Job {
+    f: fn(Int) -> Int
+    name: Str
+}
+```
+
+## Methods
+
+There are no inherent methods on structs. Methods come from traits or function-valued fields; see [Traits](/documentation/traits).
+
 ## Limitations
 
-- Empty structs are rejected.
-- `Unit` fields are rejected.
-- Recursive by-value structs (a struct containing itself) are rejected.
-- Structs do not support `==` / `!=` yet.
-- There are no methods on structs.
+- Empty structs and `Unit` fields are rejected.
+- Recursive by-value structs (including generic ones) are rejected.
+- Wrong type-argument counts are rejected.
 - `arr[0].x = v` is not supported; update the element copy and assign it back.
+- Struct literals for generic structs need explicit type arguments or an expected type.
 
 ## Next
 
-- [Enums](/documentation/enums) — tagged unions with pattern matching.
+- [Enums and Pattern Matching](/documentation/enums) — tagged unions with pattern matching.
+- [Traits](/documentation/traits) — methods and generic bounds.
 - [Arrays](/documentation/arrays) — arrays of structs.

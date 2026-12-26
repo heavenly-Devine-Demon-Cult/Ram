@@ -1,54 +1,80 @@
 ---
 title: Modules and Imports
-description: Splitting a RAM program across files with import and agama.
+description: Named modules, pub visibility, selective use imports and legacy open imports.
 section: Language
-order: 10
+order: 12
 ---
 
-A RAM file can import another RAM file with `import` or `agama` at the top level.
+A RAM file can import another RAM file as a real module with `import` or `agama` plus `as`, or use the older open import without `as`.
+
+## Named modules
 
 ```ram
-agama "lib/shapes.ram"
+agama "lib/geometry.ram" as jyamiti
+upayoga jyamiti.duri as antaram
+upayoga jyamiti.Bindu
+upayoga jyamiti.Akriti
 
-dhruva kendra = bindu(0, 0)
-dhruva sthana = bindu(3, 4)
-
-likh_pankti("duri = ", duri(kendra, sthana))
+dhruva sthana = jyamiti.bindu(3, 4)
+dhruva kendra = Bindu { x: 0, y: 0 }
+likh_pankti("duri = ", antaram(kendra, sthana))
 ```
 
-## How imports work
-
-- Paths are resolved relative to the importing file.
-- The imported file is spliced in at the import site.
-- Each file is included once per program.
-- Import cycles are reported as errors, with the file chain.
-- Imported files are ordinary RAM files; their top-level functions, structs, enums and bindings are shared with the importer.
-
-## Example library
-
-`examples/modules.ram` imports `examples/lib/shapes.ram`:
+In English:
 
 ```ram
-// lib/shapes.ram
-rachana Bindu {
-    x: purnanka,
-    y: purnanka,
+import "lib/geometry_en.ram" as geometry
+use geometry.distance as gap
+use geometry.Point
+use geometry.Shape
+
+let origin = Point { x: 0, y: 0 }
+let target = geometry.point(3, 4)
+println("duri = ", gap(origin, target))
+```
+
+- `import "path.ram" as name` / `agama ... as name` resolves the path relative to the importing file.
+- Only top-level declarations marked `pub` / `prakasha` are exported; functions, structs, enums and traits are private by default.
+- Reach exported functions as `name.fn(...)`, structs as `name.Type`, enum variants as `name.Enum.Variant(...)` or `name.Enum.Variant` (for unit variants), and use `name.Type` in type annotations.
+- Qualified struct literals (`name.Type { ... }`), qualified destructuring patterns (`let name.Type { ... } = value`) and qualified enum patterns (`name.Enum.Variant(x)`) work too.
+- `use` / `upayoga name.item` brings one exported item into the current file's bare namespace, optionally renamed with `as` (`use name.item as local`); `use name as short` gives a module alias another short name.
+- `as` is a contextual word, so it can still be used as an ordinary identifier.
+
+## Module rules
+
+Imports, `use` and `pub` are top-level only. A public struct or enum exports its fields or variants as a whole; there is no per-field or per-variant visibility. There are no public module-level variables, no re-exports, and `use` paths are limited to one dot (`use module.item`) for now. An alias or used name must not collide with another module alias or a visible local declaration. Named imports are private to the importing file.
+
+Each canonical file is loaded once even if several files import it or one file uses several aliases. Its top-level statements run once, in import order, inside the module's own scope, so private top-level bindings in different modules may share a name without colliding. Import cycles are rejected with the file chain. Compile-time semantic errors from imported code report the imported file and line, and runtime errors do the same when they carry a line number.
+
+## Example module
+
+`examples/modules_named.ram` imports `examples/lib/geometry.ram`:
+
+```ram
+// lib/geometry.ram
+kriya rahasyam(x: purnanka) -> purnanka {
+    phala x
 }
 
-kriya bindu(x: purnanka, y: purnanka) -> Bindu {
-    Bindu { x: x, y: y }
+prakasha rachana Bindu {
+    x: purnanka
+    y: purnanka
 }
 
-kriya duri(a: Bindu, b: Bindu) -> purnanka {
-    shuddha(a.x - b.x) + shuddha(a.y - b.y)
+prakasha kriya bindu(x: purnanka, y: purnanka) -> Bindu {
+    phala Bindu { x: x, y: y }
 }
 
-kriya namavali() -> [vakya] {
-    vibhaj("shunya,eka,dvi", ",")
+prakasha kriya duri(a: Bindu, b: Bindu) -> purnanka {
+    phala shuddha(a.x - b.x) + shuddha(a.y - b.y)
 }
 ```
 
-Then:
+## Open imports
+
+`import "path.ram"` without `as` is the older open import, kept unchanged for compatibility. It has flat-include behaviour: all declarations from the target (and its own open imports) become visible by bare name, `pub` markers are ignored, and the target's top-level statements run once at the import site. Name collisions in an open import are reported. Use named modules for new code.
+
+`examples/modules.ram` uses an open import with `examples/lib/shapes.ram`:
 
 ```ram
 agama "lib/shapes.ram"
@@ -60,11 +86,14 @@ likh_pankti(duri(kendra, sthana))
 
 ## Limitations
 
-- One global namespace; there are no selective imports or aliases.
-- No `pub` / private visibility yet.
-- Semantic errors in imported code report the line number without the file name; syntax errors during loading do show the path.
+- One file is still one namespace: there are no nested modules or multi-dot import paths.
+- No re-exports, public module-level variables or per-field/per-variant visibility.
+- No package manager, dependency versioning, conditional compilation or separate interface file.
+- Legacy open imports ignore `pub` and flatten declarations into the importer, so mixing open and named imports of the same file can still surface naming collisions.
+- Runtime errors from imported code show the file name only when the underlying error carries a line number.
 
 ## Next
 
+- [Traits](/documentation/traits) — exporting and importing traits.
 - [Interpreter](/documentation/interpreter)
 - [Native Compilation](/documentation/native-compilation)

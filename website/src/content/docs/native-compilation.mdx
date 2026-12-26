@@ -1,8 +1,8 @@
 ---
 title: Native Compilation
-description: The C backend, ram build, emit-c and the generated runtime.
+description: The C backend, ram build, emit-c, the generated runtime and garbage collection.
 section: Toolchain
-order: 15
+order: 20
 ---
 
 `ram build` translates a RAM program to C11 and compiles a native binary with `clang`, `gcc` or `cc`.
@@ -33,7 +33,7 @@ Without `-o`, the output is named after the input file.
 ./target/release/ram emit-c examples/tour.ram | less
 ```
 
-The generated C includes runtime helpers for strings, arrays, structs, enums and the builtins, plus the translated program. The backend relies on GNU statement expressions, so a strict ISO C compiler may reject the output; `clang` and `gcc` work.
+The generated C includes runtime helpers for strings, arrays, maps, structs, enums, tuples, closures, the builtins and the conservative garbage collector, plus the translated program. The backend relies on GNU statement expressions, so a strict ISO C compiler may reject the output; `clang` and `gcc` work.
 
 ## Static checks
 
@@ -41,8 +41,10 @@ The native backend performs a full static check before emitting C:
 
 - Types, mutability and return rules.
 - Function parameters must be typed.
-- Array and struct rules, including rejection of nested arrays such as `[[Int]]`.
-- `match` exhaustiveness and unreachable arms.
+- Array, tuple, struct, enum, map and `Option`/`Result` rules.
+- Nested `match` patterns, exhaustiveness and unreachable arms.
+- Generic bounds, required trait methods, default-method expansion and duplicate impls.
+- `?` only inside functions returning the matching `Option`/`Result` type.
 
 ```sh
 ./target/release/ram check program.ram
@@ -53,21 +55,27 @@ The native backend performs a full static check before emitting C:
 ## What the native runtime does
 
 - **Strings** are immutable UTF-8 values with code-point-aware indexing and slicing.
-- **Arrays** are reference values with bounds checks; `sort` and `reverse` allocate independent copies.
-- **Structs and enums** are value types; struct copies duplicate fields.
+- **Arrays** are reference values with bounds checks; `sort` and `reverse` allocate independent copies. Nested arrays and arrays of structs, enums and tuples are supported.
+- **Structs and enums** are value types; struct copies duplicate fields, and enum payloads are heap-boxed so recursive enums work.
+- **Generics and traits** are monomorphized: each concrete generic function, struct, enum and trait implementation gets specialized C code, with static dispatch and no vtable or boxing.
+- **Closures** compile to ordinary C functions behind a small uniform closure record and capture environment.
 - **Input and files** use the C standard library and UTF-8 aware line reading.
 - **Formatting** uses `%.15g` for floats.
 
-## Memory
+## Memory management
 
-Heap allocations for strings, arrays and struct copies are never freed. Programs are fine for short runs, but memory usage grows in long-running processes. Memory management is the top item on the roadmap.
+Native binaries collect garbage automatically. Runtime strings, array handles and their slot buffers, map handles and their entry buffers, closure records and their capture environments, heap copies of structs/enums stored in arrays, maps or tuples, tuple objects and temporary buffers all go through a conservative mark-sweep collector built into the generated C; the interpreter uses Rust's reference counting.
+
+Collection runs when allocated bytes pass a threshold, scans the C stack and saved registers for roots, then frees unreachable blocks. There is no manual `free`, no ownership or borrow checker, and no `Drop`-style destructor.
+
+For debugging, `RAM_GC_LOG=1` prints collection statistics to stderr, and `RAM_GC_THRESHOLD=<bytes>` lowers the minimum collection threshold (the default is 8 MiB). Because roots are found conservatively, an old pointer left in an unused stack slot can keep an object alive a little longer than a precise collector would.
 
 ## Limitations in native mode
 
-- No nested arrays (`[[Int]]`).
 - Parameters must be typed.
 - Float printing can differ in the last digits from the interpreter.
 - Number parsing accepts a few extra C spellings such as hex floats (`0x1p3`) and `nan(x)`.
+- Memory is collected conservatively with a mark-sweep scanner, not a precise moving or generational GC; pause times are not tuned.
 
 ## Next
 

@@ -1,0 +1,13 @@
+{
+  "title": "Generics",
+  "description": "Generic structs, recursive generic enums and explicit type arguments.",
+  "language": "english",
+  "category": "Types",
+  "order": 21,
+  "tags": [
+    "generics",
+    "enums",
+    "structs"
+  ],
+  "code": "// Generic data types and explicit type arguments (English style).\n// `Box<T>` is a generic struct, `List<T>` a recursive generic enum.\nstruct Box<T> {\n    value: T\n}\n\nstruct Pair<A, B> {\n    first: A\n    second: B\n}\n\nenum List<T> {\n    Cons(T, List<T>)\n    Nil\n}\n\nfn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {\n    return Pair { first: p.second, second: p.first };\n}\n\nfn wrap_twice<T>(x: T) -> Box<Box<T>> {\n    return Box { value: Box { value: x } };\n}\n\nfn sum(xs: List<Int>) -> Int {\n    return match xs {\n        List.Cons(h, t) => h + sum(t)\n        List.Nil => 0\n    };\n}\n\nfn length<T>(xs: List<T>) -> Int {\n    return match xs {\n        List.Cons(_, t) => 1 + length<T>(t)\n        List.Nil => 0\n    };\n}\n\nlet p: Pair<Int, Str> = Pair { first: 1, second: \"one\" }\nlet swapped = swap<Int, Str>(p)\nprintln(swapped)\nlet Pair<Str, Int> { first: word, second: number } = swapped\nprintln(word, \" = \", number)\n\nlet boxed = Box<Str> { value: \"RAM\" }\nprintln(boxed.value)\nlet deep = wrap_twice<Int>(21)\nprintln(deep.value.value)\n\nlet xs: List<Int> = List.Cons(1, List.Cons(2, List.Cons(3, List.Nil)))\nprintln(\"sum = \", sum(xs))\nprintln(\"length = \", length<Int>(xs))\n\nlet words: List<Str> = List<Str>.Cons(\"a\", List<Str>.Cons(\"b\", List<Str>.Nil))\nprintln(\"length = \", length<Str>(words))\n\nlet maybe: Option<Box<Int>> = Option.Some(Box { value: 7 })\nmatch maybe {\n    Option.Some(b) => println(\"got = \", b.value)\n    Option.None => println(\"nothing\")\n}\n"
+}

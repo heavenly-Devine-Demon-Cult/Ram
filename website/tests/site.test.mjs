@@ -33,13 +33,20 @@ const requiredPages = [
   'documentation/introduction/index.html',
   'documentation/getting-started/index.html',
   'documentation/language-syntax/index.html',
+  'documentation/tuples-and-destructuring/index.html',
+  'documentation/maps/index.html',
+  'documentation/generics/index.html',
+  'documentation/traits/index.html',
   'documentation/enums/index.html',
   'documentation/built-in-functions/index.html',
   'documentation/native-compilation/index.html',
   'documentation/troubleshooting/index.html',
+  'documentation/tooling/index.html',
   'learn/index.html',
   'learn/first-program/index.html',
   'learn/enums-and-matching/index.html',
+  'learn/collections-and-options/index.html',
+  'learn/generics-traits-and-closures/index.html',
   'ecosystem/index.html',
   'community/index.html',
   '404.html',
@@ -53,7 +60,7 @@ for (const page of requiredPages) {
 // ---- Documentation search index -------------------------------------------
 const searchIndex = JSON.parse(fs.readFileSync(path.join(dist, 'docs-index.json'), 'utf8'));
 assert.ok(Array.isArray(searchIndex), 'docs-index.json should be an array');
-assert.ok(searchIndex.length >= 17, `expected at least 17 docs entries, got ${searchIndex.length}`);
+assert.ok(searchIndex.length >= 22, `expected at least 22 docs entries, got ${searchIndex.length}`);
 
 const hrefs = new Set();
 for (const entry of searchIndex) {
@@ -125,6 +132,10 @@ const home = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
 assert.ok(home.includes('Sanskrit within'), 'homepage should include the tagline');
 assert.ok(home.includes('speed without'), 'homepage should include the tagline');
 assert.ok(home.includes('fib.ram'), 'homepage should include code examples');
+assert.ok(home.includes('0.36.0'), 'homepage should show the current version');
+assert.ok(home.includes('traits_default.ram'), 'homepage should highlight default trait methods');
+assert.ok(home.includes('ram doc'), 'homepage should highlight ram doc');
+assert.ok(home.includes('try_to_int'), 'homepage should highlight fallible parsing');
 
 const playground = fs.readFileSync(path.join(dist, 'playground/index.html'), 'utf8');
 assert.ok(
@@ -133,6 +144,12 @@ assert.ok(
   'playground should clearly label the editor-only experience',
 );
 assert.ok(playground.includes('playground-editor') || playground.includes('textarea'), 'playground editor should be rendered');
+
+const tooling = fs.readFileSync(path.join(dist, 'documentation/tooling/index.html'), 'utf8');
+assert.ok(tooling.includes('ram doc'), 'tooling docs should cover ram doc');
+assert.ok(tooling.includes('editors/vscode'), 'tooling docs should cover the editor extension');
+const builtinsDocs = fs.readFileSync(path.join(dist, 'documentation/built-in-functions/index.html'), 'utf8');
+assert.ok(builtinsDocs.includes('try_to_int') && builtinsDocs.includes('from_codepoint'), 'builtin docs should include 0.36 helpers');
 
 const docs = fs.readFileSync(path.join(dist, 'documentation/introduction/index.html'), 'utf8');
 assert.ok(docs.includes('Beta software'), 'introduction should include the beta notice');

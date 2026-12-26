@@ -1,0 +1,164 @@
+---
+title: Generics, Traits and Closures
+description: Write reusable functions with type parameters, traits, bounds and closures.
+order: 7
+level: advanced
+duration: 15 min
+---
+
+Generic code, traits and first-class functions let you factor out patterns without giving up static checking.
+
+## First-class functions and closures
+
+Functions can be passed as values, stored in struct fields or arrays, and returned from other functions. A function type is written `fn(Int) -> Int` or `kriya(...) -> ...`.
+
+```ram
+fn apply(f: fn(Int) -> Int, x: Int) -> Int {
+    return f(x)
+}
+
+fn make_adder(amount: Int) -> fn(Int) -> Int {
+    fn(x: Int) -> Int { x + amount }
+}
+
+println(apply(fn(x: Int) -> Int { x * 2 }, 7))  // 14
+let add_five = make_adder(5)
+println(add_five(8))                            // 13
+```
+
+Closures capture local bindings by immutable snapshot. Arrays and maps are reference values, so a closure sees later mutations to their contents, but it cannot assign to or mutate a captured binding itself.
+
+Eager array helpers take function values too:
+
+```ram
+let numbers = [1, 2, 3, 4, 5]
+println(map(numbers, fn(x: Int) -> Int { x * 2 }))
+println(filter(numbers, fn(x: Int) -> Bool { x % 2 == 1 }))
+println(reduce(numbers, 0, fn(acc: Int, x: Int) -> Int { acc + x }))
+println(sort_by(numbers, fn(a: Int, b: Int) -> Int { b - a }))
+println(any(numbers, fn(x: Int) -> Bool { x > 4 }))
+println(all(numbers, fn(x: Int) -> Bool { x > 0 }))
+println(find(numbers, fn(x: Int) -> Bool { x % 2 == 0 }))
+println(flat_map(numbers, fn(x: Int) -> [Int] { [x, -x] }))
+```
+
+## Generic functions
+
+Declare type parameters in angle brackets. Calls infer them from arguments, or you can write them explicitly:
+
+```ram
+fn first<T>(xs: [T]) -> Option<T> {
+    if len(xs) == 0 {
+        return Option.None
+    }
+    return Option.Some(xs[0])
+}
+
+fn pick<A, B>(a: A, b: B) -> A {
+    return a
+}
+
+println(first([3, 5, 8]))
+println(pick<Int, Str>(1, "a"))
+```
+
+## Generic data types
+
+Structs and enums can declare type parameters. Constructors need explicit type arguments or an expected type from an annotation:
+
+```ram
+struct Box<T> {
+    value: T
+}
+
+enum List<T> {
+    Cons(T, List<T>)
+    Nil
+}
+
+let boxed = Box<Str> { value: "RAM" }
+let xs: List<Int> = List.Cons(1, List.Cons(2, List.Nil))
+```
+
+## Traits and impl blocks
+
+A trait declares required method signatures, optionally with default bodies; an impl block provides or overrides them for a type:
+
+```ram
+trait Show {
+    fn show(self) -> Str
+    fn shout(self) -> Str {
+        return self.show() + "!"
+    }
+}
+
+struct Point { x: Int, y: Int }
+
+impl Show for Point {
+    fn show(self) -> Str {
+        return "Point(" + to_str(self.x) + ", " + to_str(self.y) + ")"
+    }
+}
+
+fn describe<T: Show>(item: T) -> Str {
+    return item.shout()
+}
+
+let p = Point { x: 3, y: 4 }
+println(describe(p))
+println(Show.show(p))
+```
+
+An impl that omits a defaulted method inherits its body; providing it overrides the default. Default bodies may call other methods on `self`, use parameters and local bindings, and mention `Self`. Traits use static dispatch through monomorphization. If two traits declare the same method name, choose one explicitly with `Trait.method(value, ...)`. Generic bounds are checked before running or building.
+
+## Exercise
+
+Write a trait `Shape` with `area(self) -> Float`, implement it for `Circle` and `Rectangle`, and write a generic function `total_area<T: Shape>(shapes: [T]) -> Float` that sums the area of every shape using `reduce` or a loop.
+
+<details>
+<summary>Show solution</summary>
+
+```ram
+trait Shape {
+    fn area(self) -> Float
+}
+
+struct Circle {
+    r: Float
+}
+
+struct Rectangle {
+    w: Float
+    h: Float
+}
+
+impl Shape for Circle {
+    fn area(self) -> Float {
+        return 3.14 * self.r * self.r
+    }
+}
+
+impl Shape for Rectangle {
+    fn area(self) -> Float {
+        return self.w * self.h
+    }
+}
+
+fn total_area<T: Shape>(shapes: [T]) -> Float {
+    let mut total = 0.0
+    for shape in shapes {
+        total += Shape.area(shape)
+    }
+    return total
+}
+
+let circles = [Circle { r: 1.0 }, Circle { r: 2.0 }]
+println(total_area(circles))
+```
+
+</details>
+
+## Where to go next
+
+- Read [Generics](/documentation/generics), [Traits](/documentation/traits) and [Functions](/documentation/functions).
+- Browse the [Examples](/documentation/examples) for complete programs.
