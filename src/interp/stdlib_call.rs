@@ -172,6 +172,46 @@ pub(crate) fn call_stdlib(
     line: usize,
 ) -> Result<Option<Value>, EvalErr> {
     let out = match canon {
+        "ptr_null" => {
+            check_args(args, 0, "`ptr_null`/`shunya_suchak`", line)?;
+            Value::RawPtr(0)
+        }
+        "ptr_from_int" => {
+            let label = "`ptr_from_int`/`ank_suchak`";
+            check_args(args, 1, label, line)?;
+            let n = want_int(&args[0], label, "an Int", line)?;
+            Value::RawPtr(n as usize)
+        }
+        "ptr_to_int" => {
+            let label = "`ptr_to_int`/`suchak_ank`";
+            check_args(args, 1, label, line)?;
+            match &args[0] {
+                Value::RawPtr(p) => Value::Int(*p as i64),
+                other => {
+                    return err(format!(
+                        "{}: {} expects a RawPtr, found {}",
+                        line,
+                        label,
+                        other.ty_name()
+                    ))
+                }
+            }
+        }
+        "ptr_is_null" => {
+            let label = "`ptr_is_null`/`suchak_shunya`";
+            check_args(args, 1, label, line)?;
+            match &args[0] {
+                Value::RawPtr(p) => Value::Bool(*p == 0),
+                other => {
+                    return err(format!(
+                        "{}: {} expects a RawPtr, found {}",
+                        line,
+                        label,
+                        other.ty_name()
+                    ))
+                }
+            }
+        }
         "str_to_bytes" => {
             check_args(args, 1, "`str_to_bytes`/`akshara_ank`", line)?;
             let s = want_str(&args[0], "`str_to_bytes`", "a Str", line)?;

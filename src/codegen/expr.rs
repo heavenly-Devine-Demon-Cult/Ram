@@ -1732,9 +1732,9 @@ impl Cg {
             };
         }
 
-        // Function values and trait objects: only identity equality.
-        if matches!(lt, CType::Func(_, _) | CType::Dyn(_))
-            || matches!(rt, CType::Func(_, _) | CType::Dyn(_))
+        // Function values, trait objects and raw pointers: only identity equality.
+        if matches!(lt, CType::Func(_, _) | CType::Dyn(_) | CType::RawPtr)
+            || matches!(rt, CType::Func(_, _) | CType::Dyn(_) | CType::RawPtr)
         {
             if lt != rt {
                 return Err(format!(

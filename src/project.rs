@@ -21,7 +21,44 @@ pub struct Dependency {
     pub line: usize,
 }
 
-#[derive(Clone, Debug)]
+/// Native linker metadata for FFI and C interop. Paths in `search` and
+/// `objects` are resolved relative to the project root before compilation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LinkOptions {
+    pub libs: Vec<String>,
+    pub search: Vec<String>,
+    pub objects: Vec<String>,
+}
+
+impl LinkOptions {
+    pub fn resolved(&self, root: &Path) -> LinkOptions {
+        let resolve = |p: &String| {
+            let path = Path::new(p);
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                root.join(path)
+            }
+            .to_string_lossy()
+            .to_string()
+        };
+        LinkOptions {
+            libs: self.libs.clone(),
+            search: self.search.iter().map(resolve).collect(),
+            objects: self.objects.iter().map(resolve).collect(),
+        }
+    }
+
+    pub fn cache_key(&self) -> String {
+        format!(
+            "L={}|S={}|O={}",
+            self.libs.join(","),
+            self.search.join(","),
+            self.objects.join(",")
+        )
+    }
+}
+
 pub struct Manifest {
     pub dir: PathBuf,
     pub name: String,
@@ -31,6 +68,7 @@ pub struct Manifest {
     pub deps: Vec<Dependency>,
     pub opt: String,
     pub keep_c: bool,
+    pub link: LinkOptions,
 }
 
 #[derive(Clone, Debug)]
@@ -59,12 +97,14 @@ pub struct Project {
     pub env: PackageEnv,
     pub opt: String,
     pub keep_c: bool,
+    pub link: LinkOptions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Value {
     Str(String),
     Bool(bool),
+    List(Vec<Value>),
     Table(BTreeMap<String, Value>),
 }
 
@@ -80,6 +120,25 @@ impl Value {
         match self {
             Value::Bool(b) => Ok(*b),
             _ => Err(format!("{}: expected true or false for {}", line, what)),
+        }
+    }
+
+    fn as_string_list(&self, what: &str, line: usize) -> Result<Vec<String>, String> {
+        match self {
+            Value::List(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Value::Str(s) => out.push(s.clone()),
+                        _ => return Err(format!("{}: expected only strings in {}", line, what)),
+                    }
+                }
+                Ok(out)
+            }
+            _ => Err(format!(
+                "{}: expected an array of strings for {} (for example [\"m\"])",
+                line, what
+            )),
         }
     }
 }
@@ -207,6 +266,24 @@ fn parse_value(raw: &str, line: usize) -> Result<Value, String> {
     if raw == "false" {
         return Ok(Value::Bool(false));
     }
+    if raw.starts_with('[') {
+        if !raw.ends_with(']') {
+            return Err(format!("{}: array is missing closing `]`", line));
+        }
+        let inner = raw[1..raw.len() - 1].trim();
+        let mut items = Vec::new();
+        if inner.is_empty() {
+            return Ok(Value::List(items));
+        }
+        for part in split_top_level(inner, ',', line)? {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            items.push(parse_value(part, line)?);
+        }
+        return Ok(Value::List(items));
+    }
     if raw.starts_with('{') {
         if !raw.ends_with('}') {
             return Err(format!("{}: inline table is missing closing `}}`", line));
@@ -235,7 +312,7 @@ fn parse_value(raw: &str, line: usize) -> Result<Value, String> {
         return Ok(Value::Table(table));
     }
     Err(format!(
-        "{}: expected a string, boolean or inline table, found `{}`",
+        "{}: expected a string, boolean, array or inline table, found `{}`",
         line, raw
     ))
 }
@@ -311,7 +388,7 @@ fn manifest_dep(alias: &str, value: Value, dir: &Path, line: usize) -> Result<De
                 }
             }
         }
-        Value::Bool(_) => {
+        Value::Bool(_) | Value::List(_) => {
             return Err(format!(
                 "{}: dependency `{}` must be a path string or an inline table",
                 line, alias
@@ -352,6 +429,9 @@ pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
     let mut src_dir: Option<String> = None;
     let mut opt: Option<String> = None;
     let mut keep_c: Option<bool> = None;
+    let mut link_libs: Vec<String> = Vec::new();
+    let mut link_search: Vec<String> = Vec::new();
+    let mut link_objects: Vec<String> = Vec::new();
     let mut deps: BTreeMap<String, (usize, Value)> = BTreeMap::new();
 
     for (idx, raw) in text.lines().enumerate() {
@@ -438,9 +518,18 @@ pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
             "build" => match key {
                 "opt" => opt = Some(val.as_str("build opt", line_no)?.to_string()),
                 "keep_c" => keep_c = Some(val.as_bool("build keep_c", line_no)?),
+                "link_libs" => {
+                    link_libs = val.as_string_list("build link_libs", line_no)?;
+                }
+                "link_search" => {
+                    link_search = val.as_string_list("build link_search", line_no)?;
+                }
+                "link_objects" => {
+                    link_objects = val.as_string_list("build link_objects", line_no)?;
+                }
                 other => {
                     return Err(format!(
-                        "{}:{}: unknown [build] key `{}` (supported: opt, keep_c)",
+                        "{}:{}: unknown [build] key `{}` (supported: opt, keep_c, link_libs, link_search, link_objects)",
                         manifest_path.display(),
                         line_no,
                         other
@@ -520,6 +609,11 @@ pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
         deps: dependencies,
         opt,
         keep_c: keep_c.unwrap_or(false),
+        link: LinkOptions {
+            libs: link_libs,
+            search: link_search,
+            objects: link_objects,
+        },
     })
 }
 
@@ -1020,6 +1114,7 @@ pub fn resolve_project(root: &Path, write_lock: bool) -> Result<Project, String>
         env,
         opt: root_manifest.opt,
         keep_c: root_manifest.keep_c,
+        link: root_manifest.link.resolved(&root),
     })
 }
 
@@ -1042,19 +1137,24 @@ pub fn package_for_file(project: &Project, file: &Path) -> String {
 }
 
 /// Compile generated C to a native binary with the requested optimization.
-pub fn find_c_compiler() -> Option<&'static str> {
-    ["clang", "gcc", "cc"]
-        .iter()
-        .find(|cc| {
-            Command::new(cc)
-                .arg("--version")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-        })
-        .copied()
+pub fn find_c_compiler() -> Option<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(cc) = std::env::var("CC") {
+        let cc = cc.trim();
+        if !cc.is_empty() {
+            candidates.push(cc.to_string());
+        }
+    }
+    candidates.extend(["clang", "gcc", "cc"].iter().map(|s| s.to_string()));
+    candidates.into_iter().find(|cc| {
+        Command::new(cc)
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    })
 }
 
 pub fn compile_c_code(
@@ -1062,6 +1162,7 @@ pub fn compile_c_code(
     c_path: &Path,
     out_path: &Path,
     opt: &str,
+    links: &LinkOptions,
 ) -> Result<(), String> {
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -1078,23 +1179,33 @@ pub fn compile_c_code(
     fs::write(c_path, c_code).map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
     let compiler = find_c_compiler().ok_or_else(|| {
         format!(
-            "no C compiler found (looked for clang, gcc, cc); generated C kept at `{}`",
+            "no C compiler found (set CC or install clang/gcc/cc); generated C kept at `{}`",
             c_path.display()
         )
     })?;
-    let status = Command::new(compiler)
-        .arg(format!("-{}", opt))
+    let mut cmd = Command::new(&compiler);
+    cmd.arg(format!("-{}", opt))
         .arg("-std=gnu11")
         .arg("-w")
         .arg(c_path)
         .arg("-o")
-        .arg(out_path)
-        .arg("-lm")
+        .arg(out_path);
+    for dir in &links.search {
+        cmd.arg(format!("-L{}", dir));
+    }
+    for obj in &links.objects {
+        cmd.arg(obj);
+    }
+    for lib in &links.libs {
+        cmd.arg(format!("-l{}", lib));
+    }
+    cmd.arg("-lm");
+    let status = cmd
         .status()
         .map_err(|e| format!("failed to run `{}`: {}", compiler, e))?;
     if !status.success() {
         return Err(format!(
-            "C compiler `{}` failed; generated C kept at `{}`",
+            "C compiler/linker `{}` failed; generated C kept at `{}` (check `[build] link_libs`, `link_search` and `link_objects` for FFI libraries)",
             compiler,
             c_path.display()
         ));
@@ -1209,7 +1320,8 @@ pub fn init_project(target: &Path) -> Result<(), String> {
 }
 
 /// Build a stable cache key from compiler version, options and generated C.
-pub fn build_cache_key(tag: &str, opt: &str, c_code: &str) -> String {
+pub fn build_cache_key(tag: &str, opt: &str, c_code: &str, links: &LinkOptions) -> String {
+    let link_key = links.cache_key();
     let mut h1: u64 = 0xcbf29ce484222325;
     for part in [
         tag.as_bytes(),
@@ -1221,6 +1333,8 @@ pub fn build_cache_key(tag: &str, opt: &str, c_code: &str) -> String {
         std::env::consts::OS.as_bytes(),
         b"|",
         std::env::consts::ARCH.as_bytes(),
+        b"|",
+        link_key.as_bytes(),
         b"|",
         c_code.as_bytes(),
     ] {

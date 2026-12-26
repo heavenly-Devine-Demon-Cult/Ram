@@ -7,6 +7,8 @@ pub(crate) enum CType {
     Bool,
     Str,
     Unit,
+    /// Opaque C pointer handle (`void*`), never dereferenced by RAM code.
+    RawPtr,
     ArrInt,
     ArrFloat,
     ArrBool,
@@ -109,6 +111,7 @@ impl CType {
             CType::Bool => "bool".to_string(),
             CType::Str => "const char*".to_string(),
             CType::Unit => "void".to_string(),
+            CType::RawPtr => "void*".to_string(),
             CType::ArrInt
             | CType::ArrFloat
             | CType::ArrBool
@@ -133,6 +136,7 @@ impl CType {
             CType::Bool => "Bool".to_string(),
             CType::Str => "Str".to_string(),
             CType::Unit => "Unit".to_string(),
+            CType::RawPtr => "RawPtr".to_string(),
             CType::ArrInt => "[Int]".to_string(),
             CType::ArrFloat => "[Float]".to_string(),
             CType::ArrBool => "[Bool]".to_string(),
@@ -218,7 +222,8 @@ impl CType {
             | CType::Iter(_)
             | CType::Dyn(_)
             | CType::Tuple(_)
-            | CType::Func(_, _) => Some(CType::ArrNested(Box::leak(Box::new(e)))),
+            | CType::Func(_, _)
+            | CType::RawPtr => Some(CType::ArrNested(Box::leak(Box::new(e)))),
             _ => None,
         }
     }
@@ -230,6 +235,7 @@ impl CType {
             CType::Bool => "false".to_string(),
             CType::Str => "\"\"".to_string(),
             CType::Unit => String::new(),
+            CType::RawPtr => "((void*)0)".to_string(),
             CType::ArrInt
             | CType::ArrFloat
             | CType::ArrBool
@@ -263,6 +269,7 @@ pub(crate) fn to_ctype<K>(
         Type::Bool => Ok(CType::Bool),
         Type::Str => Ok(CType::Str),
         Type::Unit => Ok(CType::Unit),
+        Type::RawPtr => Ok(CType::RawPtr),
         Type::Array(inner) => {
             let inner_ct = to_ctype(inner, structs, enums)?;
             CType::from_elem(inner_ct).ok_or_else(|| {
@@ -424,6 +431,14 @@ pub(crate) struct FnInfo {
     pub(crate) ret: CType,
     /// True when the first parameter is a `mut self` receiver passed by pointer.
     pub(crate) mutable_receiver: bool,
+}
+
+/// A foreign C declaration collected from an `extern "C"` block.
+#[derive(Clone)]
+pub(crate) struct ExternFnInfo {
+    pub(crate) symbol: String,
+    pub(crate) params: Vec<(String, CType)>,
+    pub(crate) ret: CType,
 }
 
 #[derive(Clone)]

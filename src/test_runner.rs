@@ -126,12 +126,12 @@ fn compile_native_tests(project: &Project, file: &TestFile) -> Result<PathBuf, S
     let c_code = codegen::generate_test_harness(&file.prog, &names)
         .map_err(|e| format!("{}: {}", file.display, e))?;
     let cache_dir = project.root.join(".ram").join("cache").join("tests");
-    let key = project::build_cache_key("test", &project.opt, &c_code);
+    let key = project::build_cache_key("test", &project.opt, &c_code, &project.link);
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let exe = cache_dir.join(format!("{}{}", key, suffix));
     if !exe.is_file() {
         let c_path = cache_dir.join(format!("{}.c", key));
-        project::compile_c_code(&c_code, &c_path, &exe, &project.opt)
+        project::compile_c_code(&c_code, &c_path, &exe, &project.opt, &project.link)
             .map_err(|e| format!("{}: {}", file.display, e))?;
         let _ = fs::remove_file(&c_path);
     }
@@ -205,7 +205,16 @@ pub fn run_tests(project: &Project, opts: &TestOptions) -> Result<bool, String> 
             })
             .collect();
 
-        if opts.interp {
+        let has_ffi = file
+            .prog
+            .iter()
+            .any(|s| matches!(s, Stmt::Fn(f) if f.extern_abi.is_some()));
+        if opts.interp && has_ffi && opts.native {
+            println!(
+                "note: {} declares extern \"C\" functions; interpreter skipped for this file",
+                file.display
+            );
+        } else if opts.interp {
             for (i, t) in file.tests.iter().enumerate() {
                 pending[i].interp_result = Some(interp::run_test(&file.prog, &t.name));
             }

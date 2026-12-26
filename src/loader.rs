@@ -656,6 +656,8 @@ impl Loader {
                             params: m.params.clone(),
                             ret: m.ret.clone(),
                             body: m.body.clone().unwrap_or_default(),
+                            extern_abi: None,
+                            c_symbol: None,
                             line: m.line,
                         };
                         let resolved = r.resolve_fn(&raw, false)?;
@@ -1242,6 +1244,8 @@ impl<'a> Resolver<'a> {
             params,
             ret,
             body,
+            extern_abi: f.extern_abi.clone(),
+            c_symbol: f.c_symbol.clone(),
             line: f.line,
         })
     }

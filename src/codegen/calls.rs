@@ -23,6 +23,9 @@ impl Cg {
             let info = self.fns.get(name).unwrap().clone();
             return self.emit_direct_call(name, &info, args, line_no);
         }
+        if let Some(info) = self.extern_fns.get(name).cloned() {
+            return self.emit_extern_call(name, &info, args, line_no);
+        }
         if let Some(var) = self.lookup_var(name) {
             let code = var.c_expr.unwrap_or_else(|| c_var(name));
             let fty = match var.ty {
@@ -67,6 +70,124 @@ impl Cg {
             return self.emit_builtin(canon, args, line_no);
         }
         Err(format!("{}: undefined function `{}`", line_no, name))
+    }
+
+    pub(crate) fn emit_extern_call(
+        &mut self,
+        name: &str,
+        info: &ExternFnInfo,
+        args: &[Expr],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        if args.len() != info.params.len() {
+            return Err(format!(
+                "{}: extern function `{}` expects {} argument(s), got {}",
+                line_no,
+                strip_module_prefixes(name),
+                info.params.len(),
+                args.len()
+            ));
+        }
+        let mut codes = Vec::with_capacity(args.len());
+        for (arg, (pname, pt)) in args.iter().zip(info.params.iter()) {
+            if let CType::Func(cb_ps, cb_ret) = *pt {
+                let Expr::Ident {
+                    name: fn_name,
+                    line: arg_line,
+                } = arg
+                else {
+                    return Err(format!(
+                        "{}: argument for callback parameter `{}` of extern function `{}` must name a top-level RAM function (capturing closures and computed function values are not supported at the C ABI boundary)",
+                        line_no,
+                        pname,
+                        info.symbol
+                    ));
+                };
+                let Some(finfo) = self.fns.get(fn_name).cloned() else {
+                    if self.extern_fns.contains_key(fn_name) {
+                        return Err(format!(
+                            "{}: extern function `{}` cannot be used as a C callback",
+                            arg_line,
+                            strip_module_prefixes(fn_name)
+                        ));
+                    }
+                    return Err(format!(
+                        "{}: callback argument for parameter `{}` must be a top-level non-generic RAM function, found `{}`",
+                        arg_line,
+                        pname,
+                        strip_module_prefixes(fn_name)
+                    ));
+                };
+                let actual_params: Vec<CType> = finfo.params.iter().map(|(_, t)| *t).collect();
+                if actual_params.as_slice() != cb_ps || finfo.ret != *cb_ret {
+                    return Err(format!(
+                        "{}: callback parameter `{}` of extern function `{}` expects fn({}) -> {}, but `{}` has type fn({}) -> {}",
+                        line_no,
+                        pname,
+                        info.symbol,
+                        cb_ps.iter().map(|t| t.name()).collect::<Vec<_>>().join(", "),
+                        cb_ret.name(),
+                        strip_module_prefixes(fn_name),
+                        actual_params.iter().map(|t| t.name()).collect::<Vec<_>>().join(", "),
+                        finfo.ret.name()
+                    ));
+                }
+                let thunk = format!("ram_ffi_cb_{}", mangle(fn_name));
+                if self.extern_callbacks.insert(fn_name.clone()) {
+                    let plist = cb_ps
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| format!("{} a{}", t.c_name(), i))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let plist = if plist.is_empty() {
+                        "void".to_string()
+                    } else {
+                        plist
+                    };
+                    let alist = (0..cb_ps.len())
+                        .map(|i| format!("a{}", i))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let body = if *cb_ret == CType::Unit {
+                        format!("{}({});", c_fn(fn_name), alist)
+                    } else {
+                        format!("return {}({});", c_fn(fn_name), alist)
+                    };
+                    self.pending_wrappers.push(format!(
+                        "static {} {}({}) {{ {} }}",
+                        cb_ret.c_name(),
+                        thunk,
+                        plist,
+                        body
+                    ));
+                }
+                codes.push(thunk);
+                continue;
+            }
+            let (c, t) = self.emit_expr_expected(arg, Some(*pt))?;
+            if t != *pt {
+                return Err(format!(
+                    "{}: argument of type {} passed to parameter `{}` of extern function `{}`, which expects {}",
+                    line_no,
+                    t.name(),
+                    pname,
+                    info.symbol,
+                    pt.name()
+                ));
+            }
+            codes.push(c);
+        }
+        let call = format!("{}({})", info.symbol, codes.join(", "));
+        if info.ret == CType::Str {
+            let tmp = self.fresh("ffi");
+            let symbol = c_escape(&info.symbol);
+            return Ok((
+                format!("({{ const char* {tmp} = {call}; ram_ffi_str({tmp}, {symbol}); }})"),
+                CType::Str,
+            ));
+        }
+        Ok((call, info.ret))
     }
 
     pub(crate) fn emit_direct_call(

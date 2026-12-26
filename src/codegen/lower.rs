@@ -7,7 +7,7 @@ pub(crate) fn store_u64(ty: CType, code: &str) -> String {
         CType::Int => format!("((uint64_t)(int64_t)({}))", code),
         CType::Float => format!("ram_f2u({})", code),
         CType::Bool => format!("((uint64_t)(({}) ? 1 : 0))", code),
-        CType::Str => format!("((uint64_t)(uintptr_t)({}))", code),
+        CType::Str | CType::RawPtr => format!("((uint64_t)(uintptr_t)({}))", code),
         CType::Struct(n) => {
             let tag = struct_tag(n).c_name();
             format!(
@@ -45,6 +45,7 @@ pub(crate) fn decode_u64(ty: CType, raw: &str) -> String {
         CType::Float => format!("ram_u2f({})", raw),
         CType::Bool => format!("(({}) != 0)", raw),
         CType::Str => format!("((const char*)(uintptr_t)({}))", raw),
+        CType::RawPtr => format!("((void*)(uintptr_t)({}))", raw),
         CType::Struct(n) => format!("(*(({}*)(uintptr_t)({})))", struct_tag(n).c_name(), raw),
         CType::Enum(n) => format!("(*(({}*)(uintptr_t)({})))", enum_tag(n).c_name(), raw),
         CType::ArrInt
@@ -84,7 +85,9 @@ pub(crate) struct TypeCtx<'a> {
 impl<'a> TypeCtx<'a> {
     pub(crate) fn resolve(&mut self, t: &Type) -> Result<Type, String> {
         Ok(match t {
-            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Unit => t.clone(),
+            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Unit | Type::RawPtr => {
+                t.clone()
+            }
             Type::Struct(name) => Type::Struct(name.clone()),
             Type::Param(name) => Type::Param(name.clone()),
             Type::Associated { base, name } => Type::Associated {
@@ -604,6 +607,7 @@ fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
     // ---- collect function signatures ----
     // Generic functions are kept as AST templates and monomorphized on demand.
     let mut fns: HashMap<String, FnInfo> = HashMap::new();
+    let mut extern_fns: HashMap<String, ExternFnInfo> = HashMap::new();
     let mut generic_fns: HashMap<String, FnDef> = HashMap::new();
     let mut seen_fns: std::collections::HashSet<String> = std::collections::HashSet::new();
     {
@@ -624,6 +628,97 @@ fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
                         f.line,
                         strip_module_prefixes(&f.name)
                     ));
+                }
+                if let Some(abi) = &f.extern_abi {
+                    let display = strip_module_prefixes(&f.name).to_string();
+                    if abi != "C" {
+                        return Err(format!(
+                            "{}: unsupported calling convention `{}` for `{}` (only `\"C\"` is supported)",
+                            f.line, abi, display
+                        ));
+                    }
+                    if !f.type_params.is_empty() {
+                        return Err(format!(
+                            "{}: extern function `{}` cannot be generic",
+                            f.line, display
+                        ));
+                    }
+                    if f.params
+                        .iter()
+                        .any(|p| p.receiver_mut || p.pattern.is_some())
+                    {
+                        return Err(format!(
+                            "{}: extern function `{}` only supports plain named parameters",
+                            f.line, display
+                        ));
+                    }
+                    let symbol = f
+                        .c_symbol
+                        .clone()
+                        .unwrap_or_else(|| display_source_name(&f.name).to_string());
+                    if !is_valid_c_symbol(&symbol) {
+                        return Err(format!(
+                            "{}: extern function `{}` needs an ASCII C identifier symbol name (got `{}`)",
+                            f.line, display, symbol
+                        ));
+                    }
+                    let mut params = Vec::new();
+                    for (pi, p) in f.params.iter().enumerate() {
+                        let t = p.ty.as_ref().ok_or_else(|| {
+                            format!(
+                                "{}: {} of extern function `{}` needs a C ABI type annotation",
+                                f.line,
+                                param_label(p, pi),
+                                display
+                            )
+                        })?;
+                        let resolved = ctx.resolve(t)?;
+                        let ct = to_ctype(&resolved, ctx.structs, ctx.enums).map_err(|e| {
+                            format!(
+                                "{}: extern function `{}`, parameter `{}`: {}",
+                                f.line, display, p.name, e
+                            )
+                        })?;
+                        if !ffi_param_type_ok(ct) {
+                            return Err(format!(
+                                "{}: extern function `{}`, parameter `{}`: type {} is not supported at the C ABI boundary (supported: Int, Float, Bool, Str, RawPtr, or fn(...) callbacks with scalar parameters)",
+                                f.line,
+                                display,
+                                p.name,
+                                ct.name()
+                            ));
+                        }
+                        params.push((p.name.clone(), ct));
+                    }
+                    let ret = match &f.ret {
+                        Some(t) => {
+                            let resolved = ctx.resolve(t)?;
+                            to_ctype(&resolved, ctx.structs, ctx.enums).map_err(|e| {
+                                format!(
+                                    "{}: extern function `{}` return type: {}",
+                                    f.line, display, e
+                                )
+                            })?
+                        }
+                        None => CType::Unit,
+                    };
+                    if !ffi_return_type_ok(ret) {
+                        return Err(format!(
+                            "{}: extern function `{}`: return type {} is not supported at the C ABI boundary (supported: Int, Float, Bool, Str, RawPtr or Unit)",
+                            f.line,
+                            display,
+                            ret.name()
+                        ));
+                    }
+                    extern_fns.insert(
+                        f.name.clone(),
+                        ExternFnInfo {
+                            symbol,
+                            params,
+                            ret,
+                        },
+                    );
+                    continue;
                 }
                 if !f.type_params.is_empty() {
                     for (pi, p) in f.params.iter().enumerate() {
@@ -677,6 +772,8 @@ fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
     }
     let mut cg = Cg {
         fns,
+        extern_fns,
+        extern_callbacks: std::collections::HashSet::new(),
         generic_fns,
         traits,
         impls,
@@ -706,6 +803,10 @@ pub(crate) struct Cg {
     /// Non-generic functions by source name, plus monomorphized generic
     /// instances keyed by their unique C function key.
     pub(crate) fns: HashMap<String, FnInfo>,
+    /// Declarations from `extern "C"` blocks, keyed by canonical RAM name.
+    pub(crate) extern_fns: HashMap<String, ExternFnInfo>,
+    /// RAM function names for which a native C callback thunk was emitted.
+    pub(crate) extern_callbacks: std::collections::HashSet<String>,
     pub(crate) generic_fns: HashMap<String, FnDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
     pub(crate) impls: Vec<ImplDef>,
@@ -744,6 +845,114 @@ pub(crate) struct LoopCtx {
     pub(crate) label: Option<String>,
     pub(crate) brk: String,
     pub(crate) cont: String,
+}
+
+/// Scalar types that cross the C ABI directly without conversion.
+pub(crate) fn ffi_scalar_ok(ct: CType) -> bool {
+    matches!(
+        ct,
+        CType::Int | CType::Float | CType::Bool | CType::Str | CType::RawPtr
+    )
+}
+
+/// Callback signatures supported at the FFI boundary: contextless C function
+/// pointers with scalar (non-string) parameters and scalar/Unit return.
+pub(crate) fn ffi_callback_ok(ct: CType) -> bool {
+    match ct {
+        CType::Func(ps, ret) => {
+            ps.iter()
+                .all(|p| matches!(p, CType::Int | CType::Float | CType::Bool | CType::RawPtr))
+                && matches!(
+                    *ret,
+                    CType::Int | CType::Float | CType::Bool | CType::RawPtr | CType::Unit
+                )
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn ffi_param_type_ok(ct: CType) -> bool {
+    ffi_scalar_ok(ct) || ffi_callback_ok(ct)
+}
+
+pub(crate) fn ffi_return_type_ok(ct: CType) -> bool {
+    ffi_scalar_ok(ct) || ct == CType::Unit
+}
+
+pub(crate) fn is_valid_c_symbol(s: &str) -> bool {
+    const C_KEYWORDS: &[&str] = &[
+        "auto",
+        "break",
+        "case",
+        "char",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extern",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "register",
+        "restrict",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "struct",
+        "switch",
+        "typedef",
+        "union",
+        "unsigned",
+        "void",
+        "volatile",
+        "while",
+        "_Bool",
+        "_Complex",
+        "_Imaginary",
+        "_Alignas",
+        "_Alignof",
+        "_Atomic",
+        "_Generic",
+        "_Noreturn",
+        "_Static_assert",
+        "_Thread_local",
+    ];
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return false;
+    }
+    !C_KEYWORDS.contains(&s)
+}
+
+/// Render an extern C prototype parameter, including C function-pointer syntax
+/// for `fn(...)` callback parameters.
+pub(crate) fn extern_c_param(type_name: String, ptr_name: &str, ct: CType) -> String {
+    match ct {
+        CType::Func(ps, ret) => {
+            let args = if ps.is_empty() {
+                "void".to_string()
+            } else {
+                ps.iter().map(|p| p.c_name()).collect::<Vec<_>>().join(", ")
+            };
+            format!("{} (*{})({})", ret.c_name(), ptr_name, args)
+        }
+        _ => format!("{} {}", type_name, ptr_name),
+    }
 }
 
 pub(crate) fn line(buf: &mut String, indent: usize, s: &str) {

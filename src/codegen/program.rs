@@ -8,7 +8,7 @@ impl Cg {
         let mut body = String::new();
         for s in prog {
             if let Stmt::Fn(f) = s {
-                if f.type_params.is_empty() {
+                if f.type_params.is_empty() && f.extern_abi.is_none() {
                     self.emit_fn(f, &mut body)?;
                     body.push('\n');
                 }
@@ -124,6 +124,30 @@ impl Cg {
 
         let mut out = String::new();
         out.push_str(HEADER);
+        if !self.extern_fns.is_empty() {
+            out.push_str("/* ---- extern \"C\" declarations ---- */\n");
+            let mut foreign: Vec<String> = self.extern_fns.keys().cloned().collect();
+            foreign.sort();
+            for name in &foreign {
+                let info = self.extern_fns[name].clone();
+                let params = if info.params.is_empty() {
+                    "void".to_string()
+                } else {
+                    info.params
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (_, ct))| extern_c_param(ct.c_name(), &format!("a{}", i), *ct))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                line(
+                    &mut out,
+                    0,
+                    &format!("extern {} {}({});", info.ret.c_name(), info.symbol, params),
+                );
+            }
+            out.push('\n');
+        }
         self.emit_enum_typedefs(&mut out);
         self.emit_struct_typedefs(&mut out);
         self.emit_enum_helper_defs(&mut out)?;

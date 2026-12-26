@@ -129,6 +129,47 @@ impl Cg {
         line: usize,
     ) -> Result<Option<(String, CType)>, String> {
         let result = match canon {
+            "ptr_null" => {
+                self.std_check(args, 0, "`ptr_null`/`shunya_suchak`", line)?;
+                ("((void*)0)".to_string(), CType::RawPtr)
+            }
+            "ptr_from_int" => {
+                let label = "`ptr_from_int`/`ank_suchak`";
+                self.std_check(args, 1, label, line)?;
+                let n = self.std_int(&args[0], label, "an Int", line)?;
+                (
+                    format!("((void*)(uintptr_t)(int64_t)({}))", n),
+                    CType::RawPtr,
+                )
+            }
+            "ptr_to_int" => {
+                let label = "`ptr_to_int`/`suchak_ank`";
+                self.std_check(args, 1, label, line)?;
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::RawPtr {
+                    return Err(format!(
+                        "{}: {} expects a RawPtr, found {}",
+                        line,
+                        label,
+                        t.name()
+                    ));
+                }
+                (format!("((int64_t)(uintptr_t)({}))", c), CType::Int)
+            }
+            "ptr_is_null" => {
+                let label = "`ptr_is_null`/`suchak_shunya`";
+                self.std_check(args, 1, label, line)?;
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::RawPtr {
+                    return Err(format!(
+                        "{}: {} expects a RawPtr, found {}",
+                        line,
+                        label,
+                        t.name()
+                    ));
+                }
+                (format!("(({}) == (void*)0)", c), CType::Bool)
+            }
             "str_to_bytes" => {
                 self.std_check(args, 1, "`str_to_bytes`/`akshara_ank`", line)?;
                 let s = self.std_str(&args[0], "`str_to_bytes`", "a Str", line)?;

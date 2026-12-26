@@ -25,6 +25,7 @@ pub(crate) fn values_equal(a: &Value, b: &Value) -> bool {
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Unit, Value::Unit) => true,
+        (Value::RawPtr(x), Value::RawPtr(y)) => x == y,
         (Value::Enum(x), Value::Enum(y)) => enum_values_equal(x, y),
         (Value::Struct(x), Value::Struct(y)) => {
             x.name == y.name
@@ -151,6 +152,13 @@ pub(crate) fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalRe
                 And | Or => return type_error(op, &l, &r, line),
             };
             return Ok(res);
+        }
+        (RawPtr(a), RawPtr(b)) => {
+            return match op {
+                Eq => Ok(Bool(a == b)),
+                Ne => Ok(Bool(a != b)),
+                _ => type_error(op, &l, &r, line),
+            };
         }
         (Enum(a), Enum(b)) => {
             if a.name != b.name || a.type_args != b.type_args {

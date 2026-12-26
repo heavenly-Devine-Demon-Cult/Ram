@@ -127,6 +127,15 @@ pub const KEYWORDS: &[KeywordEntry] = &[
         tier: Tier::ModernExtension,
     },
     KeywordEntry {
+        tok: Tok::Extern,
+        english: "extern",
+        sanskrit_ascii: "bahya",
+        sanskrit_iast: "bāhya",
+        sanskrit_devanagari: "बाह्य",
+        gloss: "external, outside (bāhya); an FFI declaration block is a modern systems extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
         tok: Tok::Let,
         english: "let",
         sanskrit_ascii: "",
@@ -298,6 +307,15 @@ pub const KEYWORDS: &[KeywordEntry] = &[
         sanskrit_iast: "śūnya",
         sanskrit_devanagari: "शून्य",
         gloss: "empty, void, zero; the unit/void type is a modern technical extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
+        tok: Tok::TyRawPtr,
+        english: "RawPtr",
+        sanskrit_ascii: "suchak",
+        sanskrit_iast: "sūcaka",
+        sanskrit_devanagari: "सूचक",
+        gloss: "indicator, pointer (sūcaka); an opaque C pointer handle is a modern technical extension",
         tier: Tier::ModernExtension,
     },
 ];

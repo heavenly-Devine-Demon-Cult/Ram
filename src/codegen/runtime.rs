@@ -1469,6 +1469,26 @@ static bool ram_ascii(const char* s) {
     return true;
 }
 
+/* Validate and copy a C string returned by a foreign function. The C side
+ * keeps ownership of its original buffer; RAM receives a GC-managed copy. */
+static const char* ram_ffi_str(const char* p, const char* symbol) {
+    if (!p) {
+        char msg[256];
+        snprintf(msg, sizeof msg,
+                 "FFI function `%s` returned NULL for Str; return a NUL-terminated UTF-8 string or use RawPtr for nullable pointers",
+                 symbol);
+        ram_fatal(msg);
+    }
+    if (!ram_utf8_valid(p)) {
+        char msg[256];
+        snprintf(msg, sizeof msg,
+                 "FFI function `%s` returned invalid UTF-8 for Str; return valid UTF-8 text or use RawPtr for binary data",
+                 symbol);
+        ram_fatal(msg);
+    }
+    return ram_str_dup(p);
+}
+
 static const char* ram_path_join(const char* a, const char* b) {
     if (!*a) return b;
     if (!*b) return a;

@@ -1470,6 +1470,8 @@ impl<'a> Interp<'a> {
                     params: ps,
                     ret: Some(ret_ty),
                     body: body.clone(),
+                    extern_abi: None,
+                    c_symbol: None,
                     line: *line,
                 };
                 let captures = self.capture_visible();

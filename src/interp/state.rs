@@ -246,6 +246,8 @@ impl<'a> Interp<'a> {
             params,
             ret: Some(ret),
             body: f.body.clone(),
+            extern_abi: None,
+            c_symbol: None,
             line: f.line,
         };
         Ok(Value::Closure(Rc::new(ClosureVal {

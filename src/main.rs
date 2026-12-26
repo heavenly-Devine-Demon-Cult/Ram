@@ -61,13 +61,19 @@ PROJECT COMMANDS (run inside a directory containing ram.toml):
     ram test --filter <text>           Only run tests whose file::name contains text
 
 BUILD OPTIONS:
-    -o <out>     Output binary path (default: file without extension, or target/<package>)
-    --keep-c     Keep the generated .c file next to the output
+    -o <out>          Output binary path (default: file without extension, or target/<package>)
+    --keep-c          Keep the generated .c file next to the output
+    --link-lib <name> Link a system/user library (repeatable; passed as -l<name>)
+    --link-search <d> Add a library search directory (repeatable; passed as -L<d>)
+    --link-object <f> Link an object/archive file (repeatable)
 
 MANIFEST (ram.toml):
     [package]      name, version, optional entry (default src/main.ram) and src (default src)
     [dependencies] name = {{ path = \"../dep\" }} or {{ git = \"URL\", rev = \"...\" }}
-    [build]        optional opt = \"O0\"..\"O3\"|\"Os\", keep_c = true|false
+    [build]        optional opt = \"O0\"..\"O3\"|\"Os\", keep_c = true|false,
+                   link_libs = [\"m\"], link_search = [\"native\"], link_objects = [\"native/helper.o\"]
+    FFI / C interop: extern \"C\" {{ fn name(arg: Int) -> Int ... }} (native backend only)
+    Compiler selection: set CC to override clang/gcc/cc detection
     Package imports: import \"pkg:package/file.ram\" as alias
 "
     );
@@ -119,13 +125,22 @@ fn check_program(prog: &[ast::Stmt]) -> Result<String, String> {
     codegen::generate(prog)
 }
 
-fn build_project(proj: &Project, output: Option<PathBuf>, keep_c_flag: bool) -> Result<(), String> {
+fn build_project(
+    proj: &Project,
+    output: Option<PathBuf>,
+    keep_c_flag: bool,
+    extra_links: &project::LinkOptions,
+) -> Result<(), String> {
     let prog = load_project_entry(proj)?;
     let c_code = check_program(&prog)?;
     let out_path = output.unwrap_or_else(|| project::default_binary_path(proj));
     let keep_c = keep_c_flag || proj.keep_c;
+    let mut links = proj.link.clone();
+    links.libs.extend(extra_links.libs.iter().cloned());
+    links.search.extend(extra_links.search.iter().cloned());
+    links.objects.extend(extra_links.objects.iter().cloned());
     let cache_dir = proj.root.join(".ram").join("cache").join("bin");
-    let key = project::build_cache_key("bin", &proj.opt, &c_code);
+    let key = project::build_cache_key("bin", &proj.opt, &c_code, &links);
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let cache_path = cache_dir.join(format!("{}{}", key, suffix));
     let c_path = out_path.with_extension("c");
@@ -150,7 +165,7 @@ fn build_project(proj: &Project, output: Option<PathBuf>, keep_c_flag: bool) -> 
                 .map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
         }
     } else {
-        project::compile_c_code(&c_code, &c_path, &out_path, &proj.opt)?;
+        project::compile_c_code(&c_code, &c_path, &out_path, &proj.opt, &links)?;
         fs::create_dir_all(&cache_dir)
             .map_err(|e| format!("cannot create `{}`: {}", cache_dir.display(), e))?;
         fs::copy(&out_path, &cache_path)
@@ -342,6 +357,7 @@ fn main() {
             let mut input: Option<String> = None;
             let mut output: Option<PathBuf> = None;
             let mut keep_c = false;
+            let mut raw_links = project::LinkOptions::default();
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -356,6 +372,27 @@ fn main() {
                         keep_c = true;
                         i += 1;
                     }
+                    "--link-lib" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --link-lib");
+                        }
+                        raw_links.libs.push(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--link-search" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --link-search");
+                        }
+                        raw_links.search.push(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--link-object" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --link-object");
+                        }
+                        raw_links.objects.push(args[i + 1].clone());
+                        i += 2;
+                    }
                     other if other.starts_with('-') => {
                         die(&format!("unknown build option `{}`", other))
                     }
@@ -368,9 +405,11 @@ fn main() {
                     }
                 }
             }
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             if let Some(input) = input {
                 let (prog, _) = load_path(&input).unwrap_or_else(|e| die(&e));
                 let c_code = check_program(&prog).unwrap_or_else(|e| die(&e));
+                let links = raw_links.resolved(&cwd);
                 let in_path = Path::new(&input);
                 let out_path = match output {
                     Some(p) => p,
@@ -387,15 +426,16 @@ fn main() {
                     }
                 };
                 let c_path = out_path.with_extension("c");
-                project::compile_c_code(&c_code, &c_path, &out_path, "O3")
+                project::compile_c_code(&c_code, &c_path, &out_path, "O3", &links)
                     .unwrap_or_else(|e| die(&e));
                 if !keep_c {
                     let _ = fs::remove_file(&c_path);
                 }
                 println!("built {} -> {}", input, out_path.display());
             } else {
+                let extra_links = raw_links.resolved(&cwd);
                 let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
-                build_project(&proj, output, keep_c).unwrap_or_else(|e| die(&e));
+                build_project(&proj, output, keep_c, &extra_links).unwrap_or_else(|e| die(&e));
             }
         }
         other => die(&format!("unknown command `{}` (try `ram help`)", other)),

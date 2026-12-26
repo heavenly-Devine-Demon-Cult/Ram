@@ -4,6 +4,7 @@ mod arrays_structs;
 mod basics;
 mod common;
 mod enums_patterns;
+mod ffi;
 mod functions;
 mod generic_data_types;
 mod input_env;

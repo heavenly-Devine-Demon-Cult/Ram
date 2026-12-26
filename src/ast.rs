@@ -7,6 +7,8 @@ pub enum Type {
     Bool,
     Str,
     Unit,
+    /// Opaque C pointer exposed to RAM as an untyped native handle (`RawPtr`/`Suchak`).
+    RawPtr,
     Array(Box<Type>),
     /// Tuple type: `(Int, Str)` or the one-element `(Int,)`.
     Tuple(Vec<Type>),
@@ -177,6 +179,11 @@ pub struct FnDef {
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub body: Vec<Stmt>,
+    /// `Some("C")` for a declaration parsed from an `extern "C" { ... }` block.
+    pub extern_abi: Option<String>,
+    /// Original C symbol name for extern declarations (module canonicalization
+    /// changes `name`, but the linker symbol must stay exact).
+    pub c_symbol: Option<String>,
     pub line: usize,
 }
 
@@ -217,6 +224,8 @@ pub fn trait_default_fn(sig: &TraitMethodSig, target: &Type) -> FnDef {
         params,
         ret: sig.ret.clone(),
         body: sig.body.clone().unwrap_or_default(),
+        extern_abi: None,
+        c_symbol: None,
         line: sig.line,
     }
 }
@@ -545,6 +554,7 @@ impl Type {
             Type::Bool => "Bool".to_string(),
             Type::Str => "Str".to_string(),
             Type::Unit => "Unit".to_string(),
+            Type::RawPtr => "RawPtr".to_string(),
             Type::Array(inner) => format!("[{}]", inner.key()),
             Type::Tuple(elems) => {
                 let parts: Vec<String> = elems.iter().map(|t| t.key()).collect();
@@ -586,6 +596,7 @@ impl Type {
             Type::Bool => "Bool".to_string(),
             Type::Str => "Str".to_string(),
             Type::Unit => "Unit".to_string(),
+            Type::RawPtr => "RawPtr".to_string(),
             Type::Array(inner) => format!("[{}]", inner.display()),
             Type::Tuple(elems) => {
                 let parts: Vec<String> = elems.iter().map(|t| t.display()).collect();
@@ -1717,6 +1728,8 @@ pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
             .collect(),
         ret: f.ret.as_ref().map(|t| subst_type(t, map)),
         body: subst_stmts(&f.body, map),
+        extern_abi: f.extern_abi.clone(),
+        c_symbol: f.c_symbol.clone(),
         line: f.line,
     }
 }

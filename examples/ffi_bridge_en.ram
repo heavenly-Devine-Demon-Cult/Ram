@@ -1,0 +1,31 @@
+// 0.43 FFI example (English keywords).
+// Build the C object once, then link it with RAM:
+//   cc -c examples/ffi_helper.c -o ffi_helper.o
+//   ram build examples/ffi_bridge_en.ram --link-object ffi_helper.o -o ffi_bridge_en
+// FFI programs use the native backend; `ram run` rejects them explicitly.
+
+extern "C" {
+    fn ffi_add(a: Int, b: Int) -> Int
+    fn ffi_scale(x: Float) -> Float
+    fn ffi_greet(name: Str) -> Str
+    fn ffi_buffer_new(n: Int) -> RawPtr
+    fn ffi_buffer_fill(p: RawPtr, n: Int, value: Int)
+    fn ffi_buffer_sum(p: RawPtr, n: Int) -> Int
+    fn ffi_buffer_free(p: RawPtr)
+    fn ffi_apply(cb: fn(Int, Int) -> Int, a: Int, b: Int) -> Int
+}
+
+fn multiply(a: Int, b: Int) -> Int {
+    return a * b;
+}
+
+let p = ffi_buffer_new(4)
+ffi_buffer_fill(p, 4, 3)
+
+println("add = ", ffi_add(20, 22))
+println("scale = ", ffi_scale(4.0))
+println(ffi_greet("RAM"))
+println("null = ", ptr_is_null(p))
+println("sum = ", ffi_buffer_sum(p, 4))
+ffi_buffer_free(p)
+println("callback = ", ffi_apply(multiply, 6, 7))

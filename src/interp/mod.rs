@@ -162,6 +162,9 @@ pub enum Value {
     Bool(bool),
     Str(String),
     Unit,
+    /// Opaque native pointer handle. The interpreter does not call FFI, but
+    /// conversions and equality behave like a machine-word pointer.
+    RawPtr(usize),
     Array(Rc<RefCell<ArrVal>>),
     /// String-keyed map value (reference value).
     Map(Rc<RefCell<MapVal>>),
@@ -184,6 +187,7 @@ impl Value {
             Value::Bool(b) => b.to_string(),
             Value::Str(s) => s.clone(),
             Value::Unit => "()".to_string(),
+            Value::RawPtr(p) => format!("0x{:x}", p),
             Value::Array(a) => {
                 let b = a.borrow();
                 let parts: Vec<String> = b.items.iter().map(|v| v.display()).collect();
@@ -236,6 +240,7 @@ impl Value {
     pub(crate) fn type_of(&self) -> Type {
         match self {
             Value::Int(_) => Type::Int,
+            Value::RawPtr(_) => Type::RawPtr,
             Value::Float(_) => Type::Float,
             Value::Bool(_) => Type::Bool,
             Value::Str(_) => Type::Str,
@@ -282,6 +287,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Bool => "Bool".to_string(),
         Type::Str => "Str".to_string(),
         Type::Unit => "Unit".to_string(),
+        Type::RawPtr => "RawPtr".to_string(),
         Type::Array(inner) => format!("[{}]", type_name(inner)),
         Type::Tuple(elems) => {
             let parts: Vec<String> = elems.iter().map(type_name).collect();

@@ -147,6 +147,7 @@ impl Cg {
             CType::Bool => format!("printf(\"%s\", ({}) ? \"true\" : \"false\");", code),
             CType::Str => format!("printf(\"%s\", {});", code),
             CType::Unit => "(void)0;".to_string(),
+            CType::RawPtr => format!("printf(\"%p\", {});", code),
             CType::Struct(n) => format!("{}({});", struct_print_fn(n), code),
             CType::Enum(n) => format!("{}({});", enum_print_fn(n), code),
             CType::Tuple(elems) => {
@@ -207,6 +208,7 @@ impl Cg {
             CType::Int | CType::Float | CType::Bool => format!("(({}) == ({}))", a, b),
             CType::Str => format!("(strcmp({}, {}) == 0)", a, b),
             CType::Unit => "true".to_string(),
+            CType::RawPtr => format!("(({}) == ({}))", a, b),
             CType::Struct(n) => format!("{}({}, {})", struct_eq_fn(n), a, b),
             CType::Enum(n) => format!("{}({}, {})", enum_eq_fn(n), a, b),
             CType::Tuple(elems) => {

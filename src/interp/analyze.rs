@@ -189,8 +189,20 @@ pub(crate) fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
     })
 }
 
+fn reject_ffi_in_interpreter(fns: &HashMap<&str, &FnDef>) -> Result<(), String> {
+    if let Some((_, f)) = fns.iter().find(|(_, f)| f.extern_abi.is_some()) {
+        return Err(format!(
+            "{}: FFI declaration `{}` uses the native C ABI; the interpreter does not execute foreign calls. Build with `ram build` (or test FFI code with `ram test --native`).",
+            f.line,
+            strip_module_prefixes(&f.name)
+        ));
+    }
+    Ok(())
+}
+
 pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
     let info = analyze(prog)?;
+    reject_ffi_in_interpreter(&info.fns)?;
     let concrete_structs: HashMap<String, Rc<StructDef>> = info
         .structs
         .iter()
@@ -242,6 +254,7 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
 /// statements. Used by the project test runner.
 pub fn run_test(prog: &[Stmt], test_name: &str) -> Result<(), String> {
     let info = analyze(prog)?;
+    reject_ffi_in_interpreter(&info.fns)?;
     let Some(f) = info.fns.get(test_name).copied().cloned() else {
         return Err(format!("test function `{}` was not found", test_name));
     };

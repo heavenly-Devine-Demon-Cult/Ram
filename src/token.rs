@@ -18,6 +18,7 @@ pub enum Tok {
     Import,   // import / agama
     Use,      // use / upayoga
     Pub,      // pub / prakasha (public visibility)
+    Extern,   // extern / bahya (foreign C ABI declarations)
     Let,      // let (English immutable declaration)
     Mut,      // mut (English mutable modifier)
     Dhruva,   // dhruva (Sanskrit immutable declaration)
@@ -34,11 +35,12 @@ pub enum Tok {
     False,    // false / asatya
 
     // type keywords
-    TyInt,   // Int / purnanka
-    TyFloat, // Float / dashamsha
-    TyBool,  // Bool / tarka
-    TyStr,   // Str / vakya
-    TyUnit,  // Unit / shunya
+    TyInt,    // Int / purnanka
+    TyFloat,  // Float / dashamsha
+    TyBool,   // Bool / tarka
+    TyStr,    // Str / vakya
+    TyUnit,   // Unit / shunya
+    TyRawPtr, // RawPtr / suchak (opaque C pointer handle)
 
     // punctuation / operators
     LParen,
@@ -106,6 +108,7 @@ pub fn describe(k: &Tok) -> String {
         Tok::Import => "`import`/`agama`".into(),
         Tok::Use => "`use`/`upayoga`".into(),
         Tok::Pub => "`pub`/`prakasha`".into(),
+        Tok::Extern => "`extern`/`bahya`".into(),
         Tok::Let => "`let`".into(),
         Tok::Mut => "`mut`".into(),
         Tok::Dhruva => "`dhruva`".into(),
@@ -125,6 +128,7 @@ pub fn describe(k: &Tok) -> String {
         Tok::TyBool => "`Bool`/`tarka`".into(),
         Tok::TyStr => "`Str`/`vakya`".into(),
         Tok::TyUnit => "`Unit`/`shunya`".into(),
+        Tok::TyRawPtr => "`RawPtr`/`suchak`".into(),
         Tok::LParen => "`(`".into(),
         Tok::RParen => "`)`".into(),
         Tok::LBrace => "`{`".into(),

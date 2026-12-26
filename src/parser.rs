@@ -11,9 +11,35 @@ pub fn parse(toks: Vec<Token>) -> Result<Vec<Stmt>, String> {
     };
     let mut stmts = Vec::new();
     while !p.at_eof() {
+        // `extern "C" { ... }` expands to one extern FnDef per declaration.
+        // Only top-level source positions may introduce foreign declarations.
+        let save = p.pos;
+        let is_pub = p.eat(&Tok::Pub);
+        if p.is(&Tok::Extern) && !p.is_loop_label_start() {
+            let line = p.peek().line;
+            p.advance();
+            stmts.extend(
+                p.parse_extern_block(line, is_pub)?
+                    .into_iter()
+                    .map(Stmt::Fn),
+            );
+            continue;
+        }
+        p.pos = save;
         stmts.push(p.parse_stmt()?);
     }
     Ok(stmts)
+}
+
+/// Loop labels are normally identifiers. The new `extern`/`bahya` keyword is
+/// also accepted as a label so programs using `bahya:` as a loop name still
+/// parse; both spellings share the canonical label name `extern`.
+fn label_name(k: &Tok) -> Option<String> {
+    match k {
+        Tok::Ident(name) => Some(name.clone()),
+        Tok::Extern => Some("extern".to_string()),
+        _ => None,
+    }
 }
 
 /// Flatten a chain of `Ident.field.field` expressions into path segments.
@@ -52,6 +78,20 @@ impl Parser {
             self.pos += 1;
         }
         t
+    }
+
+    /// True when the current token starts `label: while` or `label: for`.
+    /// `bahya`/`extern` is also accepted as a label so existing loops named
+    /// `bahya:` keep working after the keyword was introduced for FFI blocks.
+    fn is_loop_label_start(&self) -> bool {
+        let is_colon = matches!(
+            self.toks.get(self.pos + 1).map(|x| &x.kind),
+            Some(Tok::Colon)
+        );
+        let loop_kw = self.toks.get(self.pos + 2).map(|x| &x.kind);
+        label_name(&self.peek().kind).is_some()
+            && is_colon
+            && matches!(loop_kw, Some(Tok::While) | Some(Tok::For))
     }
 
     fn is(&self, k: &Tok) -> bool {
@@ -358,9 +398,10 @@ impl Parser {
             Tok::TyBool => Type::Bool,
             Tok::TyStr => Type::Str,
             Tok::TyUnit => Type::Unit,
+            Tok::TyRawPtr => Type::RawPtr,
             _ => {
                 return Err(format!(
-                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, a struct name, Option<T>, Result<T, E>, Map<V>, [T] or fn(...) -> T / purnanka, dashamsha, tarka, vakya, shunya), found {}",
+                    "{}:{}: expected a type name (Int, Float, Bool, Str, Unit, RawPtr, a struct name, Option<T>, Result<T, E>, Map<V>, [T] or fn(...) -> T / purnanka, dashamsha, tarka, vakya, shunya, suchak), found {}",
                     t.line,
                     t.col,
                     describe(&t.kind)
@@ -376,14 +417,8 @@ impl Parser {
     fn parse_stmt(&mut self) -> Result<Stmt, String> {
         let t = self.peek().clone();
         // `label: while ...` / `label: for ...` (a loop label).
-        if let Tok::Ident(label) = &t.kind {
-            let is_colon = matches!(
-                self.toks.get(self.pos + 1).map(|x| &x.kind),
-                Some(Tok::Colon)
-            );
-            let loop_kw = self.toks.get(self.pos + 2).map(|x| &x.kind);
-            if is_colon && matches!(loop_kw, Some(Tok::While) | Some(Tok::For)) {
-                let label = label.clone();
+        if let Some(label) = label_name(&t.kind) {
+            if self.is_loop_label_start() {
                 self.advance(); // label
                 self.advance(); // colon
                 let kw = self.peek().clone();
@@ -448,6 +483,10 @@ impl Parser {
                 self.advance();
                 self.parse_impl_def(t.line).map(Stmt::ImplDef)
             }
+            Tok::Extern => Err(format!(
+                "{}:{}: `extern`/`bahya` blocks are only allowed at the top level",
+                t.line, t.col
+            )),
             Tok::Import => {
                 self.advance();
                 let next = self.peek().clone();
@@ -592,6 +631,120 @@ impl Parser {
         })
     }
 
+    /// Parse `extern "C" { fn name(a: Int, ...) -> Ret ... }`. The leading
+    /// `extern` token has already been consumed. Each declaration becomes a
+    /// `FnDef` with `extern_abi`/`c_symbol` set and an empty body.
+    fn parse_extern_block(&mut self, line: usize, is_pub: bool) -> Result<Vec<FnDef>, String> {
+        let abi_tok = self.peek().clone();
+        let abi = match abi_tok.kind {
+            Tok::Str(s) => {
+                self.advance();
+                s
+            }
+            _ => {
+                return Err(format!(
+                    "{}:{}: expected a calling-convention string after `extern`/`bahya` (for example `extern \"C\" {{ ... }}`), found {}",
+                    abi_tok.line,
+                    abi_tok.col,
+                    describe(&abi_tok.kind)
+                ))
+            }
+        };
+        if abi != "C" {
+            return Err(format!(
+                "{}:{}: unsupported calling convention `{}`; only `\"C\"` is supported",
+                abi_tok.line, abi_tok.col, abi
+            ));
+        }
+        self.expect(&Tok::LBrace, "`{` to open the extern block")?;
+        let mut fns = Vec::new();
+        while !self.is(&Tok::RBrace) {
+            if self.at_eof() {
+                return Err(format!(
+                    "{}:{}: unterminated `extern \"C\"` block (missing `}}`)",
+                    line, abi_tok.col
+                ));
+            }
+            if self.eat(&Tok::Semi) || self.eat(&Tok::Comma) {
+                continue;
+            }
+            let decl = self.peek().clone();
+            if !self.eat(&Tok::Fn) {
+                return Err(format!(
+                    "{}:{}: expected `fn`/`kriya` declaration inside `extern \"C\"` block, found {}",
+                    decl.line,
+                    decl.col,
+                    describe(&decl.kind)
+                ));
+            }
+            let name = self.expect_ident("foreign function name")?;
+            if self.is(&Tok::Lt) {
+                return self.err("generic extern functions are not supported");
+            }
+            self.expect(&Tok::LParen, "`(` after foreign function name")?;
+            let mut params = Vec::new();
+            if !self.is(&Tok::RParen) {
+                loop {
+                    if self.eat(&Tok::Mut) || self.eat(&Tok::Cara) {
+                        return self.err("extern functions cannot take `mut`/`cara` receivers");
+                    }
+                    let pname = self.expect_ident("extern parameter name")?;
+                    self.expect(&Tok::Colon, "`:` and a C ABI type after the parameter name")?;
+                    let ty = self.parse_type()?;
+                    params.push(Param {
+                        name: pname,
+                        pattern: None,
+                        ty: Some(ty),
+                        receiver_mut: false,
+                    });
+                    if self.eat(&Tok::Comma) {
+                        if self.is(&Tok::RParen) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect(&Tok::RParen, "`)` after extern parameters")?;
+            let ret = if self.eat(&Tok::Arrow) {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            if self.is(&Tok::LBrace) {
+                return self
+                    .err("extern declarations have no RAM body; call the foreign symbol directly");
+            }
+            // Declarations may be separated by a newline, `;` or `,`.
+            if !(self.eat(&Tok::Semi) || self.eat(&Tok::Comma)) && !self.is(&Tok::RBrace) {
+                let prev_line = if self.pos > 0 {
+                    self.toks[self.pos - 1].line
+                } else {
+                    0
+                };
+                if self.peek().line <= prev_line {
+                    return self
+                        .err("expected a newline, `;`, `,` or `}` after extern declaration");
+                }
+            }
+            fns.push(FnDef {
+                name: name.clone(),
+                is_pub,
+                type_params: Vec::new(),
+                bounds: Vec::new(),
+                params,
+                ret,
+                body: Vec::new(),
+                extern_abi: Some(abi.clone()),
+                c_symbol: Some(name),
+                line: decl.line,
+            });
+        }
+        self.expect(&Tok::RBrace, "`}` to close the extern block")?;
+        Ok(fns)
+    }
+
     fn parse_fn_def(&mut self, line: usize, is_pub: bool) -> Result<FnDef, String> {
         let name = self.expect_ident("function name")?;
         let (type_params, bounds) = self.parse_bounded_type_params()?;
@@ -629,6 +782,8 @@ impl Parser {
                 params,
                 ret,
                 body,
+                extern_abi: None,
+                c_symbol: None,
                 line,
             })
         })();
@@ -1340,9 +1495,8 @@ impl Parser {
     /// Optional label after `break`/`continue`, only when it sits on the same
     /// line (otherwise the next line starts a new statement).
     fn parse_jump_label(&mut self, kw_line: usize) -> Option<String> {
-        if let Tok::Ident(name) = &self.peek().kind {
-            if self.peek().line == kw_line {
-                let name = name.clone();
+        if self.peek().line == kw_line {
+            if let Some(name) = label_name(&self.peek().kind) {
                 self.advance();
                 return Some(name);
             }

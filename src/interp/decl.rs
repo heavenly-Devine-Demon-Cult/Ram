@@ -51,7 +51,7 @@ pub(crate) fn validate_structs(
         enums: &HashMap<String, &EnumDef>,
     ) -> Result<(), String> {
         match t {
-            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Unit => Ok(()),
+            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Unit | Type::RawPtr => Ok(()),
             Type::Array(i) | Type::Option(i) | Type::Map(i) | Type::Iter(i) => {
                 check_func_names(i, structs, enums)
             }
@@ -192,7 +192,7 @@ pub(crate) fn validate_enums(
         enums: &HashMap<String, &EnumDef>,
     ) -> Result<(), String> {
         match t {
-            Type::Int | Type::Float | Type::Bool | Type::Str => Ok(()),
+            Type::Int | Type::Float | Type::Bool | Type::Str | Type::RawPtr => Ok(()),
             Type::Unit => Err("payload field cannot have type Unit".to_string()),
             Type::Associated { .. } | Type::Dyn(_) => Ok(()),
             Type::Param(p) => Err(format!("unknown type `{}`", p)),
