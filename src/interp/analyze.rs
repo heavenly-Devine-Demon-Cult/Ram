@@ -31,7 +31,11 @@ pub(crate) fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
                 fns.insert(f.name.as_str(), f);
             }
             Stmt::StructDef(sd) => {
-                if sd.name == "Option" || sd.name == "Result" || sd.name == "Map" {
+                if sd.name == "Option"
+                    || sd.name == "Result"
+                    || sd.name == "Map"
+                    || sd.name == "Iterator"
+                {
                     return Err(format!(
                         "{}: `{}` is reserved for the built-in type",
                         sd.line,
@@ -58,7 +62,11 @@ pub(crate) fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
                 }
             }
             Stmt::EnumDef(ed) => {
-                if ed.name == "Option" || ed.name == "Result" || ed.name == "Map" {
+                if ed.name == "Option"
+                    || ed.name == "Result"
+                    || ed.name == "Map"
+                    || ed.name == "Iterator"
+                {
                     return Err(format!(
                         "{}: `{}` is reserved for the built-in enum",
                         ed.line,

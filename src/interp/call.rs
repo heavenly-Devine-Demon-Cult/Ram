@@ -30,6 +30,16 @@ impl<'a> Interp<'a> {
         };
         if let Some(canon) = canon {
             match canon {
+                "range" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `range`/`shreni` expects 2 arguments (start, end), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    return self.builtin_range(args[0].clone(), args[1].clone(), line);
+                }
                 "print" | "println" => {
                     let mut out = String::new();
                     for a in &args {

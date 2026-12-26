@@ -12,6 +12,7 @@ mod calls;
 mod ctype;
 mod expr;
 mod functions;
+mod iter;
 mod lower;
 mod pattern;
 mod program;

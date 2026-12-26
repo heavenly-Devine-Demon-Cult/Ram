@@ -236,6 +236,24 @@ pub fn generate(prog: &[Stmt], title: &str) -> String {
         }
     }
 
+    out.push_str("## Standard Iterator Protocol\n\n");
+    out.push_str("Built-in traits (reserved names; implemented automatically for built-in collections and lazy iterators):\n\n");
+    out.push_str("- `trait Iterator { type Item; fn next(mut self) -> Option<Self::Item> }`\n");
+    out.push_str("- `trait IntoIterator { type Item; type IntoIter; fn into_iter(self) -> Self::IntoIter }`\n\n");
+    out.push_str("Built-in lazy sources: `array.iter()`, `string.iter()`, `map.iter()` (yields `(Str, V)` tuples), `range(start, end)` / `shreni(start, end)` (yields `Int` from `start` up to but excluding `end`).\n\n");
+    out.push_str("Built-in lazy adapters and terminals (English canonical; Sanskrit aliases in parentheses):\n\n");
+    out.push_str("- `map(f)` (`pratyek_parivartay`)\n");
+    out.push_str("- `filter(pred)` (`pratyek_chayana`)\n");
+    out.push_str("- `flat_map(f)` (`pratyek_vistara`)\n");
+    out.push_str("- `take(n)` (`grah`), `skip(n)` (`tyaj`)\n");
+    out.push_str(
+        "- `zip(other)` (`yugm`), `chain(other)` (`shrinkhala`), `enumerate()` (`ganay`)\n",
+    );
+    out.push_str(
+        "- `next()` (`uttara`), `collect()` (`sangrah`), `collect_map()` (`sangrah_kosh`)\n\n",
+    );
+    out.push_str("`for`/`prati` loops consume arrays, strings, maps, ranges and built-in iterators directly, and use `IntoIterator.into_iter()` followed by `Iterator.next()` for user-defined types. Existing eager array helpers (`map`, `filter`, `flat_map`, `any`, `all`, `find`, `reduce`, `sort_by`) remain available for compatibility.\n\n");
+
     out.push_str("## Implementations\n\n");
     if impls.is_empty() {
         out.push_str("_No trait implementations._\n\n");

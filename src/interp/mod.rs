@@ -18,6 +18,7 @@ mod analyze;
 mod call;
 mod decl;
 mod exec;
+mod iter;
 mod match_validate;
 mod pattern;
 mod state;
@@ -50,6 +51,69 @@ pub struct MapVal {
 
 /// Struct (record) value. Structs are value types: assigning or passing a
 /// struct copies its fields (arrays stored inside still share their storage).
+/// Lazy iterator value. Like arrays and maps, an iterator is a single-pass
+/// reference handle shared by every copy of the value.
+#[derive(Debug, Clone)]
+pub struct IterVal {
+    pub elem: Type,
+    pub state: IterState,
+}
+
+#[derive(Debug, Clone)]
+pub enum IterState {
+    Array {
+        arr: Rc<RefCell<ArrVal>>,
+        idx: usize,
+    },
+    Str {
+        chars: Vec<char>,
+        idx: usize,
+    },
+    Map {
+        map: Rc<RefCell<MapVal>>,
+        idx: usize,
+    },
+    Range {
+        cur: i64,
+        end: i64,
+    },
+    MapFn {
+        up: Rc<RefCell<IterVal>>,
+        f: Rc<ClosureVal>,
+    },
+    Filter {
+        up: Rc<RefCell<IterVal>>,
+        pred: Rc<ClosureVal>,
+    },
+    Take {
+        up: Rc<RefCell<IterVal>>,
+        remaining: i64,
+    },
+    Skip {
+        up: Rc<RefCell<IterVal>>,
+        remaining: i64,
+    },
+    Zip {
+        a: Rc<RefCell<IterVal>>,
+        b: Rc<RefCell<IterVal>>,
+    },
+    Enumerate {
+        up: Rc<RefCell<IterVal>>,
+        idx: i64,
+    },
+    Chain {
+        a: Rc<RefCell<IterVal>>,
+        b: Rc<RefCell<IterVal>>,
+        second: bool,
+    },
+    FlatMap {
+        up: Rc<RefCell<IterVal>>,
+        f: Rc<ClosureVal>,
+        inner: Option<Rc<RefCell<ArrVal>>>,
+        inner_idx: usize,
+    },
+}
+
 #[derive(Clone, Debug)]
 pub struct StructVal {
     pub name: String,
@@ -89,6 +153,8 @@ pub enum Value {
     Array(Rc<RefCell<ArrVal>>),
     /// String-keyed map value (reference value).
     Map(Rc<RefCell<MapVal>>),
+    /// Lazy iterator value (single-pass reference handle).
+    Iter(Rc<RefCell<IterVal>>),
     /// Tuple value. Tuples are immutable, so sharing the vector is not observable.
     Tuple(Vec<Value>),
     Struct(StructVal),
@@ -118,6 +184,7 @@ impl Value {
                     .collect();
                 format!("Map {{ {} }}", parts.join(", "))
             }
+            Value::Iter(_) => "<iterator>".to_string(),
             Value::Tuple(elems) => {
                 let parts: Vec<String> = elems.iter().map(|v| v.display()).collect();
                 if elems.len() == 1 {
@@ -160,6 +227,7 @@ impl Value {
             Value::Unit => Type::Unit,
             Value::Array(a) => Type::Array(Box::new(a.borrow().elem.clone())),
             Value::Map(m) => Type::Map(Box::new(m.borrow().val.clone())),
+            Value::Iter(it) => Type::Iter(Box::new(it.borrow().elem.clone())),
             Value::Tuple(elems) => Type::Tuple(elems.iter().map(|v| v.type_of()).collect()),
             Value::Struct(s) => {
                 if s.type_args.is_empty() {
@@ -218,6 +286,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Option(inner) => format!("Option<{}>", type_name(inner)),
         Type::Result(ok, err) => format!("Result<{}, {}>", type_name(ok), type_name(err)),
         Type::Map(inner) => format!("Map<{}>", type_name(inner)),
+        Type::Iter(inner) => format!("Iterator<{}>", type_name(inner)),
         Type::Func(params, ret) => {
             let ps = params.iter().map(type_name).collect::<Vec<_>>().join(", ");
             if matches!(ret.as_ref(), Type::Unit) {

@@ -326,6 +326,29 @@ impl Cg {
         line_no: usize,
     ) -> Result<(String, CType), String> {
         match canon {
+            "range" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "{}: `range`/`shreni` expects 2 arguments (start, end), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (sc, st) = self.emit_expr(&args[0])?;
+                let (ec, et) = self.emit_expr(&args[1])?;
+                if st != CType::Int || et != CType::Int {
+                    return Err(format!(
+                        "{}: `range`/`shreni` bounds must be Int, found {} and {}",
+                        line_no,
+                        st.name(),
+                        et.name()
+                    ));
+                }
+                Ok((
+                    format!("ram_iter_range({}, {})", sc, ec),
+                    CType::Iter(Box::leak(Box::new(CType::Int))),
+                ))
+            }
             "map" | "filter" | "reduce" | "sort_by" | "any" | "all" | "find" | "flat_map" => {
                 let label = match canon {
                     "map" => "map/pratyek_parivartay",

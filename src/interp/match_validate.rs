@@ -840,7 +840,7 @@ pub(crate) fn check_struct_cycles(
                 }
                 Ok(())
             }
-            Type::Array(inner) | Type::Option(inner) | Type::Map(inner) => {
+            Type::Array(inner) | Type::Option(inner) | Type::Map(inner) | Type::Iter(inner) => {
                 walk(inner, stack, structs, enums, generic_structs, generic_enums)
             }
             Type::Result(a, b) => {

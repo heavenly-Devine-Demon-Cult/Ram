@@ -89,7 +89,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.ram",
-          "match": "\\b(Int|purnanka|pūrṇāṅka|पूर्णाङ्क|Float|dashamsha|daśāṃśa|दशांश|Bool|tarka|तर्क|Str|vakya|vākya|वाक्य|Unit|shunya|śūnya|शून्य|Option|Result|Map|fn|kriya)\\b"
+          "match": "\\b(Int|purnanka|pūrṇāṅka|पूर्णाङ्क|Float|dashamsha|daśāṃśa|दशांश|Bool|tarka|तर्क|Str|vakya|vākya|वाक्य|Unit|shunya|śūnya|शून्य|Option|Result|Map|Iterator|IntoIterator|fn|kriya)\\b"
         },
         {
           "name": "entity.name.type.ram",

@@ -938,6 +938,231 @@ static uint64_t ram_closure_call(RamClosure* c, int64_t argc, uint64_t* argv) {
     return c->code((void*)c->env, argc, argv);
 }
 
+/* ---- lazy iterators ----
+ * All iterator values share one runtime representation (`RamIter*`). Raw
+ * item slots use the same uint64_t encoding as arrays and closure arguments,
+ * so adapters are element-type agnostic and monomorphization only needs to
+ * decode callback results at the typed AST boundary. */
+typedef enum {
+    RAM_ITER_ARRAY = 0,
+    RAM_ITER_STR,
+    RAM_ITER_MAP,
+    RAM_ITER_RANGE,
+    RAM_ITER_MAP_FN,
+    RAM_ITER_FILTER,
+    RAM_ITER_TAKE,
+    RAM_ITER_SKIP,
+    RAM_ITER_ZIP,
+    RAM_ITER_ENUMERATE,
+    RAM_ITER_CHAIN,
+    RAM_ITER_FLATMAP
+} RamIterKind;
+typedef struct RamIter RamIter;
+struct RamIter {
+    RamIterKind kind;
+    RamIter* a;
+    RamIter* b;
+    RamClosure* fn;
+    RamArr* arr;
+    RamMap* map;
+    const char* s;
+    RamArr* inner;
+    int64_t i;
+    int64_t j;
+    int64_t state;
+};
+static RamIter* ram_iter_new(RamIterKind kind) {
+    RamIter* it = (RamIter*)malloc(sizeof(RamIter));
+    if (!it) ram_fatal("out of memory");
+    memset(it, 0, sizeof(RamIter));
+    it->kind = kind;
+    return it;
+}
+static RamIter* ram_iter_array(RamArr* a) {
+    RamIter* it = ram_iter_new(RAM_ITER_ARRAY);
+    it->arr = a;
+    return it;
+}
+static RamIter* ram_iter_str(const char* s) {
+    RamIter* it = ram_iter_new(RAM_ITER_STR);
+    it->s = s;
+    return it;
+}
+static RamIter* ram_iter_map(RamMap* m) {
+    RamIter* it = ram_iter_new(RAM_ITER_MAP);
+    it->map = m;
+    return it;
+}
+static RamIter* ram_iter_range(int64_t start, int64_t end) {
+    RamIter* it = ram_iter_new(RAM_ITER_RANGE);
+    it->i = start;
+    it->j = end;
+    return it;
+}
+static RamIter* ram_iter_map_fn(RamIter* up, RamClosure* fn) {
+    RamIter* it = ram_iter_new(RAM_ITER_MAP_FN);
+    it->a = up;
+    it->fn = fn;
+    return it;
+}
+static RamIter* ram_iter_filter(RamIter* up, RamClosure* pred) {
+    RamIter* it = ram_iter_new(RAM_ITER_FILTER);
+    it->a = up;
+    it->fn = pred;
+    return it;
+}
+static RamIter* ram_iter_take(RamIter* up, int64_t n) {
+    if (n < 0) ram_fatal("take count cannot be negative");
+    RamIter* it = ram_iter_new(RAM_ITER_TAKE);
+    it->a = up;
+    it->j = n;
+    return it;
+}
+static RamIter* ram_iter_skip(RamIter* up, int64_t n) {
+    if (n < 0) ram_fatal("skip count cannot be negative");
+    RamIter* it = ram_iter_new(RAM_ITER_SKIP);
+    it->a = up;
+    it->j = n;
+    return it;
+}
+static RamIter* ram_iter_zip(RamIter* a, RamIter* b) {
+    RamIter* it = ram_iter_new(RAM_ITER_ZIP);
+    it->a = a;
+    it->b = b;
+    return it;
+}
+static RamIter* ram_iter_enumerate(RamIter* up) {
+    RamIter* it = ram_iter_new(RAM_ITER_ENUMERATE);
+    it->a = up;
+    return it;
+}
+static RamIter* ram_iter_chain(RamIter* a, RamIter* b) {
+    RamIter* it = ram_iter_new(RAM_ITER_CHAIN);
+    it->a = a;
+    it->b = b;
+    return it;
+}
+static RamIter* ram_iter_flat_map(RamIter* up, RamClosure* fn) {
+    RamIter* it = ram_iter_new(RAM_ITER_FLATMAP);
+    it->a = up;
+    it->fn = fn;
+    return it;
+}
+static bool ram_iter_next(RamIter* it, uint64_t* out) {
+    if (!it) ram_fatal("called next on a null iterator");
+    uint64_t v = 0;
+    switch (it->kind) {
+    case RAM_ITER_ARRAY:
+        if (it->i >= it->arr->len) return false;
+        *out = it->arr->data[it->i++];
+        return true;
+    case RAM_ITER_STR: {
+        int64_t n = ram_str_len(it->s);
+        if (it->i >= n) return false;
+        *out = (uint64_t)(uintptr_t)ram_str_at(it->s, it->i);
+        it->i++;
+        return true;
+    }
+    case RAM_ITER_MAP:
+        if (it->i >= it->map->len) return false;
+        {
+            RamTuple* t = ram_tuple_new(2);
+            t->data[0] = (uint64_t)(uintptr_t)it->map->data[it->i].key;
+            t->data[1] = it->map->data[it->i].val;
+            it->i++;
+            *out = (uint64_t)(uintptr_t)t;
+        }
+        return true;
+    case RAM_ITER_RANGE:
+        if (it->i >= it->j) return false;
+        *out = (uint64_t)(int64_t)it->i;
+        if (it->i == INT64_MAX) it->i = it->j; else it->i++;
+        return true;
+    case RAM_ITER_MAP_FN:
+        if (!ram_iter_next(it->a, &v)) return false;
+        {
+            uint64_t argv[1];
+            argv[0] = v;
+            *out = ram_closure_call(it->fn, 1, argv);
+        }
+        return true;
+    case RAM_ITER_FILTER:
+        while (ram_iter_next(it->a, &v)) {
+            uint64_t argv[1];
+            argv[0] = v;
+            if (ram_closure_call(it->fn, 1, argv)) {
+                *out = v;
+                return true;
+            }
+        }
+        return false;
+    case RAM_ITER_TAKE:
+        if (it->j <= 0) return false;
+        if (!ram_iter_next(it->a, out)) {
+            it->j = 0;
+            return false;
+        }
+        it->j--;
+        return true;
+    case RAM_ITER_SKIP:
+        while (it->j > 0) {
+            uint64_t discard = 0;
+            if (!ram_iter_next(it->a, &discard)) {
+                it->j = 0;
+                return false;
+            }
+            it->j--;
+        }
+        return ram_iter_next(it->a, out);
+    case RAM_ITER_ZIP:
+        if (!ram_iter_next(it->a, &v)) return false;
+        {
+            uint64_t vb = 0;
+            if (!ram_iter_next(it->b, &vb)) return false;
+            RamTuple* t = ram_tuple_new(2);
+            t->data[0] = v;
+            t->data[1] = vb;
+            *out = (uint64_t)(uintptr_t)t;
+        }
+        return true;
+    case RAM_ITER_ENUMERATE:
+        if (!ram_iter_next(it->a, &v)) return false;
+        {
+            RamTuple* t = ram_tuple_new(2);
+            t->data[0] = (uint64_t)(int64_t)it->i;
+            t->data[1] = v;
+            it->i++;
+            *out = (uint64_t)(uintptr_t)t;
+        }
+        return true;
+    case RAM_ITER_CHAIN:
+        if (it->state == 0) {
+            if (ram_iter_next(it->a, out)) return true;
+            it->state = 1;
+        }
+        return ram_iter_next(it->b, out);
+    case RAM_ITER_FLATMAP:
+        for (;;) {
+            if (it->inner) {
+                if (it->i < it->inner->len) {
+                    *out = it->inner->data[it->i++];
+                    return true;
+                }
+                it->inner = NULL;
+                it->i = 0;
+            }
+            if (!ram_iter_next(it->a, &v)) return false;
+            {
+                uint64_t argv[1];
+                argv[0] = v;
+                it->inner = (RamArr*)(uintptr_t)ram_closure_call(it->fn, 1, argv);
+                it->i = 0;
+            }
+        }
+    }
+    return false;
+}
+
 /* ---- string helpers over arrays: split, join ---- */
 static RamArr* ram_str_split(const char* s, const char* sep) {
     RamArr* out = ram_arr_new(4);

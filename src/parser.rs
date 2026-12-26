@@ -264,6 +264,26 @@ impl Parser {
                 self.expect(&Tok::Gt, "`>`")?;
                 return Ok(Type::Map(Box::new(inner)));
             }
+            if name == "Iterator" {
+                let line = t.line;
+                let col = t.col;
+                self.advance();
+                if !self.eat(&Tok::Lt) {
+                    return Err(format!(
+                        "{}:{}: `Iterator` needs one type argument, e.g. `Iterator<Int>`",
+                        line, col
+                    ));
+                }
+                let inner = self.parse_type()?;
+                if self.eat(&Tok::Comma) {
+                    return Err(format!(
+                        "{}:{}: `Iterator` expects exactly 1 type argument",
+                        line, col
+                    ));
+                }
+                self.expect(&Tok::Gt, "`>`")?;
+                return Ok(Type::Iter(Box::new(inner)));
+            }
             if self.type_params.iter().any(|p| p == name) {
                 let name = name.clone();
                 let double_colon = matches!(
@@ -2383,6 +2403,7 @@ fn fix_param_type(t: Type, names: &std::collections::HashSet<String>) -> Type {
             Box::new(fix_param_type(*b, names)),
         ),
         Type::Map(x) => Type::Map(Box::new(fix_param_type(*x, names))),
+        Type::Iter(x) => Type::Iter(Box::new(fix_param_type(*x, names))),
         Type::Func(ps, r) => Type::Func(
             ps.into_iter().map(|x| fix_param_type(x, names)).collect(),
             Box::new(fix_param_type(*r, names)),

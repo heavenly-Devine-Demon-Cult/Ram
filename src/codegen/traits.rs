@@ -5,6 +5,9 @@ impl Cg {
         if depth > 32 {
             return false;
         }
+        if builtin_implements_trait(ty, tref) {
+            return true;
+        }
         for im in &self.impls {
             if im.trait_name != tref.name {
                 continue;
@@ -114,7 +117,7 @@ impl Cg {
         normalize_assoc_fn(&with_impl, &self.impls)
     }
 
-    fn resolve_impl_method(
+    pub(crate) fn resolve_impl_method(
         &mut self,
         trait_filter: Option<&TraitRef>,
         method: &str,
@@ -380,6 +383,9 @@ impl Cg {
         line_no: usize,
     ) -> Result<(String, CType), String> {
         let (rcode, rct) = self.emit_expr(receiver)?;
+        if let Some(found) = self.emit_iter_method(receiver, &rcode, rct, method, args, line_no)? {
+            return Ok(found);
+        }
         // Struct fields holding function values remain callable as methods.
         if let CType::Struct(n) = rct {
             if let Some(info) = self.structs.get(n).cloned() {

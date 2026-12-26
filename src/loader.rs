@@ -834,6 +834,7 @@ impl<'a> Resolver<'a> {
                 Box::new(self.resolve_type(err, line)?),
             ),
             Type::Map(inner) => Type::Map(Box::new(self.resolve_type(inner, line)?)),
+            Type::Iter(inner) => Type::Iter(Box::new(self.resolve_type(inner, line)?)),
             Type::Associated { base, name } => Type::Associated {
                 base: Box::new(self.resolve_type(base, line)?),
                 name: name.clone(),
@@ -1501,6 +1502,16 @@ impl<'a> Resolver<'a> {
                     });
                 }
                 if !enum_name.contains('.') {
+                    if enum_name == "Iterator" || enum_name == "IntoIterator" {
+                        return Ok(Expr::TraitCall {
+                            trait_name: enum_name.clone(),
+                            trait_args: type_args,
+                            trait_assoc: Vec::new(),
+                            method: variant.clone(),
+                            args,
+                            line: *line,
+                        });
+                    }
                     if let Some(sym) = self.visible.get(enum_name) {
                         if sym.kind == SymKind::Trait {
                             return Ok(Expr::TraitCall {

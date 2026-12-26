@@ -1,0 +1,63 @@
+// Lazy iterator pipelines and the collection protocol (Romanized Sanskrit).
+// Eager helpers remain available; lazy adapters only run when consumed.
+
+kriya dviguna(n: purnanka) -> purnanka {
+    phala n * 2
+}
+
+kriya samam(n: purnanka) -> tarka {
+    phala n % 2 == 0
+}
+
+kriya dvirup(n: purnanka) -> [purnanka] {
+    phala [n, n * 10]
+}
+
+dhruva sankhya = [1, 2, 3, 4, 5]
+likh_pankti("eager=", pratyek_parivartay(pratyek_chayana(sankhya, samam), dviguna))
+likh_pankti("lazy=", sankhya.avritti().pratyek_chayana(samam).pratyek_parivartay(dviguna).sangrah())
+likh_pankti("window=", sankhya.avritti().tyaj(1).grah(3).sangrah())
+likh_pankti("zip=", ["a", "b", "c"].avritti().yugm([10, 20].avritti()).sangrah())
+likh_pankti("enum=", ["x", "y"].avritti().ganay().pratyek_parivartay(kriya(p: (purnanka, vakya)) -> vakya { phala to_str(p.0) + ":" + p.1 }).sangrah())
+likh_pankti("chain=", [1, 2].avritti().shrinkhala([3, 4].avritti()).sangrah())
+likh_pankti("flat=", [1, 2, 3].avritti().pratyek_vistara(dvirup).sangrah())
+likh_pankti("range=", shreni(1, 5).pratyek_parivartay(dviguna).sangrah())
+
+cara kosh: Map<purnanka> = Map<purnanka>()
+kosh_nikshepay(kosh, "a", 1)
+kosh_nikshepay(kosh, "b", 2)
+likh_pankti("map_keys=", kosh.avritti().pratyek_parivartay(kriya(p: (vakya, purnanka)) -> vakya { phala p.0 }).sangrah())
+likh_pankti("map_double=", kosh.avritti().pratyek_parivartay(kriya(p: (vakya, purnanka)) -> (vakya, purnanka) { phala (p.0, p.1 * 2) }).sangrah_kosh())
+
+rachana Ganana {
+    cur: purnanka,
+}
+
+anushthana Iterator for Ganana {
+    type Item = purnanka
+    kriya next(mut self) -> Option<purnanka> {
+        yadi self.cur <= 0 {
+            phala Option.None
+        }
+        dhruva v = self.cur
+        self.cur = self.cur - 1
+        phala Option<purnanka>.Some(v)
+    }
+}
+
+anushthana IntoIterator for Ganana {
+    type Item = purnanka
+    type IntoIter = Ganana
+    kriya into_iter(self) -> Ganana {
+        phala self
+    }
+}
+
+cara ganana = Ganana { cur: 3 }
+likh_pankti("custom_next=", ganana.next())
+likh_pankti("custom_rest=", ganana.sangrah())
+dhruva ganana2 = Ganana { cur: 4 }
+prati v madhye ganana2 {
+    likh(v, " ")
+}
+likh_pankti("")

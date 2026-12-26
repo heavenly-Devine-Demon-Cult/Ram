@@ -25,6 +25,7 @@ fn replace_self_assoc(t: &Type, assoc: &[(String, Type)]) -> Type {
             Box::new(replace_self_assoc(b, assoc)),
         ),
         Type::Map(x) => Type::Map(Box::new(replace_self_assoc(x, assoc))),
+        Type::Iter(x) => Type::Iter(Box::new(replace_self_assoc(x, assoc))),
         Type::Func(ps, r) => Type::Func(
             ps.iter().map(|x| replace_self_assoc(x, assoc)).collect(),
             Box::new(replace_self_assoc(r, assoc)),
@@ -48,6 +49,55 @@ fn instantiate_trait_type(
     normalize_assoc_type(&substituted, impls)
 }
 
+fn standard_iterator_traits() -> Vec<TraitDef> {
+    let self_item = Type::Associated {
+        base: Box::new(Type::Param("Self".to_string())),
+        name: "Item".to_string(),
+    };
+    let self_into_iter = Type::Associated {
+        base: Box::new(Type::Param("Self".to_string())),
+        name: "IntoIter".to_string(),
+    };
+    let self_param = |mutable: bool| Param {
+        name: "self".to_string(),
+        pattern: None,
+        ty: None,
+        receiver_mut: mutable,
+    };
+    vec![
+        TraitDef {
+            name: "Iterator".to_string(),
+            is_pub: true,
+            type_params: Vec::new(),
+            bounds: Vec::new(),
+            assoc_types: vec![("Item".to_string(), 0)],
+            methods: vec![TraitMethodSig {
+                name: "next".to_string(),
+                params: vec![self_param(true)],
+                ret: Some(Type::Option(Box::new(self_item))),
+                body: None,
+                line: 0,
+            }],
+            line: 0,
+        },
+        TraitDef {
+            name: "IntoIterator".to_string(),
+            is_pub: true,
+            type_params: Vec::new(),
+            bounds: Vec::new(),
+            assoc_types: vec![("Item".to_string(), 0), ("IntoIter".to_string(), 0)],
+            methods: vec![TraitMethodSig {
+                name: "into_iter".to_string(),
+                params: vec![self_param(false)],
+                ret: Some(self_into_iter),
+                body: None,
+                line: 0,
+            }],
+            line: 0,
+        },
+    ]
+}
+
 /// Validate trait declarations, impl blocks and trait bounds, returning the
 /// trait/impl tables used by runtime method dispatch.
 pub(crate) fn validate_traits<'p>(
@@ -55,8 +105,17 @@ pub(crate) fn validate_traits<'p>(
     fns: &HashMap<&'p str, &'p FnDef>,
 ) -> Result<(HashMap<String, TraitDef>, Vec<ImplDef>), String> {
     let mut traits: HashMap<String, TraitDef> = HashMap::new();
+    for td in standard_iterator_traits() {
+        traits.insert(td.name.clone(), td);
+    }
     for s in prog {
         if let Stmt::TraitDef(td) = s {
+            if td.name == "Iterator" || td.name == "IntoIterator" {
+                return Err(format!(
+                    "{}: trait `{}` is reserved for the built-in iterator protocol",
+                    td.line, td.name
+                ));
+            }
             if traits.contains_key(&td.name) {
                 return Err(format!(
                     "{}: duplicate trait `{}`",
@@ -441,6 +500,9 @@ impl<'a> Interp<'a> {
         if depth > 32 {
             return false;
         }
+        if builtin_implements_trait(ty, tref) {
+            return true;
+        }
         for im in &self.impls {
             if im.trait_name != tref.name {
                 continue;
@@ -694,7 +756,7 @@ impl<'a> Interp<'a> {
 fn type_has_param(t: &Type) -> bool {
     match t {
         Type::Param(_) | Type::Associated { .. } => true,
-        Type::Array(x) | Type::Option(x) | Type::Map(x) => type_has_param(x),
+        Type::Array(x) | Type::Option(x) | Type::Map(x) | Type::Iter(x) => type_has_param(x),
         Type::Tuple(xs) | Type::Generic(_, xs) => xs.iter().any(type_has_param),
         Type::Result(a, b) => type_has_param(a) || type_has_param(b),
         Type::Func(ps, r) => ps.iter().any(type_has_param) || type_has_param(r),

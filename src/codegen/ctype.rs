@@ -17,6 +17,8 @@ pub(crate) enum CType {
     ArrNested(&'static CType),
     /// Built-in string-keyed map with a statically known value type.
     Map(&'static CType),
+    /// Built-in lazy iterator with a statically known item type (`RamIter*`).
+    Iter(&'static CType),
     /// User-defined struct type; carries the source name (interned for the
     /// lifetime of the compiler process).
     Struct(&'static str),
@@ -113,6 +115,7 @@ impl CType {
             | CType::ArrEnum(_)
             | CType::ArrNested(_) => "RamArr*".to_string(),
             CType::Map(_) => "RamMap*".to_string(),
+            CType::Iter(_) => "RamIter*".to_string(),
             CType::Struct(n) => format!("RamS_{}", mangle(n)),
             CType::Enum(n) => format!("RamE_{}", mangle(n)),
             CType::Tuple(_) => "RamTuple*".to_string(),
@@ -135,6 +138,7 @@ impl CType {
             CType::ArrEnum(n) => format!("[{}]", n),
             CType::ArrNested(inner) => format!("[{}]", inner.name()),
             CType::Map(inner) => format!("Map<{}>", inner.name()),
+            CType::Iter(inner) => format!("Iterator<{}>", inner.name()),
             CType::Struct(n) => n.to_string(),
             CType::Enum(n) => n.to_string(),
             CType::Tuple(elems) => {
@@ -207,6 +211,7 @@ impl CType {
             | CType::ArrStruct(_)
             | CType::ArrEnum(_)
             | CType::Map(_)
+            | CType::Iter(_)
             | CType::Tuple(_)
             | CType::Func(_, _) => Some(CType::ArrNested(Box::leak(Box::new(e)))),
             _ => None,
@@ -228,6 +233,7 @@ impl CType {
             | CType::ArrEnum(_)
             | CType::ArrNested(_) => "((RamArr*)0)".to_string(),
             CType::Map(_) => "((RamMap*)0)".to_string(),
+            CType::Iter(_) => "((RamIter*)0)".to_string(),
             CType::Struct(_) | CType::Enum(_) => format!("({}){{0}}", self.c_name()),
             CType::Tuple(_) => "((RamTuple*)0)".to_string(),
             CType::Func(_, _) => "((RamClosure*)0)".to_string(),
@@ -373,6 +379,15 @@ pub(crate) fn to_ctype<K>(
                 return Err("Map<Unit> is not supported (map values cannot be Unit)".to_string());
             }
             Ok(CType::Map(Box::leak(Box::new(it))))
+        }
+        Type::Iter(inner) => {
+            let it = to_ctype(inner, structs, enums)?;
+            if it == CType::Unit {
+                return Err(
+                    "Iterator<Unit> is not supported (iterator items cannot be Unit)".to_string(),
+                );
+            }
+            Ok(CType::Iter(Box::leak(Box::new(it))))
         }
     }
 }

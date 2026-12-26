@@ -10,7 +10,7 @@ pub(crate) fn validate_structs(
     pub(crate) fn collect_deps(t: &Type, enums: &HashMap<String, &EnumDef>, out: &mut Vec<String>) {
         match t {
             Type::Struct(n) if !enums.contains_key(n) => out.push(n.clone()),
-            Type::Array(inner) | Type::Option(inner) | Type::Map(inner) => {
+            Type::Array(inner) | Type::Option(inner) | Type::Map(inner) | Type::Iter(inner) => {
                 collect_deps(inner, enums, out)
             }
             Type::Result(ok, err) => {
@@ -36,7 +36,7 @@ pub(crate) fn validate_structs(
     pub(crate) fn has_unit(t: &Type) -> bool {
         match t {
             Type::Unit => true,
-            Type::Array(i) | Type::Option(i) | Type::Map(i) => has_unit(i),
+            Type::Array(i) | Type::Option(i) | Type::Map(i) | Type::Iter(i) => has_unit(i),
             Type::Result(a, b) => has_unit(a) || has_unit(b),
             Type::Tuple(elems) => elems.iter().any(has_unit),
             Type::Generic(_, args) => args.iter().any(has_unit),
@@ -52,7 +52,9 @@ pub(crate) fn validate_structs(
     ) -> Result<(), String> {
         match t {
             Type::Int | Type::Float | Type::Bool | Type::Str | Type::Unit => Ok(()),
-            Type::Array(i) | Type::Option(i) | Type::Map(i) => check_func_names(i, structs, enums),
+            Type::Array(i) | Type::Option(i) | Type::Map(i) | Type::Iter(i) => {
+                check_func_names(i, structs, enums)
+            }
             Type::Result(a, b) => {
                 check_func_names(a, structs, enums)?;
                 check_func_names(b, structs, enums)
@@ -232,9 +234,9 @@ pub(crate) fn validate_enums(
                 check_type(a, structs, enums)?;
                 check_type(b, structs, enums)
             }
-            Type::Map(inner) => {
+            Type::Map(inner) | Type::Iter(inner) => {
                 if matches!(inner.as_ref(), Type::Unit) {
-                    return Err("Map element type cannot be Unit".to_string());
+                    return Err("Map/Iterator element type cannot be Unit".to_string());
                 }
                 check_type(inner, structs, enums)
             }

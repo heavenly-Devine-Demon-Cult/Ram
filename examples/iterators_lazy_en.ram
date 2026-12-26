@@ -1,0 +1,63 @@
+// Lazy iterator pipelines and the collection protocol (English style).
+// Eager helpers remain available; lazy adapters only run when consumed.
+
+fn double(n: Int) -> Int {
+    return n * 2
+}
+
+fn even(n: Int) -> Bool {
+    return n % 2 == 0
+}
+
+fn duplicate(n: Int) -> [Int] {
+    return [n, n * 10]
+}
+
+let numbers = [1, 2, 3, 4, 5]
+println("eager=", map(filter(numbers, even), double))
+println("lazy=", numbers.iter().filter(even).map(double).collect())
+println("window=", numbers.iter().skip(1).take(3).collect())
+println("zip=", ["a", "b", "c"].iter().zip([10, 20].iter()).collect())
+println("enum=", ["x", "y"].iter().enumerate().map(fn(p: (Int, Str)) -> Str { return to_str(p.0) + ":" + p.1 }).collect())
+println("chain=", [1, 2].iter().chain([3, 4].iter()).collect())
+println("flat=", [1, 2, 3].iter().flat_map(duplicate).collect())
+println("range=", range(1, 5).map(double).collect())
+
+let mut scores: Map<Int> = Map<Int>()
+map_set(scores, "a", 1)
+map_set(scores, "b", 2)
+println("map_keys=", scores.iter().map(fn(p: (Str, Int)) -> Str { return p.0 }).collect())
+println("map_double=", scores.iter().map(fn(p: (Str, Int)) -> (Str, Int) { return (p.0, p.1 * 2) }).collect_map())
+
+struct Countdown {
+    cur: Int,
+}
+
+impl Iterator for Countdown {
+    type Item = Int
+    fn next(mut self) -> Option<Int> {
+        if self.cur <= 0 {
+            return Option.None
+        }
+        let v = self.cur
+        self.cur = self.cur - 1
+        return Option<Int>.Some(v)
+    }
+}
+
+impl IntoIterator for Countdown {
+    type Item = Int
+    type IntoIter = Countdown
+    fn into_iter(self) -> Countdown {
+        return self
+    }
+}
+
+let mut countdown = Countdown { cur: 3 }
+println("custom_next=", countdown.next())
+println("custom_rest=", countdown.collect())
+let countdown2 = Countdown { cur: 4 }
+for v in countdown2 {
+    print(v, " ")
+}
+println("")

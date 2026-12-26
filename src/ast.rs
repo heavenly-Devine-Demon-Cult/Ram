@@ -20,6 +20,8 @@ pub enum Type {
     Result(Box<Type>, Box<Type>),
     /// Built-in string-keyed map value: `Map<V>`.
     Map(Box<Type>),
+    /// Built-in lazy iterator value: `Iterator<T>`.
+    Iter(Box<Type>),
     /// Function value type: `fn(Int, Str) -> Bool`. A missing `-> T` in source
     /// means Unit return type.
     Func(Vec<Type>, Box<Type>),
@@ -560,6 +562,7 @@ impl Type {
             Type::Option(inner) => format!("Option<{}>", inner.key()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.key(), err.key()),
             Type::Map(inner) => format!("Map<{}>", inner.key()),
+            Type::Iter(inner) => format!("Iterator<{}>", inner.key()),
             Type::Func(params, ret) => format!(
                 "fn({}) -> {}",
                 params
@@ -603,6 +606,7 @@ impl Type {
             Type::Option(inner) => format!("Option<{}>", inner.display()),
             Type::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
             Type::Map(inner) => format!("Map<{}>", inner.display()),
+            Type::Iter(inner) => format!("Iterator<{}>", inner.display()),
             Type::Func(params, ret) => {
                 let ps = params
                     .iter()
@@ -617,6 +621,61 @@ impl Type {
             }
         }
     }
+}
+
+/// Associated-type values provided by the built-in iterator protocol for
+/// built-in collection and iterator types. User-defined impls are searched
+/// separately; this table makes the standard library types satisfy bounds such
+/// as `I: Iterator<Item = Int>` without synthetic impl declarations.
+pub fn builtin_trait_assoc(ty: &Type, trait_name: &str, assoc_name: &str) -> Option<Type> {
+    let trait_name = strip_module_prefixes(trait_name);
+    match (trait_name.as_str(), ty) {
+        ("Iterator", Type::Iter(inner)) if assoc_name == "Item" => Some((**inner).clone()),
+        ("IntoIterator", Type::Iter(inner)) if assoc_name == "Item" => Some((**inner).clone()),
+        ("IntoIterator", Type::Iter(inner)) if assoc_name == "IntoIter" => {
+            Some(Type::Iter(inner.clone()))
+        }
+        ("IntoIterator", Type::Array(inner)) if assoc_name == "Item" => Some((**inner).clone()),
+        ("IntoIterator", Type::Array(inner)) if assoc_name == "IntoIter" => {
+            Some(Type::Iter(inner.clone()))
+        }
+        ("IntoIterator", Type::Str) if assoc_name == "Item" => Some(Type::Str),
+        ("IntoIterator", Type::Str) if assoc_name == "IntoIter" => {
+            Some(Type::Iter(Box::new(Type::Str)))
+        }
+        ("IntoIterator", Type::Map(inner)) if assoc_name == "Item" => {
+            Some(Type::Tuple(vec![Type::Str, (**inner).clone()]))
+        }
+        ("IntoIterator", Type::Map(inner)) if assoc_name == "IntoIter" => {
+            Some(Type::Iter(Box::new(Type::Tuple(vec![
+                Type::Str,
+                (**inner).clone(),
+            ]))))
+        }
+        _ => None,
+    }
+}
+
+pub fn builtin_implements_trait(ty: &Type, tref: &TraitRef) -> bool {
+    let trait_name = strip_module_prefixes(&tref.name);
+    let applies = match trait_name.as_str() {
+        "Iterator" => matches!(ty, Type::Iter(_)),
+        "IntoIterator" => matches!(
+            ty,
+            Type::Iter(_) | Type::Array(_) | Type::Str | Type::Map(_)
+        ),
+        _ => false,
+    };
+    if !applies || !tref.args.is_empty() {
+        return false;
+    }
+    tref.assoc.iter().all(|(name, want)| {
+        let mut scratch = HashMap::new();
+        match builtin_trait_assoc(ty, &tref.name, name) {
+            Some(got) => unify_type(want, &got, &mut scratch).is_ok(),
+            None => false,
+        }
+    })
 }
 
 /// Strip the internal module prefix from a canonical declaration name.
@@ -700,6 +759,7 @@ pub fn subst_type(t: &Type, map: &HashMap<String, Type>) -> Type {
             Box::new(subst_type(err, map)),
         ),
         Type::Map(inner) => Type::Map(Box::new(subst_type(inner, map))),
+        Type::Iter(inner) => Type::Iter(Box::new(subst_type(inner, map))),
         Type::Func(params, ret) => Type::Func(
             params.iter().map(|t| subst_type(t, map)).collect(),
             Box::new(subst_type(ret, map)),
@@ -774,6 +834,14 @@ pub fn unify_type(
             Type::Map(a) => unify_type(p, a, map),
             _ => Err(format!(
                 "expected Map<{}>, found {}",
+                p.display(),
+                actual.display()
+            )),
+        },
+        Type::Iter(p) => match actual {
+            Type::Iter(a) => unify_type(p, a, map),
+            _ => Err(format!(
+                "expected Iterator<{}>, found {}",
                 p.display(),
                 actual.display()
             )),
@@ -1153,7 +1221,9 @@ fn subst_binding_pattern(p: &BindingPattern, map: &HashMap<String, Type>) -> Bin
 pub fn type_contains_associated(t: &Type) -> bool {
     match t {
         Type::Associated { .. } => true,
-        Type::Array(x) | Type::Option(x) | Type::Map(x) => type_contains_associated(x),
+        Type::Array(x) | Type::Option(x) | Type::Map(x) | Type::Iter(x) => {
+            type_contains_associated(x)
+        }
         Type::Tuple(xs) | Type::Generic(_, xs) => xs.iter().any(type_contains_associated),
         Type::Result(a, b) => type_contains_associated(a) || type_contains_associated(b),
         Type::Func(ps, r) => ps.iter().any(type_contains_associated) || type_contains_associated(r),
@@ -1231,6 +1301,7 @@ pub fn normalize_assoc_type(t: &Type, impls: &[ImplDef]) -> Result<Type, String>
             Box::new(normalize_assoc_type(b, impls)?),
         )),
         Type::Map(inner) => Ok(Type::Map(Box::new(normalize_assoc_type(inner, impls)?))),
+        Type::Iter(inner) => Ok(Type::Iter(Box::new(normalize_assoc_type(inner, impls)?))),
         Type::Func(ps, ret) => Ok(Type::Func(
             ps.iter()
                 .map(|x| normalize_assoc_type(x, impls))

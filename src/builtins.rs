@@ -537,7 +537,45 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "वर्णाङ्क_अक्षर",
         meaning: "return the one-character string for a Unicode code point (varṇāṅka 'code point' + akṣara 'letter'; ModernCoinage)",
     },
+    Builtin {
+        canonical: "range",
+        english: "range",
+        sanskrit_ascii: "shreni",
+        sanskrit_iast: "śreṇī",
+        sanskrit_devanagari: "श्रेणी",
+        meaning: "return a lazy half-open Int iterator over start..end (śreṇī 'row, series'; ModernExtension)",
+    },
 ];
+
+/// Iterator-protocol method aliases. Methods are dispatched on iterator and
+/// collection receivers; English names are canonical, Sanskrit names are
+/// modern technical extensions.
+pub fn iterator_method(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "iter" | "avritti" | "āvṛtti" | "आवृत्ति" => "iter",
+        "into_iter" => "into_iter",
+        "next" | "uttara" | "उत्तर" => "next",
+        "map" | "pratyek_parivartay" | "pratyeka_parivartay" | "प्रत्येक_परिवर्तय" => {
+            "map"
+        }
+        "filter" | "pratyek_chayana" | "pratyeka_cayana" | "प्रत्येक_चयन" => {
+            "filter"
+        }
+        "flat_map" | "pratyek_vistara" | "pratyeka_vistāra" | "प्रत्येक_विस्तार" => {
+            "flat_map"
+        }
+        "take" | "grah" | "ग्रह्" => "take",
+        "skip" | "tyaj" | "त्यज्" => "skip",
+        "zip" | "yugm" | "युग्म" => "zip",
+        "enumerate" | "ganay" | "gaṇay" | "गणय" => "enumerate",
+        "chain" | "shrinkhala" | "śṛṅkhalā" | "शृङ्खला" => "chain",
+        "collect" | "sangrah" | "saṃgrah" | "संग्रह्" => "collect",
+        "collect_map" | "sangrah_kosh" | "saṃgrah_kośa" | "संग्रह_कोश" => {
+            "collect_map"
+        }
+        _ => return None,
+    })
+}
 
 /// Map any accepted builtin spelling to its canonical English name.
 pub fn canonical(name: &str) -> Option<&'static str> {
@@ -634,6 +672,14 @@ mod tests {
         assert_eq!(canonical("sort_by"), Some("sort_by"));
         assert_eq!(canonical("kramay_anusar"), Some("sort_by"));
         assert_eq!(canonical("kramay_anusāra"), Some("sort_by"));
+        assert_eq!(canonical("range"), Some("range"));
+        assert_eq!(canonical("shreni"), Some("range"));
+        assert_eq!(canonical("śreṇī"), Some("range"));
+        assert_eq!(iterator_method("avritti"), Some("iter"));
+        assert_eq!(iterator_method("āvṛtti"), Some("iter"));
+        assert_eq!(iterator_method("pratyek_chayana"), Some("filter"));
+        assert_eq!(iterator_method("sangrah_kosh"), Some("collect_map"));
         assert_eq!(canonical("nope"), None);
+        assert_eq!(iterator_method("nope"), None);
     }
 }

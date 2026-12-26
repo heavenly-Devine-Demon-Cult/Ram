@@ -30,6 +30,7 @@ pub(crate) fn store_u64(ty: CType, code: &str) -> String {
         | CType::ArrEnum(_)
         | CType::ArrNested(_)
         | CType::Map(_)
+        | CType::Iter(_)
         | CType::Tuple(_)
         | CType::Func(_, _) => format!("((uint64_t)(uintptr_t)({}))", code),
         _ => unreachable!("store_u64 called with non-element type"),
@@ -53,6 +54,7 @@ pub(crate) fn decode_u64(ty: CType, raw: &str) -> String {
         | CType::ArrEnum(_)
         | CType::ArrNested(_) => format!("((RamArr*)(uintptr_t)({}))", raw),
         CType::Map(_) => format!("((RamMap*)(uintptr_t)({}))", raw),
+        CType::Iter(_) => format!("((RamIter*)(uintptr_t)({}))", raw),
         CType::Tuple(_) => format!("((RamTuple*)(uintptr_t)({}))", raw),
         CType::Func(_, _) => format!("((RamClosure*)(uintptr_t)({}))", raw),
         _ => unreachable!("decode_u64 called with non-element type"),
@@ -99,6 +101,7 @@ impl<'a> TypeCtx<'a> {
                 Type::Result(Box::new(self.resolve(ok)?), Box::new(self.resolve(err)?))
             }
             Type::Map(inner) => Type::Map(Box::new(self.resolve(inner)?)),
+            Type::Iter(inner) => Type::Iter(Box::new(self.resolve(inner)?)),
             Type::Func(params, ret) => Type::Func(
                 params
                     .iter()

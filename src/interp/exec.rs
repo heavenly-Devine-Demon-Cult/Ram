@@ -320,11 +320,36 @@ impl<'a> Interp<'a> {
                                 }
                                 Ok(())
                             }
-                            other => err(format!(
-                                "{}: `for`/`prati` expects an array, a string, a Map or a range, found {}",
-                                line,
-                                other.ty_name()
-                            )),
+                            Value::Iter(it) => {
+                                self.exec_for_builtin_iter(label, var, body, it, *line)
+                            }
+                            other => {
+                                let ty = other.type_of();
+                                let into_ref = TraitRef {
+                                    name: "IntoIterator".to_string(),
+                                    args: Vec::new(),
+                                    assoc: Vec::new(),
+                                };
+                                if self
+                                    .resolve_trait_method(
+                                        Some(&into_ref),
+                                        "into_iter",
+                                        &ty,
+                                        *line,
+                                    )
+                                    .is_ok()
+                                {
+                                    self.exec_for_custom_iterable(
+                                        label, var, body, other, *line,
+                                    )
+                                } else {
+                                    err(format!(
+                                        "{}: `for`/`prati` expects an array, a string, a Map or a range, found {}; Iterator and IntoIterator values are also accepted",
+                                        line,
+                                        other.ty_name()
+                                    ))
+                                }
+                            }
                         }
                     }
                 }
@@ -1235,6 +1260,9 @@ impl<'a> Interp<'a> {
                         };
                     }
                 }
+                if let Some(v) = self.try_iter_method(receiver, &recv_val, method, args, *line)? {
+                    return Ok(v);
+                }
                 let f = self
                     .resolve_trait_method(None, method, &recv_val.type_of(), *line)
                     .map_err(EvalErr::Error)?;
@@ -1286,6 +1314,11 @@ impl<'a> Interp<'a> {
                     ));
                 }
                 let recv_val = self.eval(&args[0])?;
+                if let Some(v) =
+                    self.try_iter_method(&args[0], &recv_val, method, &args[1..], *line)?
+                {
+                    return Ok(v);
+                }
                 let tref = TraitRef {
                     name: trait_name.clone(),
                     args: trait_args.clone(),

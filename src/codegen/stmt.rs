@@ -495,9 +495,125 @@ impl Cg {
                         line(buf, ind, &format!("{}: ;", brk));
                         return Ok(());
                     }
+                    if let CType::Iter(elem) = at {
+                        let it = self.fresh("it");
+                        line(buf, ind, &format!("RamIter* {} = {};", it, ac));
+                        self.emit_for_iter_var(
+                            buf, ind, label, var, body, &it, *elem, *line_no,
+                        )?;
+                        return Ok(());
+                    }
+                    if at.elem().is_none() {
+                        let into_ref = TraitRef {
+                            name: "IntoIterator".to_string(),
+                            args: Vec::new(),
+                            assoc: Vec::new(),
+                        };
+                        let ast_ty = self.ctype_to_ast(at)?;
+                        if !self.type_implements_cg(&ast_ty, &into_ref, 0) {
+                            return Err(format!(
+                                "{}: `for`/`prati` expects an array, a string, a Map or a range, found {}; Iterator and IntoIterator values are also accepted",
+                                line_no,
+                                at.name()
+                            ));
+                        }
+                        let (into_code, into_ret) = self.emit_trait_method_code(
+                            Some(&into_ref),
+                            "into_iter",
+                            &ac,
+                            at,
+                            &[],
+                            *line_no,
+                        )?;
+                        let it = self.fresh("it");
+                        line(
+                            buf,
+                            ind,
+                            &format!("{} {} = {};", into_ret.c_name(), it, into_code),
+                        );
+                        if let CType::Iter(elem) = into_ret {
+                            self.emit_for_iter_var(
+                                buf, ind, label, var, body, &it, *elem, *line_no,
+                            )?;
+                            return Ok(());
+                        }
+                        let iter_ref = TraitRef {
+                            name: "Iterator".to_string(),
+                            args: Vec::new(),
+                            assoc: Vec::new(),
+                        };
+                        let (next_code, next_ret) = self.emit_trait_method_code(
+                            Some(&iter_ref),
+                            "next",
+                            &it,
+                            into_ret,
+                            &[],
+                            *line_no,
+                        )?;
+                        let opt_name = match next_ret {
+                            CType::Enum(n) if enum_base_name(n) == "Option" => n,
+                            _ => {
+                                return Err(format!(
+                                    "{}: Iterator.next must return Option<T>, found {}",
+                                    line_no,
+                                    next_ret.name()
+                                ))
+                            }
+                        };
+                        let info = self.enums.get(opt_name).ok_or_else(|| {
+                            format!("{}: missing Option type info `{}`", line_no, opt_name)
+                        })?;
+                        let elem = info
+                            .variants
+                            .iter()
+                            .find(|v| v.name == "Some")
+                            .and_then(|v| v.fields.first().copied())
+                            .ok_or_else(|| {
+                                format!(
+                                    "{}: malformed Option type `{}` returned by Iterator.next",
+                                    line_no, opt_name
+                                )
+                            })?;
+                        let brk = self.fresh("brk");
+                        let cont = self.fresh("cont");
+                        line(buf, ind, "for (;;) {");
+                        let opt = self.fresh("opt");
+                        line(
+                            buf,
+                            ind + 1,
+                            &format!("{} {} = {};", next_ret.c_name(), opt, next_code),
+                        );
+                        line(buf, ind + 1, &format!("if ({}.tag != 0) break;", opt));
+                        self.loop_stack.push(LoopCtx {
+                            label: label.clone(),
+                            brk: brk.clone(),
+                            cont: cont.clone(),
+                        });
+                        self.scopes.push(HashMap::new());
+                        self.declare_var(var, Var::local(elem, false), *line_no)?;
+                        line(
+                            buf,
+                            ind + 1,
+                            &format!(
+                                "{} {} = {};",
+                                elem.c_name(),
+                                c_var(var),
+                                decode_u64(elem, &format!("{}.p0", opt))
+                            ),
+                        );
+                        for body_stmt in body {
+                            self.emit_stmt(body_stmt, buf, ind + 1)?;
+                        }
+                        line(buf, ind + 1, &format!("{}: ;", cont));
+                        self.scopes.pop();
+                        self.loop_stack.pop();
+                        line(buf, ind, "}");
+                        line(buf, ind, &format!("{}: ;", brk));
+                        return Ok(());
+                    }
                     let elem = at.elem().ok_or_else(|| {
                         format!(
-                            "{}: `for`/`prati` expects an array, a string, a Map or a range, found {}",
+                            "{}: `for`/`prati` expects an array, a string, a Map or a range, found {}; Iterator and IntoIterator values are also accepted",
                             line_no,
                             at.name()
                         )
@@ -734,6 +850,7 @@ impl Cg {
                 Type::Tuple(out)
             }
             CType::Map(inner) => Type::Map(Box::new(self.ctype_to_ast(*inner)?)),
+            CType::Iter(inner) => Type::Iter(Box::new(self.ctype_to_ast(*inner)?)),
             CType::Func(params, ret) => {
                 let mut ps = Vec::with_capacity(params.len());
                 for p in params {
