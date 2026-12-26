@@ -188,6 +188,8 @@ pub fn load_program_with_packages(
 fn std_module_source(name: &str) -> Option<&'static str> {
     match name {
         "json" => Some(include_str!("std_json.ram")),
+        "url" => Some(include_str!("std_url.ram")),
+        "http" => Some(include_str!("std_http.ram")),
         _ => None,
     }
 }
@@ -237,7 +239,7 @@ impl Loader {
                         if let Some(std_name) = path.strip_prefix("std:") {
                             let Some(source) = std_module_source(std_name) else {
                                 return Err(format!(
-                                    "{}:{}: unknown standard module `{}` (available: std:json)",
+                                    "{}:{}: unknown standard module `{}` (available: std:json, std:url, std:http)",
                                     display, line, path
                                 ));
                             };

@@ -1494,18 +1494,28 @@ impl Cg {
         }
         let res = if let Some(t) = tail {
             let (code, ty) = self.emit_expr_expected(t, expected)?;
-            let tmp = self.fresh("blk");
-            Ok((
-                format!(
-                    "({{ {} {} {} = {}; {}; }})",
-                    buf,
-                    ty.c_name(),
-                    tmp,
-                    code,
-                    tmp
-                ),
-                ty,
-            ))
+            if ty == CType::Unit {
+                // A block tail expression that returns Unit (for example a
+                // println or push call) must not become `void tmp = ...`,
+                // which is invalid C. Evaluate it for effect instead.
+                Ok((
+                    format!("({{ {} (void)({}); (void)0; }})", buf, code),
+                    CType::Unit,
+                ))
+            } else {
+                let tmp = self.fresh("blk");
+                Ok((
+                    format!(
+                        "({{ {} {} {} = {}; {}; }})",
+                        buf,
+                        ty.c_name(),
+                        tmp,
+                        code,
+                        tmp
+                    ),
+                    ty,
+                ))
+            }
         } else {
             Ok((format!("({{ {} (void)0; }})", buf), CType::Unit))
         };

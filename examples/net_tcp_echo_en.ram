@@ -1,0 +1,53 @@
+// 0.42 TCP echo server — one connection at a time, port from first CLI arg.
+
+fn choose_port() -> Int {
+    let cli = args()
+    if len(cli) > 0 {
+        return to_int(cli[0])
+    }
+    return 8080
+}
+
+fn serve(port: Int) {
+    match tcp_listen("127.0.0.1", port) {
+        Result.Ok(listener) => {
+            println("tcp echo listening on 127.0.0.1:", to_str(port))
+            while true {
+                match tcp_accept(listener, -1) {
+                    Result.Ok(sock) => {
+                        let mut open = true
+                        while open {
+                            match tcp_read(sock, 4096, 5000) {
+                                Result.Ok(chunk) => {
+                                    if chunk == "" {
+                                        open = false;
+                                    } else {
+                                        match tcp_write(sock, chunk, 5000) {
+                                            Result.Ok(_) => {}
+                                            Result.Err(msg) => {
+                                                println("write error: ", msg)
+                                                open = false;
+                                            }
+                                        }
+                                    }
+                                }
+                                Result.Err(msg) => {
+                                    println("read error: ", msg)
+                                    open = false;
+                                }
+                            }
+                        }
+                        match tcp_close(sock) {
+                            Result.Ok(_) => {}
+                            Result.Err(_) => {}
+                        }
+                    }
+                    Result.Err(msg) => println("accept error: ", msg)
+                }
+            }
+        }
+        Result.Err(msg) => println("listen error: ", msg)
+    }
+}
+
+serve(choose_port())

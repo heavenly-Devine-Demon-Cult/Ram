@@ -1,0 +1,24 @@
+// 0.42 HTTP JSON client — talks to the example server on the first CLI arg port.
+import "std:http" as http
+
+fn choose_port() -> Int {
+    let cli = args()
+    if len(cli) > 0 {
+        return to_int(cli[0])
+    }
+    return 8080
+}
+
+fn run(port: Int) {
+    let headers: [(Str, Str)] = [("Content-Type", "application/json")]
+    let req = http.request("POST", "/echo", headers, "{\"from\":\"ram\",\"count\":3}")
+    match http.send_request("127.0.0.1", port, req, 3000) {
+        Result.Ok(resp) => {
+            println("status = ", to_str(resp.status), " ", resp.reason)
+            println("body = ", resp.body)
+        }
+        Result.Err(msg) => println("error: ", msg)
+    }
+}
+
+run(choose_port())

@@ -1,0 +1,24 @@
+// 0.42 HTTP JSON client — talks to the example server on the first CLI arg port.
+agama "std:http" as http
+
+kriya bandar_nirnay() -> purnanka {
+    dhruva cli = args()
+    yadi maap(cli) > 0 {
+        phala to_int(cli[0])
+    }
+    phala 8080
+}
+
+kriya chalay(port: purnanka) {
+    dhruva headers: [(vakya, vakya)] = [("Content-Type", "application/json")]
+    dhruva req = http.anurodh("POST", "/echo", headers, "{\"from\":\"ram\",\"count\":3}")
+    milana http.anurodh_preray("127.0.0.1", port, req, 3000) {
+        Result.Ok(resp) => {
+            likh_pankti("status = ", to_str(resp.status), " ", resp.reason)
+            likh_pankti("body = ", resp.body)
+        }
+        Result.Err(msg) => likh_pankti("error: ", msg)
+    }
+}
+
+chalay(bandar_nirnay())

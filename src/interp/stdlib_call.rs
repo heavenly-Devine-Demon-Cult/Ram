@@ -1,7 +1,7 @@
 //! Interpreter bridge for the 0.41 system/data standard-library builtins.
 
 use super::*;
-use crate::stdlib;
+use crate::{netlib, stdlib};
 
 fn check_args(args: &[Value], n: usize, label: &str, line: usize) -> Result<(), EvalErr> {
     if args.len() != n {
@@ -145,6 +145,24 @@ fn none(inner: Type) -> Value {
         type_args: vec![inner],
         variant: "None".to_string(),
         fields: Vec::new(),
+    })
+}
+
+fn result_ok(ok: Type, value: Value) -> Value {
+    Value::Enum(EnumVal {
+        name: "Result".to_string(),
+        type_args: vec![ok, Type::Str],
+        variant: "Ok".to_string(),
+        fields: vec![value],
+    })
+}
+
+fn result_err(ok: Type, msg: String) -> Value {
+    Value::Enum(EnumVal {
+        name: "Result".to_string(),
+        type_args: vec![ok, Type::Str],
+        variant: "Err".to_string(),
+        fields: vec![Value::Str(msg)],
     })
 }
 
@@ -411,6 +429,198 @@ pub(crate) fn call_stdlib(
             let a = want_str(&args[0], "`constant_time_eq`", "a Str", line)?;
             let b = want_str(&args[1], "`constant_time_eq`", "a Str", line)?;
             Value::Bool(stdlib::constant_time_eq(a, b))
+        }
+        "tcp_connect" => {
+            let label = "`tcp_connect`/`tcp_yojay`";
+            check_args(args, 3, label, line)?;
+            let host = want_str(&args[0], label, "a Str host", line)?;
+            let port = want_int(&args[1], label, "an Int port", line)?;
+            let timeout = want_int(&args[2], label, "an Int timeout", line)?;
+            match netlib::tcp_connect(host, port, timeout) {
+                Ok(h) => result_ok(Type::Int, Value::Int(h)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "tcp_listen" => {
+            let label = "`tcp_listen`/`tcp_pratiksha`";
+            check_args(args, 2, label, line)?;
+            let host = want_str(&args[0], label, "a Str host", line)?;
+            let port = want_int(&args[1], label, "an Int port", line)?;
+            match netlib::tcp_listen(host, port) {
+                Ok(h) => result_ok(Type::Int, Value::Int(h)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "tcp_accept" => {
+            let label = "`tcp_accept`/`tcp_svikar`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int listener handle", line)?;
+            let timeout = want_int(&args[1], label, "an Int timeout", line)?;
+            match netlib::tcp_accept(h, timeout) {
+                Ok(s) => result_ok(Type::Int, Value::Int(s)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "tcp_read" => {
+            let label = "`tcp_read`/`tcp_patha`";
+            check_args(args, 3, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let max = want_int(&args[1], label, "an Int max_bytes", line)?;
+            let timeout = want_int(&args[2], label, "an Int timeout", line)?;
+            match netlib::tcp_read(h, max, timeout) {
+                Ok(s) => result_ok(Type::Str, Value::Str(s)),
+                Err(e) => result_err(Type::Str, e),
+            }
+        }
+        "tcp_read_bytes" => {
+            let label = "`tcp_read_bytes`/`tcp_ank_patha`";
+            check_args(args, 3, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let max = want_int(&args[1], label, "an Int max_bytes", line)?;
+            let timeout = want_int(&args[2], label, "an Int timeout", line)?;
+            let ok = Type::Array(Box::new(Type::Int));
+            match netlib::tcp_read_bytes(h, max, timeout) {
+                Ok(b) => result_ok(ok, int_array(b)),
+                Err(e) => result_err(ok, e),
+            }
+        }
+        "tcp_read_until" => {
+            let label = "`tcp_read_until`/`tcp_sima_patha`";
+            check_args(args, 4, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let delim = want_str(&args[1], label, "a Str delimiter", line)?;
+            let max = want_int(&args[2], label, "an Int max_bytes", line)?;
+            let timeout = want_int(&args[3], label, "an Int timeout", line)?;
+            match netlib::tcp_read_until(h, delim, max, timeout) {
+                Ok(s) => result_ok(Type::Str, Value::Str(s)),
+                Err(e) => result_err(Type::Str, e),
+            }
+        }
+        "tcp_read_exact" => {
+            let label = "`tcp_read_exact`/`tcp_nishchit_patha`";
+            check_args(args, 3, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let count = want_int(&args[1], label, "an Int byte count", line)?;
+            let timeout = want_int(&args[2], label, "an Int timeout", line)?;
+            let ok = Type::Array(Box::new(Type::Int));
+            match netlib::tcp_read_exact(h, count, timeout) {
+                Ok(b) => result_ok(ok, int_array(b)),
+                Err(e) => result_err(ok, e),
+            }
+        }
+        "tcp_write" => {
+            let label = "`tcp_write`/`tcp_lekha`";
+            check_args(args, 3, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let text = want_str(&args[1], label, "a Str", line)?;
+            let timeout = want_int(&args[2], label, "an Int timeout", line)?;
+            match netlib::tcp_write(h, text, timeout) {
+                Ok(n) => result_ok(Type::Int, Value::Int(n)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "tcp_write_bytes" => {
+            let label = "`tcp_write_bytes`/`tcp_ank_lekha`";
+            check_args(args, 3, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let bytes = want_int_arr(&args[1], label, line)?;
+            let timeout = want_int(&args[2], label, "an Int timeout", line)?;
+            match netlib::tcp_write_bytes(h, &bytes, timeout) {
+                Ok(n) => result_ok(Type::Int, Value::Int(n)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "tcp_shutdown" => {
+            let label = "`tcp_shutdown`/`tcp_ardh_bandh`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let how = want_str(&args[1], label, "a Str direction", line)?;
+            match netlib::tcp_shutdown(h, how) {
+                Ok(v) => result_ok(Type::Bool, Value::Bool(v)),
+                Err(e) => result_err(Type::Bool, e),
+            }
+        }
+        "tcp_close" | "udp_close" => {
+            let label = if canon == "tcp_close" {
+                "`tcp_close`/`tcp_bandh`"
+            } else {
+                "`udp_close`/`udp_bandh`"
+            };
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            match netlib::socket_close(h, canon) {
+                Ok(v) => result_ok(Type::Bool, Value::Bool(v)),
+                Err(e) => result_err(Type::Bool, e),
+            }
+        }
+        "tcp_local_port" => {
+            let label = "`tcp_local_port`/`tcp_sthaniya_dvar`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            match netlib::tcp_local_port(h, canon) {
+                Ok(p) => result_ok(Type::Int, Value::Int(p)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "tcp_local_addr" => {
+            let label = "`tcp_local_addr`/`tcp_sva_pata`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            match netlib::tcp_local_addr(h, canon) {
+                Ok(s) => result_ok(Type::Str, Value::Str(s)),
+                Err(e) => result_err(Type::Str, e),
+            }
+        }
+        "tcp_peer_addr" => {
+            let label = "`tcp_peer_addr`/`tcp_para_pata`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            match netlib::tcp_peer_addr(h, canon) {
+                Ok(s) => result_ok(Type::Str, Value::Str(s)),
+                Err(e) => result_err(Type::Str, e),
+            }
+        }
+        "udp_bind" => {
+            let label = "`udp_bind`/`udp_sthapay`";
+            check_args(args, 2, label, line)?;
+            let host = want_str(&args[0], label, "a Str host", line)?;
+            let port = want_int(&args[1], label, "an Int port", line)?;
+            match netlib::udp_bind(host, port) {
+                Ok(h) => result_ok(Type::Int, Value::Int(h)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "udp_send_to" => {
+            let label = "`udp_send_to`/`udp_preshay`";
+            check_args(args, 5, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let host = want_str(&args[1], label, "a Str host", line)?;
+            let port = want_int(&args[2], label, "an Int port", line)?;
+            let text = want_str(&args[3], label, "a Str payload", line)?;
+            let timeout = want_int(&args[4], label, "an Int timeout", line)?;
+            match netlib::udp_send_to(h, host, port, text, timeout) {
+                Ok(n) => result_ok(Type::Int, Value::Int(n)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "udp_recv_from" => {
+            let label = "`udp_recv_from`/`udp_praap`";
+            check_args(args, 3, label, line)?;
+            let h = want_int(&args[0], label, "an Int socket handle", line)?;
+            let max = want_int(&args[1], label, "an Int max_bytes", line)?;
+            let timeout = want_int(&args[2], label, "an Int timeout", line)?;
+            let ok = Type::Tuple(vec![Type::Str, Type::Str, Type::Int]);
+            match netlib::udp_recv_from(h, max, timeout) {
+                Ok((payload, host, port)) => result_ok(
+                    ok,
+                    Value::Tuple(vec![
+                        Value::Str(payload),
+                        Value::Str(host),
+                        Value::Int(port),
+                    ]),
+                ),
+                Err(e) => result_err(ok, e),
+            }
         }
         _ => return Ok(None),
     };

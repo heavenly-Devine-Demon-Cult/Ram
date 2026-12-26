@@ -1,0 +1,57 @@
+// 0.42 HTTP JSON echo server — port from first CLI arg, one request per connection.
+agama "std:http" as http
+agama "std:json" as json
+
+kriya bandar_nirnay() -> purnanka {
+    dhruva cli = args()
+    yadi maap(cli) > 0 {
+        phala to_int(cli[0])
+    }
+    phala 8080
+}
+
+kriya uttar_dena(req: http.Request) -> http.Response {
+    dhruva parts = http.lakshya_vibhaj(req.target)
+    yadi req.method == "GET" && parts.0 == "/health" {
+        phala http.pathya_phalak(200, "ok")
+    }
+    yadi req.method == "POST" && parts.0 == "/echo" {
+        phala milana json.vishleshan(req.body) {
+            Result.Ok(value) => http.json_phalak(200, json.rachna(value))
+            Result.Err(_) => http.json_phalak(400, "{\"error\":\"invalid json\"}")
+        }
+    }
+    phala http.json_phalak(404, "{\"error\":\"not found\"}")
+}
+
+kriya chalay(port: purnanka) {
+    milana tcp_pratiksha("127.0.0.1", port) {
+        Result.Ok(listener) => {
+            likh_pankti("http json listening on 127.0.0.1:", to_str(port))
+            yavat satya {
+                milana tcp_svikar(listener, -1) {
+                    Result.Ok(sock) => {
+                        milana http.anurodh_grah(sock, 5000) {
+                            Result.Ok(req) => {
+                                dhruva resp = uttar_dena(req)
+                                milana http.phalak_likh(sock, resp, 5000) {
+                                    Result.Ok(_) => {}
+                                    Result.Err(msg) => likh_pankti("write error: ", msg)
+                                }
+                            }
+                            Result.Err(_) => {}
+                        }
+                        milana tcp_bandh(sock) {
+                            Result.Ok(_) => {}
+                            Result.Err(_) => {}
+                        }
+                    }
+                    Result.Err(msg) => likh_pankti("accept error: ", msg)
+                }
+            }
+        }
+        Result.Err(msg) => likh_pankti("listen error: ", msg)
+    }
+}
+
+chalay(bandar_nirnay())

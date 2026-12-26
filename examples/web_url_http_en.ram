@@ -1,0 +1,54 @@
+// 0.42 URL and HTTP foundations — English API.
+import "std:url" as url
+import "std:http" as http
+import "std:json" as json
+
+fn clean_json(text: Str) -> Str {
+    return match json.parse(text) {
+        Result.Ok(value) => json.stringify(value)
+        Result.Err(msg) => "invalid JSON: " + msg
+    }
+}
+
+fn describe_route(pattern: Str, path: Str) -> Str {
+    return match http.route_match(pattern, path) {
+        Option.Some(params) => match map_get(params, "id") {
+            Option.Some(id) => match map_get(params, "*") {
+                Option.Some(rest) => "id=" + id + ", rest=" + rest
+                Option.None => "id=" + id
+            }
+            Option.None => "route matched without id"
+        }
+        Option.None => "no route"
+    }
+}
+
+match url.parse("https://ram.example:8443/docs/a%20b?x=1+2&tag=ram#intro") {
+    Result.Ok(u) => {
+        println("url = ", url.format(u))
+        println("parts = ", u.scheme, "|", u.host, "|", to_str(u.port), "|", u.path, "|", u.query, "|", u.fragment)
+        match url.query_get(u.query, "x") {
+            Option.Some(x) => println("x = ", x)
+            Option.None => println("x = missing")
+        }
+        println("defaults = ", to_str(url.default_port("https")), "|", to_str(url.default_port("http")))
+        println("percent = ", url.percent_encode("a b/c"), "|", url.percent_decode("a%20b") == Result<Str, Str>.Ok("a b"))
+        match url.path_segments("/docs/a%20b/") {
+            Result.Ok(parts) => println("segments = ", len(parts), "|", parts[0], "|", parts[1])
+            Result.Err(msg) => println("segment error: ", msg)
+        }
+    }
+    Result.Err(msg) => println("url error: ", msg)
+}
+
+let mut params: Map<Str> = Map<Str>()
+map_set(params, "name", "Ram Dev")
+map_set(params, "q", "a&b")
+println("query = ", url.query_string(params))
+println("route = ", describe_route("/users/:id/files/*", "/users/42/files/a/b.txt"))
+println("status = ", http.status_text(201), "|", http.status_text(404))
+
+let req = http.request("POST", "/api/echo?x=1", [("Content-Type", "application/json")], clean_json("{\"message\":\"namaste\",\"count\":2}"))
+println(http.request_to_string(req))
+let resp = http.json_response(200, clean_json("{\"ok\":true,\"reply\":\"namaste\"}"))
+println(http.response_to_string(resp))

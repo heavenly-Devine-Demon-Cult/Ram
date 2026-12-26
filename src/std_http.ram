@@ -1,0 +1,789 @@
+// Standard HTTP/1.1 foundations, embedded as `std:http`.
+// Import with:  agama "std:http" as http
+//
+// 0.42 scope: one request/response per connection on top of the `tcp_*`
+// socket builtins, Content-Length and chunked request/response bodies,
+// response close-delimited bodies, case-insensitive header lookup, simple
+// exact/`:param`/trailing-`*` routing, and text/JSON response helpers. Bodies
+// are UTF-8 RAM `Str` values; binary bodies, keep-alive loops, pipelining,
+// compression, multipart and HTTP/2 are not included. JSON helpers accept an
+// already-stringified JSON payload, normally from `std:json`.
+
+pub struct Request {
+    method: Str,
+    target: Str,
+    version: Str,
+    headers: [(Str, Str)],
+    body: Str,
+}
+
+pub struct Response {
+    version: Str,
+    status: Int,
+    reason: Str,
+    headers: [(Str, Str)],
+    body: Str,
+}
+
+fn no_headers() -> [(Str, Str)] {
+    let empty: [(Str, Str)] = []
+    return empty
+}
+
+fn token_char_ok(cp: Int) -> Bool {
+    if (cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) {
+        return true
+    }
+    return cp == 33 || cp == 35 || cp == 36 || cp == 37 || cp == 38 || cp == 39 || cp == 42 || cp == 43 || cp == 45 || cp == 46 || cp == 94 || cp == 95 || cp == 96 || cp == 124 || cp == 126
+}
+
+fn trim_ows(text: Str) -> Str {
+    let mut a = 0
+    let mut b = len(text)
+    while a < b && (text[a] == " " || text[a] == "\t") {
+        a += 1
+    }
+    while b > a && (text[b - 1] == " " || text[b - 1] == "\t") {
+        b -= 1
+    }
+    return text[a..b]
+}
+
+fn has_ctl(text: Str) -> Bool {
+    for c in text {
+        dhruva cp = codepoint(c, 0)
+        if cp < 32 || cp == 127 {
+            return true
+        }
+    }
+    return false
+}
+
+fn parse_header_line(line: Str) -> Result<(Str, Str), Str> {
+    if line == "" {
+        return Result<(Str, Str), Str>.Err("HTTP error: unexpected empty header line")
+    }
+    if contains(line, "\r") || contains(line, "\n") {
+        return Result<(Str, Str), Str>.Err("HTTP error: bare CR or LF in headers")
+    }
+    dhruva colon = index_of(line, ":")
+    if colon <= 0 {
+        return Result<(Str, Str), Str>.Err("HTTP error: header line is missing `name: value`")
+    }
+    dhruva name = line[0..colon]
+    for c in name {
+        if !token_char_ok(codepoint(c, 0)) {
+            return Result<(Str, Str), Str>.Err("HTTP error: invalid character in header name `" + name + "`")
+        }
+    }
+    dhruva value = trim_ows(line[colon + 1..len(line)])
+    for c in value {
+        dhruva cp = codepoint(c, 0)
+        if (cp < 32 && cp != 9) || cp == 127 {
+            return Result<(Str, Str), Str>.Err("HTTP error: control character in header `" + name + "`")
+        }
+    }
+    return Result<(Str, Str), Str>.Ok((name, value))
+}
+
+fn parse_header_lines(lines: [Str]) -> Result<[(Str, Str)], Str> {
+    let mut headers: [(Str, Str)] = []
+    for line in lines {
+        match parse_header_line(line) {
+            Result.Ok(pair) => { push(headers, pair); }
+            Result.Err(e) => { return Result<[(Str, Str)], Str>.Err(e) }
+        }
+    }
+    return Result<[(Str, Str)], Str>.Ok(headers)
+}
+
+pub fn parse_request_head(head: Str) -> Result<Request, Str> {
+    if !ends_with(head, "\r\n\r\n") {
+        return Result<Request, Str>.Err("HTTP error: request head must end with CRLF CRLF")
+    }
+    dhruva stripped = head[0..len(head) - 4]
+    if stripped == "" {
+        return Result<Request, Str>.Err("HTTP error: empty request")
+    }
+    dhruva lines = split(stripped, "\r\n")
+    dhruva first = lines[0]
+    dhruva parts = split(first, " ")
+    if len(parts) != 3 {
+        return Result<Request, Str>.Err("HTTP error: request line must be `METHOD target HTTP/1.x`")
+    }
+    dhruva method = parts[0]
+    dhruva target = parts[1]
+    dhruva version = parts[2]
+    if method == "" {
+        return Result<Request, Str>.Err("HTTP error: request method is empty")
+    }
+    for c in method {
+        if !token_char_ok(codepoint(c, 0)) {
+            return Result<Request, Str>.Err("HTTP error: invalid character in request method")
+        }
+    }
+    if target == "" || has_ctl(target) || contains(target, " ") {
+        return Result<Request, Str>.Err("HTTP error: invalid request target")
+    }
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
+        return Result<Request, Str>.Err("HTTP error: unsupported HTTP version `" + version + "`")
+    }
+    let mut header_lines: [Str] = []
+    let mut i = 1
+    while i < len(lines) {
+        push(header_lines, lines[i])
+        i += 1
+    }
+    return match parse_header_lines(header_lines) {
+        Result.Ok(headers) => Result<Request, Str>.Ok(Request {
+            method: method,
+            target: target,
+            version: version,
+            headers: headers,
+            body: ""
+        }),
+        Result.Err(e) => Result<Request, Str>.Err(e)
+    }
+}
+
+pub fn parse_response_head(head: Str) -> Result<Response, Str> {
+    if !ends_with(head, "\r\n\r\n") {
+        return Result<Response, Str>.Err("HTTP error: response head must end with CRLF CRLF")
+    }
+    dhruva stripped = head[0..len(head) - 4]
+    if stripped == "" {
+        return Result<Response, Str>.Err("HTTP error: empty response")
+    }
+    dhruva lines = split(stripped, "\r\n")
+    dhruva first = lines[0]
+    dhruva sp1 = index_of(first, " ")
+    if sp1 <= 0 {
+        return Result<Response, Str>.Err("HTTP error: malformed status line")
+    }
+    dhruva version = first[0..sp1]
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
+        return Result<Response, Str>.Err("HTTP error: unsupported HTTP version `" + version + "`")
+    }
+    dhruva rest = first[sp1 + 1..len(first)]
+    dhruva sp2 = index_of(rest, " ")
+    let mut status_text = rest
+    let mut reason = ""
+    if sp2 >= 0 {
+        status_text = rest[0..sp2]
+        reason = rest[sp2 + 1..len(rest)]
+    }
+    if len(status_text) != 3 {
+        return Result<Response, Str>.Err("HTTP error: status code must have three digits")
+    }
+    for c in status_text {
+        dhruva cp = codepoint(c, 0)
+        if cp < 48 || cp > 57 {
+            return Result<Response, Str>.Err("HTTP error: status code must have three digits")
+        }
+    }
+    let mut status = 0
+    match try_to_int(status_text) {
+        Option.Some(v) => { status = v; }
+        Option.None => { return Result<Response, Str>.Err("HTTP error: invalid status code") }
+    }
+    if status < 100 || status > 599 {
+        return Result<Response, Str>.Err("HTTP error: status code must be in 100..=599")
+    }
+    if has_ctl(reason) {
+        return Result<Response, Str>.Err("HTTP error: control character in reason phrase")
+    }
+    let mut header_lines: [Str] = []
+    let mut i = 1
+    while i < len(lines) {
+        push(header_lines, lines[i])
+        i += 1
+    }
+    return match parse_header_lines(header_lines) {
+        Result.Ok(headers) => Result<Response, Str>.Ok(Response {
+            version: version,
+            status: status,
+            reason: reason,
+            headers: headers,
+            body: ""
+        }),
+        Result.Err(e) => Result<Response, Str>.Err(e)
+    }
+}
+
+pub fn header_get(headers: [(Str, Str)], name: Str) -> Option<Str> {
+    dhruva wanted = to_lower(name)
+    for pair in headers {
+        if to_lower(pair.0) == wanted {
+            return Option<Str>.Some(pair.1)
+        }
+    }
+    return Option<Str>.None
+}
+
+pub fn header_get_all(headers: [(Str, Str)], name: Str) -> [Str] {
+    dhruva wanted = to_lower(name)
+    let mut out: [Str] = []
+    for pair in headers {
+        if to_lower(pair.0) == wanted {
+            push(out, pair.1)
+        }
+    }
+    return out
+}
+
+pub fn header_has(headers: [(Str, Str)], name: Str) -> Bool {
+    return match header_get(headers, name) {
+        Option.Some(_) => true,
+        Option.None => false
+    }
+}
+
+pub fn header_set(headers: [(Str, Str)], name: Str, value: Str) -> [(Str, Str)] {
+    dhruva wanted = to_lower(name)
+    let mut out: [(Str, Str)] = []
+    for pair in headers {
+        if to_lower(pair.0) != wanted {
+            push(out, pair)
+        }
+    }
+    push(out, (name, value))
+    return out
+}
+
+pub fn status_text(status: Int) -> Str {
+    if status == 200 { return "OK" }
+    if status == 201 { return "Created" }
+    if status == 202 { return "Accepted" }
+    if status == 204 { return "No Content" }
+    if status == 301 { return "Moved Permanently" }
+    if status == 302 { return "Found" }
+    if status == 304 { return "Not Modified" }
+    if status == 400 { return "Bad Request" }
+    if status == 401 { return "Unauthorized" }
+    if status == 403 { return "Forbidden" }
+    if status == 404 { return "Not Found" }
+    if status == 405 { return "Method Not Allowed" }
+    if status == 409 { return "Conflict" }
+    if status == 413 { return "Payload Too Large" }
+    if status == 429 { return "Too Many Requests" }
+    if status == 500 { return "Internal Server Error" }
+    if status == 502 { return "Bad Gateway" }
+    if status == 503 { return "Service Unavailable" }
+    return ""
+}
+
+pub fn request(method: Str, target: Str, headers: [(Str, Str)], body: Str) -> Request {
+    return Request {
+        method: method,
+        target: target,
+        version: "HTTP/1.1",
+        headers: headers,
+        body: body
+    }
+}
+
+pub fn response(status: Int, headers: [(Str, Str)], body: Str) -> Response {
+    return Response {
+        version: "HTTP/1.1",
+        status: status,
+        reason: status_text(status),
+        headers: headers,
+        body: body
+    }
+}
+
+pub fn text_response(status: Int, body: Str) -> Response {
+    return response(status, [("Content-Type", "text/plain; charset=utf-8")], body)
+}
+
+pub fn html_response(status: Int, body: Str) -> Response {
+    return response(status, [("Content-Type", "text/html; charset=utf-8")], body)
+}
+
+pub fn json_response(status: Int, json_body: Str) -> Response {
+    return response(status, [("Content-Type", "application/json; charset=utf-8")], json_body)
+}
+
+pub fn redirect_response(location: Str) -> Response {
+    return response(302, [("Location", location)], "")
+}
+
+fn serialize_body(
+    start_line: Str,
+    headers: [(Str, Str)],
+    body: Str
+) -> Str {
+    let mut lines: [Str] = [start_line]
+    let mut has_len = false
+    let mut has_te = false
+    for pair in headers {
+        push(lines, pair.0 + ": " + pair.1)
+        dhruva lower_name = to_lower(pair.0)
+        if lower_name == "content-length" {
+            has_len = true
+        }
+        if lower_name == "transfer-encoding" {
+            has_te = true
+        }
+    }
+    if !has_len && !has_te {
+        push(lines, "Content-Length: " + to_str(len(str_to_bytes(body))))
+    }
+    return join(lines, "\r\n") + "\r\n\r\n" + body
+}
+
+pub fn request_to_string(req: Request) -> Str {
+    return serialize_body(req.method + " " + req.target + " " + req.version, req.headers, req.body)
+}
+
+pub fn response_to_string(resp: Response) -> Str {
+    let mut version = resp.version
+    if version == "" {
+        version = "HTTP/1.1"
+    }
+    let mut reason = resp.reason
+    if reason == "" {
+        reason = status_text(resp.status)
+    }
+    let mut line = version + " " + to_str(resp.status)
+    if reason != "" {
+        line += " " + reason
+    }
+    return serialize_body(line, resp.headers, resp.body)
+}
+
+fn decode_body_bytes(bytes: [Int], op: Str) -> Result<Str, Str> {
+    return match bytes_to_str(bytes) {
+        Option.Some(s) => Result<Str, Str>.Ok(s),
+        Option.None => Result<Str, Str>.Err(op + ": invalid UTF-8 or NUL byte in body")
+    }
+}
+
+fn read_exact_text(socket: Int, count: Int, timeout_ms: Int, op: Str) -> Result<Str, Str> {
+    if count < 0 || count > 16777216 {
+        return Result<Str, Str>.Err(op + ": Content-Length must be in 0..=16777216")
+    }
+    return match tcp_read_exact(socket, count, timeout_ms) {
+        Result.Ok(bytes) => decode_body_bytes(bytes, op),
+        Result.Err(e) => Result<Str, Str>.Err(op + ": " + e)
+    }
+}
+
+fn read_to_eof_text(socket: Int, timeout_ms: Int, op: Str) -> Result<Str, Str> {
+    let mut out: [Int] = []
+    while true {
+        match tcp_read_bytes(socket, 65536, timeout_ms) {
+            Result.Ok(part) => {
+                if len(part) == 0 {
+                    break
+                }
+                for b in part {
+                    push(out, b);
+                }
+                if len(out) > 16777216 {
+                    return Result<Str, Str>.Err(op + ": body exceeds 16777216 byte limit")
+                };
+            }
+            Result.Err(e) => { return Result<Str, Str>.Err(op + ": " + e) }
+        }
+    }
+    return decode_body_bytes(out, op)
+}
+
+fn parse_chunk_size(text: Str, op: Str) -> Result<Int, Str> {
+    if text == "" {
+        return Result<Int, Str>.Err(op + ": empty chunk size")
+    }
+    let mut value = 0
+    for c in text {
+        dhruva cp = codepoint(c, 0)
+        let mut digit = -1
+        if cp >= 48 && cp <= 57 {
+            digit = cp - 48
+        } else if cp >= 65 && cp <= 70 {
+            digit = cp - 55
+        } else if cp >= 97 && cp <= 102 {
+            digit = cp - 87
+        }
+        if digit < 0 {
+            return Result<Int, Str>.Err(op + ": chunk size is not hexadecimal")
+        }
+        value = value * 16 + digit
+        if value > 16777216 {
+            return Result<Int, Str>.Err(op + ": chunk size exceeds 16777216 byte limit")
+        }
+    }
+    return Result<Int, Str>.Ok(value)
+}
+
+fn read_chunked_body(socket: Int, timeout_ms: Int, op: Str) -> Result<Str, Str> {
+    let mut out: [Int] = []
+    while true {
+        let mut line = ""
+        match tcp_read_until(socket, "\r\n", 8192, timeout_ms) {
+            Result.Ok(s) => { line = s; }
+            Result.Err(e) => { return Result<Str, Str>.Err(op + ": " + e) }
+        }
+        if !ends_with(line, "\r\n") {
+            return Result<Str, Str>.Err(op + ": malformed chunk-size line")
+        }
+        let mut raw = line[0..len(line) - 2]
+        dhruva semi = index_of(raw, ";")
+        if semi >= 0 {
+            raw = raw[0..semi]
+        }
+        raw = trim(raw)
+        let mut size = 0
+        match parse_chunk_size(raw, op) {
+            Result.Ok(n) => { size = n; }
+            Result.Err(e) => { return Result<Str, Str>.Err(e) }
+        }
+        if size == 0 {
+            let mut trailer_bytes = 0
+            while true {
+                let mut trailer = ""
+                match tcp_read_until(socket, "\r\n", 8192, timeout_ms) {
+                    Result.Ok(s) => { trailer = s; }
+                    Result.Err(e) => { return Result<Str, Str>.Err(op + ": " + e) }
+                }
+                trailer_bytes += len(str_to_bytes(trailer))
+                if trailer_bytes > 65536 {
+                    return Result<Str, Str>.Err(op + ": chunked trailers exceed 65536 byte limit")
+                }
+                if trailer == "\r\n" {
+                    break
+                }
+                if !ends_with(trailer, "\r\n") || !contains(trailer, ":") {
+                    return Result<Str, Str>.Err(op + ": malformed chunked trailer")
+                }
+            }
+            break
+        }
+        if len(out) + size > 16777216 {
+            return Result<Str, Str>.Err(op + ": chunked body exceeds 16777216 byte limit")
+        }
+        match tcp_read_exact(socket, size, timeout_ms) {
+            Result.Ok(bytes) => {
+                for b in bytes {
+                    push(out, b);
+                }
+                let mut appended_chunk = true;
+            }
+            Result.Err(e) => { return Result<Str, Str>.Err(op + ": " + e) }
+        }
+        match tcp_read_exact(socket, 2, timeout_ms) {
+            Result.Ok(crlf) => {
+                if len(crlf) != 2 || crlf[0] != 13 || crlf[1] != 10 {
+                    return Result<Str, Str>.Err(op + ": chunk data must be followed by CRLF")
+                };
+            }
+            Result.Err(e) => { return Result<Str, Str>.Err(op + ": " + e) }
+        }
+    }
+    return decode_body_bytes(out, op)
+}
+
+fn parse_content_length(text: Str, op: Str) -> Result<Int, Str> {
+    dhruva value = trim(text)
+    if value == "" {
+        return Result<Int, Str>.Err(op + ": empty Content-Length")
+    }
+    for c in value {
+        dhruva cp = codepoint(c, 0)
+        if cp < 48 || cp > 57 {
+            return Result<Int, Str>.Err(op + ": Content-Length must contain only digits")
+        }
+    }
+    return match try_to_int(value) {
+        Option.Some(n) => {
+            if n < 0 || n > 16777216 {
+                Result<Int, Str>.Err(op + ": Content-Length must be in 0..=16777216")
+            } else {
+                Result<Int, Str>.Ok(n)
+            }
+        }
+        Option.None => Result<Int, Str>.Err(op + ": Content-Length is out of range")
+    }
+}
+
+fn read_framed_body(
+    socket: Int,
+    headers: [(Str, Str)],
+    timeout_ms: Int,
+    op: Str,
+    allow_close_delimited: Bool
+) -> Result<Str, Str> {
+    let mut te = ""
+    match header_get(headers, "transfer-encoding") {
+        Option.Some(v) => { te = to_lower(trim(v)); }
+        Option.None => { te = ""; }
+    }
+    let mut cl = ""
+    match header_get(headers, "content-length") {
+        Option.Some(v) => { cl = v; }
+        Option.None => { cl = ""; }
+    }
+    if te != "" {
+        if cl != "" {
+            return Result<Str, Str>.Err(op + ": both Transfer-Encoding and Content-Length are present")
+        }
+        if te != "chunked" {
+            return Result<Str, Str>.Err(op + ": unsupported Transfer-Encoding `" + te + "`")
+        }
+        return read_chunked_body(socket, timeout_ms, op)
+    }
+    if cl != "" {
+        let mut length = 0
+        match parse_content_length(cl, op) {
+            Result.Ok(n) => { length = n; }
+            Result.Err(e) => { return Result<Str, Str>.Err(e) }
+        }
+        return read_exact_text(socket, length, timeout_ms, op)
+    }
+    if allow_close_delimited {
+        return read_to_eof_text(socket, timeout_ms, op)
+    }
+    return Result<Str, Str>.Ok("")
+}
+
+pub fn read_request(socket: Int, timeout_ms: Int) -> Result<Request, Str> {
+    let mut head = ""
+    match tcp_read_until(socket, "\r\n\r\n", 65536, timeout_ms) {
+        Result.Ok(s) => { head = s; }
+        Result.Err(e) => { return Result<Request, Str>.Err("HTTP request: " + e) }
+    }
+    let mut req = Request {
+        method: "",
+        target: "",
+        version: "",
+        headers: no_headers(),
+        body: ""
+    }
+    match parse_request_head(head) {
+        Result.Ok(r) => { req = r; }
+        Result.Err(e) => { return Result<Request, Str>.Err(e) }
+    }
+    match read_framed_body(socket, req.headers, timeout_ms, "HTTP request", false) {
+        Result.Ok(body) => { req.body = body; }
+        Result.Err(e) => { return Result<Request, Str>.Err(e) }
+    }
+    return Result<Request, Str>.Ok(req)
+}
+
+pub fn read_response(socket: Int, timeout_ms: Int) -> Result<Response, Str> {
+    let mut head = ""
+    match tcp_read_until(socket, "\r\n\r\n", 65536, timeout_ms) {
+        Result.Ok(s) => { head = s; }
+        Result.Err(e) => { return Result<Response, Str>.Err("HTTP response: " + e) }
+    }
+    let mut resp = Response {
+        version: "",
+        status: 0,
+        reason: "",
+        headers: no_headers(),
+        body: ""
+    }
+    match parse_response_head(head) {
+        Result.Ok(r) => { resp = r; }
+        Result.Err(e) => { return Result<Response, Str>.Err(e) }
+    }
+    dhruva no_body = (resp.status >= 100 && resp.status < 200) || resp.status == 204 || resp.status == 304
+    if no_body {
+        return Result<Response, Str>.Ok(resp)
+    }
+    match read_framed_body(socket, resp.headers, timeout_ms, "HTTP response", true) {
+        Result.Ok(body) => { resp.body = body; }
+        Result.Err(e) => { return Result<Response, Str>.Err(e) }
+    }
+    return Result<Response, Str>.Ok(resp)
+}
+
+pub fn write_request(socket: Int, req: Request, timeout_ms: Int) -> Result<Int, Str> {
+    return match tcp_write(socket, request_to_string(req), timeout_ms) {
+        Result.Ok(n) => Result<Int, Str>.Ok(n),
+        Result.Err(e) => Result<Int, Str>.Err("HTTP request: " + e)
+    }
+}
+
+pub fn write_response(socket: Int, resp: Response, timeout_ms: Int) -> Result<Int, Str> {
+    return match tcp_write(socket, response_to_string(resp), timeout_ms) {
+        Result.Ok(n) => Result<Int, Str>.Ok(n),
+        Result.Err(e) => Result<Int, Str>.Err("HTTP response: " + e)
+    }
+}
+
+pub fn send_request(host: Str, port: Int, req: Request, timeout_ms: Int) -> Result<Response, Str> {
+    let mut headers = req.headers
+    if !header_has(headers, "Host") {
+        let mut host_header = host
+        if port != 80 {
+            host_header += ":" + to_str(port)
+        }
+        headers = header_set(headers, "Host", host_header)
+    }
+    if !header_has(headers, "Connection") {
+        headers = header_set(headers, "Connection", "close")
+    }
+    dhruva prepared = Request {
+        method: req.method,
+        target: req.target,
+        version: req.version,
+        headers: headers,
+        body: req.body
+    }
+    let mut sock = 0
+    match tcp_connect(host, port, timeout_ms) {
+        Result.Ok(h) => { sock = h; }
+        Result.Err(e) => { return Result<Response, Str>.Err("HTTP request: " + e) }
+    }
+    match write_request(sock, prepared, timeout_ms) {
+        Result.Ok(_) => {}
+        Result.Err(e) => {
+            match tcp_close(sock) { Result.Ok(_) => {}, Result.Err(_) => {} }
+            return Result<Response, Str>.Err(e)
+        }
+    }
+    dhruva result = read_response(sock, timeout_ms)
+    match tcp_close(sock) { Result.Ok(_) => {}, Result.Err(_) => {} }
+    return result
+}
+
+fn path_parts(path: Str) -> [Str] {
+    let mut out: [Str] = []
+    for part in split(path, "/") {
+        if part != "" {
+            push(out, part)
+        }
+    }
+    return out
+}
+
+pub fn route_match(pattern: Str, path: Str) -> Option<Map<Str>> {
+    dhruva pattern_parts = path_parts(pattern)
+    dhruva path_segs = path_parts(path)
+    let mut params: Map<Str> = Map<Str>()
+    let mut i = 0
+    while i < len(pattern_parts) {
+        if pattern_parts[i] == "*" && i == len(pattern_parts) - 1 {
+            let mut rest: [Str] = []
+            let mut j = i
+            while j < len(path_segs) {
+                push(rest, path_segs[j])
+                j += 1
+            }
+            map_set(params, "*", join(rest, "/"))
+            return Option<Map<Str>>.Some(params)
+        }
+        if i >= len(path_segs) {
+            return Option<Map<Str>>.None
+        }
+        dhruva part = pattern_parts[i]
+        if starts_with(part, ":") && len(part) > 1 {
+            map_set(params, part[1..len(part)], path_segs[i])
+        } else if part != path_segs[i] {
+            return Option<Map<Str>>.None
+        }
+        i += 1
+    }
+    if i != len(path_segs) {
+        return Option<Map<Str>>.None
+    }
+    return Option<Map<Str>>.Some(params)
+}
+
+pub fn split_target(target: Str) -> (Str, Str) {
+    dhruva q = index_of(target, "?")
+    if q < 0 {
+        return (target, "")
+    }
+    return (target[0..q], target[q + 1..len(target)])
+}
+
+// Romanized Sanskrit aliases for the public entry points.
+pub fn phalak_vishleshan(head: Str) -> Result<Response, Str> {
+    return parse_response_head(head)
+}
+
+pub fn anurodh_vishleshan(head: Str) -> Result<Request, Str> {
+    return parse_request_head(head)
+}
+
+pub fn phalak_lekha(resp: Response) -> Str {
+    return response_to_string(resp)
+}
+
+pub fn anurodh_lekha(req: Request) -> Str {
+    return request_to_string(req)
+}
+
+pub fn path_melan(pattern: Str, path: Str) -> Option<Map<Str>> {
+    return route_match(pattern, path)
+}
+
+pub fn shirsh_grah(headers: [(Str, Str)], name: Str) -> Option<Str> {
+    return header_get(headers, name)
+}
+
+pub fn shirsh_sab(headers: [(Str, Str)], name: Str) -> [Str] {
+    return header_get_all(headers, name)
+}
+
+pub fn shirsh_asti(headers: [(Str, Str)], name: Str) -> Bool {
+    return header_has(headers, name)
+}
+
+pub fn shirsh_sthapit(headers: [(Str, Str)], name: Str, value: Str) -> [(Str, Str)] {
+    return header_set(headers, name, value)
+}
+
+pub fn sthiti_vakya(status: Int) -> Str {
+    return status_text(status)
+}
+
+pub fn anurodh(method: Str, target: Str, headers: [(Str, Str)], body: Str) -> Request {
+    return request(method, target, headers, body)
+}
+
+pub fn phalak(status: Int, headers: [(Str, Str)], body: Str) -> Response {
+    return response(status, headers, body)
+}
+
+pub fn pathya_phalak(status: Int, body: Str) -> Response {
+    return text_response(status, body)
+}
+
+pub fn html_phalak(status: Int, body: Str) -> Response {
+    return html_response(status, body)
+}
+
+pub fn json_phalak(status: Int, json_body: Str) -> Response {
+    return json_response(status, json_body)
+}
+
+pub fn punarnirdesh_phalak(location: Str) -> Response {
+    return redirect_response(location)
+}
+
+pub fn anurodh_grah(socket: Int, timeout_ms: Int) -> Result<Request, Str> {
+    return read_request(socket, timeout_ms)
+}
+
+pub fn phalak_grah(socket: Int, timeout_ms: Int) -> Result<Response, Str> {
+    return read_response(socket, timeout_ms)
+}
+
+pub fn anurodh_likh(socket: Int, req: Request, timeout_ms: Int) -> Result<Int, Str> {
+    return write_request(socket, req, timeout_ms)
+}
+
+pub fn phalak_likh(socket: Int, resp: Response, timeout_ms: Int) -> Result<Int, Str> {
+    return write_response(socket, resp, timeout_ms)
+}
+
+pub fn anurodh_preray(host: Str, port: Int, req: Request, timeout_ms: Int) -> Result<Response, Str> {
+    return send_request(host, port, req, timeout_ms)
+}
+
+pub fn lakshya_vibhaj(target: Str) -> (Str, Str) {
+    return split_target(target)
+}

@@ -1,0 +1,405 @@
+// Standard URL module, embedded as `std:url`.
+// Import with:  agama "std:url" as url
+//
+// 0.42 scope: absolute URLs with `scheme://authority`, optional userinfo,
+// IPv4/hostname or bracketed IPv6 host, optional numeric port, path, query and
+// fragment. Percent-encoding helpers, query parsing/building and simple path
+// segments are included. Relative-reference resolution, IDN/punycode, URL
+// normalization beyond ASCII case folding, and form/multipart encoding are not
+// included yet.
+
+pub struct Url {
+    scheme: Str,
+    userinfo: Str,
+    host: Str,
+    /// 0 means the port was omitted; explicit ports are 1..=65535.
+    port: Int,
+    path: Str,
+    /// Query text without the leading `?`.
+    query: Str,
+    /// Fragment text without the leading `#`.
+    fragment: Str,
+}
+
+fn is_alpha_code(cp: Int) -> Bool {
+    return (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)
+}
+
+fn is_digit_code(cp: Int) -> Bool {
+    return cp >= 48 && cp <= 57
+}
+
+fn is_hex_code(cp: Int) -> Bool {
+    return is_digit_code(cp) || (cp >= 65 && cp <= 70) || (cp >= 97 && cp <= 102)
+}
+
+fn hex_value(cp: Int) -> Int {
+    if cp >= 48 && cp <= 57 {
+        return cp - 48
+    }
+    if cp >= 65 && cp <= 70 {
+        return cp - 55
+    }
+    return cp - 87
+}
+
+fn scheme_char_ok(cp: Int) -> Bool {
+    return is_alpha_code(cp) || is_digit_code(cp) || cp == 43 || cp == 45 || cp == 46
+}
+
+fn host_char_ok(cp: Int) -> Bool {
+    if cp <= 32 || cp == 127 {
+        return false
+    }
+    if cp == 47 || cp == 63 || cp == 35 || cp == 64 || cp == 91 || cp == 93 || cp == 92 {
+        return false
+    }
+    return true
+}
+
+fn hex_pair_upper(b: Int) -> Str {
+    dhruva digits = "0123456789ABCDEF"
+    return digits[b / 16] + digits[b % 16]
+}
+
+pub fn percent_encode(text: Str) -> Str {
+    dhruva bytes = str_to_bytes(text)
+    let mut out = ""
+    for b in bytes {
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 95 || b == 126 {
+            out += from_codepoint(b)
+        } else {
+            out += "%" + hex_pair_upper(b)
+        }
+    }
+    return out
+}
+
+pub fn percent_decode(text: Str) -> Result<Str, Str> {
+    dhruva bytes = str_to_bytes(text)
+    let mut out: [Int] = []
+    let mut i = 0
+    while i < len(bytes) {
+        dhruva b = bytes[i]
+        if b == 37 {
+            if i + 2 >= len(bytes) {
+                return Result<Str, Str>.Err("URL error: incomplete percent escape at byte " + to_str(i))
+            }
+            dhruva hi = bytes[i + 1]
+            dhruva lo = bytes[i + 2]
+            if !is_hex_code(hi) || !is_hex_code(lo) {
+                return Result<Str, Str>.Err("URL error: invalid percent escape at byte " + to_str(i))
+            }
+            push(out, hex_value(hi) * 16 + hex_value(lo))
+            i += 3
+        } else {
+            push(out, b)
+            i += 1
+        }
+    }
+    return match bytes_to_str(out) {
+        Option.Some(s) => Result<Str, Str>.Ok(s),
+        Option.None => Result<Str, Str>.Err("URL error: percent-decoded value is not valid UTF-8")
+    }
+}
+
+fn decode_query_component(text: Str) -> Result<Str, Str> {
+    return percent_decode(replace(text, "+", " "))
+}
+
+fn parse_port(text: Str) -> Result<Int, Str> {
+    if text == "" {
+        return Result<Int, Str>.Err("URL error: port is empty")
+    }
+    for c in text {
+        if !is_digit_code(codepoint(c, 0)) {
+            return Result<Int, Str>.Err("URL error: port must contain only digits")
+        }
+    }
+    return match try_to_int(text) {
+        Option.Some(p) => {
+            if p < 1 || p > 65535 {
+                Result<Int, Str>.Err("URL error: port must be in 1..=65535")
+            } else {
+                Result<Int, Str>.Ok(p)
+            }
+        }
+        Option.None => Result<Int, Str>.Err("URL error: port is out of range")
+    }
+}
+
+pub fn parse(text: Str) -> Result<Url, Str> {
+    if text == "" {
+        return Result<Url, Str>.Err("URL error: empty input")
+    }
+    for c in text {
+        dhruva cp = codepoint(c, 0)
+        if cp <= 32 || cp == 127 {
+            return Result<Url, Str>.Err("URL error: spaces and control characters must be percent-encoded")
+        }
+    }
+    dhruva sep = index_of(text, "://")
+    if sep < 0 {
+        return Result<Url, Str>.Err("URL error: missing scheme://authority")
+    }
+    dhruva scheme_raw = text[0..sep]
+    if scheme_raw == "" {
+        return Result<Url, Str>.Err("URL error: scheme is empty")
+    }
+    if !is_alpha_code(codepoint(scheme_raw[0], 0)) {
+        return Result<Url, Str>.Err("URL error: scheme must begin with an ASCII letter")
+    }
+    for c in scheme_raw {
+        if !scheme_char_ok(codepoint(c, 0)) {
+            return Result<Url, Str>.Err("URL error: invalid character in scheme")
+        }
+    }
+    dhruva scheme = to_lower(scheme_raw)
+    let mut rest = text[sep + 3..len(text)]
+
+    let mut fragment = ""
+    dhruva hash = index_of(rest, "#")
+    if hash >= 0 {
+        fragment = rest[hash + 1..len(rest)]
+        rest = rest[0..hash]
+    }
+    let mut query = ""
+    dhruva qmark = index_of(rest, "?")
+    if qmark >= 0 {
+        query = rest[qmark + 1..len(rest)]
+        rest = rest[0..qmark]
+    }
+    let mut path = "/"
+    dhruva slash = index_of(rest, "/")
+    let mut authority = rest
+    if slash >= 0 {
+        authority = rest[0..slash]
+        path = rest[slash..len(rest)]
+    }
+    if authority == "" {
+        return Result<Url, Str>.Err("URL error: authority is empty")
+    }
+
+    let mut userinfo = ""
+    let mut hostport = authority
+    let mut at = -1
+    let mut ai = 0
+    while ai < len(authority) {
+        if authority[ai] == "@" {
+            at = ai
+        }
+        ai += 1
+    }
+    if at >= 0 {
+        userinfo = authority[0..at]
+        hostport = authority[at + 1..len(authority)]
+    }
+
+    let mut host = ""
+    let mut port = 0
+    if starts_with(hostport, "[") {
+        dhruva close = index_of(hostport, "]")
+        if close < 0 {
+            return Result<Url, Str>.Err("URL error: IPv6 host is missing closing `]`")
+        }
+        host = hostport[1..close]
+        dhruva after = hostport[close + 1..len(hostport)]
+        if after != "" {
+            if !starts_with(after, ":") {
+                return Result<Url, Str>.Err("URL error: unexpected text after IPv6 host")
+            }
+            match parse_port(after[1..len(after)]) {
+                Result.Ok(p) => { port = p; }
+                Result.Err(e) => { return Result<Url, Str>.Err(e) }
+            }
+        }
+    } else {
+        dhruva colon = index_of(hostport, ":")
+        if colon >= 0 {
+            host = hostport[0..colon]
+            if contains(hostport[colon + 1..len(hostport)], ":") {
+                return Result<Url, Str>.Err("URL error: IPv6 host must be enclosed in [ ]")
+            }
+            match parse_port(hostport[colon + 1..len(hostport)]) {
+                Result.Ok(p) => { port = p; }
+                Result.Err(e) => { return Result<Url, Str>.Err(e) }
+            }
+        } else {
+            host = hostport
+        }
+    }
+    if host == "" {
+        return Result<Url, Str>.Err("URL error: host is empty")
+    }
+    for c in host {
+        dhruva cp = codepoint(c, 0)
+        if cp > 127 {
+            return Result<Url, Str>.Err("URL error: non-ASCII host names are not supported; use punycode")
+        }
+        if !host_char_ok(cp) {
+            return Result<Url, Str>.Err("URL error: invalid character in host")
+        }
+    }
+    return Result<Url, Str>.Ok(Url {
+        scheme: scheme,
+        userinfo: userinfo,
+        host: to_lower(host),
+        port: port,
+        path: path,
+        query: query,
+        fragment: fragment
+    })
+}
+
+pub fn format(url: Url) -> Str {
+    let mut out = url.scheme + "://"
+    if url.userinfo != "" {
+        out += url.userinfo + "@"
+    }
+    if contains(url.host, ":") {
+        out += "[" + url.host + "]"
+    } else {
+        out += url.host
+    }
+    if url.port > 0 {
+        out += ":" + to_str(url.port)
+    }
+    if url.path == "" {
+        out += "/"
+    } else {
+        out += url.path
+    }
+    if url.query != "" {
+        out += "?" + url.query
+    }
+    if url.fragment != "" {
+        out += "#" + url.fragment
+    }
+    return out
+}
+
+pub fn default_port(scheme: Str) -> Int {
+    dhruva s = to_lower(scheme)
+    if s == "http" {
+        return 80
+    }
+    if s == "https" {
+        return 443
+    }
+    return 0
+}
+
+pub fn parse_query(query: Str) -> Result<[(Str, Str)], Str> {
+    let mut out: [(Str, Str)] = []
+    if query == "" {
+        return Result<[(Str, Str)], Str>.Ok(out)
+    }
+    for segment in split(query, "&") {
+        if segment == "" {
+            continue
+        }
+        dhruva eq = index_of(segment, "=")
+        let mut raw_key = segment
+        let mut raw_value = ""
+        if eq >= 0 {
+            raw_key = segment[0..eq]
+            raw_value = segment[eq + 1..len(segment)]
+        }
+        let mut key = ""
+        match decode_query_component(raw_key) {
+            Result.Ok(s) => { key = s; }
+            Result.Err(e) => { return Result<[(Str, Str)], Str>.Err(e) }
+        }
+        let mut value = ""
+        match decode_query_component(raw_value) {
+            Result.Ok(s) => { value = s; }
+            Result.Err(e) => { return Result<[(Str, Str)], Str>.Err(e) }
+        }
+        push(out, (key, value))
+    }
+    return Result<[(Str, Str)], Str>.Ok(out)
+}
+
+pub fn query_get(query: Str, key: Str) -> Option<Str> {
+    return match parse_query(query) {
+        Result.Ok(pairs) => {
+            for pair in pairs {
+                if pair.0 == key {
+                    return Option<Str>.Some(pair.1)
+                }
+            }
+            Option<Str>.None
+        }
+        Result.Err(_) => Option<Str>.None
+    }
+}
+
+pub fn query_params(query: Str) -> Result<Map<Str>, Str> {
+    let mut map: Map<Str> = Map<Str>()
+    return match parse_query(query) {
+        Result.Ok(pairs) => {
+            for pair in pairs {
+                map_set(map, pair.0, pair.1)
+            }
+            Result<Map<Str>, Str>.Ok(map)
+        }
+        Result.Err(e) => Result<Map<Str>, Str>.Err(e)
+    }
+}
+
+pub fn query_string(params: Map<Str>) -> Str {
+    let mut parts: [Str] = []
+    for pair in params.iter() {
+        dhruva key: Str = pair.0
+        dhruva value: Str = pair.1
+        push(parts, percent_encode(key) + "=" + percent_encode(value))
+    }
+    return join(parts, "&")
+}
+
+pub fn path_segments(path: Str) -> Result<[Str], Str> {
+    let mut out: [Str] = []
+    for raw in split(path, "/") {
+        if raw == "" {
+            continue
+        }
+        match percent_decode(raw) {
+            Result.Ok(s) => { push(out, s); }
+            Result.Err(e) => { return Result<[Str], Str>.Err(e) }
+        }
+    }
+    return Result<[Str], Str>.Ok(out)
+}
+
+// Romanized Sanskrit aliases for the public entry points.
+pub fn vishleshan(text: Str) -> Result<Url, Str> {
+    return parse(text)
+}
+
+pub fn rachna(url: Url) -> Str {
+    return format(url)
+}
+
+pub fn prashna_grah(query: Str, key: Str) -> Option<Str> {
+    return query_get(query, key)
+}
+
+pub fn prashna_kosh(query: Str) -> Result<Map<Str>, Str> {
+    return query_params(query)
+}
+
+pub fn pratishat_lekha(text: Str) -> Str {
+    return percent_encode(text)
+}
+
+pub fn pratishat_patha(text: Str) -> Result<Str, Str> {
+    return percent_decode(text)
+}
+
+pub fn marg_vibhaj(path: Str) -> Result<[Str], Str> {
+    return path_segments(path)
+}
+
+pub fn prashna_lekha(params: Map<Str>) -> Str {
+    return query_string(params)
+}

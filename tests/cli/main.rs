@@ -13,6 +13,7 @@ mod iterators_v2;
 mod maps_destructuring;
 mod modules_formatting;
 mod named_modules;
+mod networking;
 mod patterns_v2;
 mod projects;
 mod search_files;

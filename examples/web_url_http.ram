@@ -1,0 +1,54 @@
+// 0.42 URL and HTTP foundations — Romanized Sanskrit style.
+agama "std:url" as url
+agama "std:http" as http
+agama "std:json" as json
+
+kriya json_saaf(text: vakya) -> vakya {
+    phala milana json.vishleshan(text) {
+        Result.Ok(value) => json.rachna(value)
+        Result.Err(msg) => "invalid JSON: " + msg
+    }
+}
+
+kriya patha_varnan(pattern: vakya, path: vakya) -> vakya {
+    phala milana http.path_melan(pattern, path) {
+        Option.Some(params) => milana kosh_praap(params, "id") {
+            Option.Some(id) => milana kosh_praap(params, "*") {
+                Option.Some(rest) => "id=" + id + ", rest=" + rest
+                Option.None => "id=" + id
+            }
+            Option.None => "route matched without id"
+        }
+        Option.None => "no route"
+    }
+}
+
+milana url.vishleshan("https://ram.example:8443/docs/a%20b?x=1+2&tag=ram#intro") {
+    Result.Ok(u) => {
+        likh_pankti("url = ", url.rachna(u))
+        likh_pankti("parts = ", u.scheme, "|", u.host, "|", to_str(u.port), "|", u.path, "|", u.query, "|", u.fragment)
+        milana url.prashna_grah(u.query, "x") {
+            Option.Some(x) => likh_pankti("x = ", x)
+            Option.None => likh_pankti("x = missing")
+        }
+        likh_pankti("defaults = ", to_str(url.default_port("https")), "|", to_str(url.default_port("http")))
+        likh_pankti("percent = ", url.pratishat_lekha("a b/c"), "|", url.pratishat_patha("a%20b") == Result<vakya, vakya>.Ok("a b"))
+        milana url.marg_vibhaj("/docs/a%20b/") {
+            Result.Ok(parts) => likh_pankti("segments = ", len(parts), "|", parts[0], "|", parts[1])
+            Result.Err(msg) => likh_pankti("segment error: ", msg)
+        }
+    }
+    Result.Err(msg) => likh_pankti("url error: ", msg)
+}
+
+cara params: Map<vakya> = Map<vakya>()
+kosh_nikshepay(params, "name", "Ram Dev")
+kosh_nikshepay(params, "q", "a&b")
+likh_pankti("query = ", url.prashna_lekha(params))
+likh_pankti("route = ", patha_varnan("/users/:id/files/*", "/users/42/files/a/b.txt"))
+likh_pankti("status = ", http.sthiti_vakya(201), "|", http.sthiti_vakya(404))
+
+cara req = http.anurodh("POST", "/api/echo?x=1", [("Content-Type", "application/json")], json_saaf("{\"message\":\"namaste\",\"count\":2}"))
+likh_pankti(http.anurodh_lekha(req))
+cara resp = http.json_phalak(200, json_saaf("{\"ok\":true,\"reply\":\"namaste\"}"))
+likh_pankti(http.phalak_lekha(resp))

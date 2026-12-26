@@ -22,6 +22,7 @@ mod lexer;
 mod lexicon;
 mod loader;
 mod match_check;
+mod netlib;
 mod parser;
 mod project;
 mod stdlib;

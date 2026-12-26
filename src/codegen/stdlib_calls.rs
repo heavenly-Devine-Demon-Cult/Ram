@@ -102,6 +102,26 @@ impl Cg {
         (code, et)
     }
 
+    /// Build a `Result<ok, Str>` value from a boolean status, an `ok` payload
+    /// expression and a `const char*` error variable. Used by the socket
+    /// builtins, whose C helpers all report errors through an out pointer.
+    fn std_result_expr(
+        &mut self,
+        ok: CType,
+        cond: &str,
+        ok_value: &str,
+        err: &str,
+    ) -> (String, CType) {
+        let et = self.builtin_enum_ct("Result", &[ok, CType::Str]);
+        let etn = et.c_name();
+        let rtmp = self.fresh("res");
+        let code = format!(
+            "({{ {etn} {rtmp} = {{0}}; if ({cond}) {{ {rtmp}.tag = 0; {rtmp}.p0 = {}; }} else {{ {rtmp}.tag = 1; {rtmp}.p0 = (uint64_t)(uintptr_t)({err}); }} {rtmp}; }})",
+            store_u64(ok, ok_value)
+        );
+        (code, et)
+    }
+
     pub(crate) fn emit_stdlib_builtin(
         &mut self,
         canon: &str,
@@ -435,6 +455,329 @@ impl Cg {
                         "({{ const char* {ta} = {a}; const char* {tb} = {b}; ram_constant_time_eq({ta}, {tb}); }})"
                     ),
                     CType::Bool,
+                )
+            }
+            "tcp_connect" => {
+                let label = "`tcp_connect`/`tcp_yojay`";
+                self.std_check(args, 3, label, line)?;
+                let host = self.std_str(&args[0], label, "a Str host", line)?;
+                let port = self.std_int(&args[1], label, "an Int port", line)?;
+                let timeout = self.std_int(&args[2], label, "an Int timeout", line)?;
+                let th = self.fresh("host");
+                let tp = self.fresh("port");
+                let tt = self.fresh("to");
+                let oh = self.fresh("fd");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &oh, &oe);
+                (
+                    format!(
+                        "({{ const char* {th} = {host}; int64_t {tp} = {port}; int64_t {tt} = {timeout}; int64_t {oh} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_connect({th}, {tp}, {tt}, &{oh}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_listen" => {
+                let label = "`tcp_listen`/`tcp_pratiksha`";
+                self.std_check(args, 2, label, line)?;
+                let host = self.std_str(&args[0], label, "a Str host", line)?;
+                let port = self.std_int(&args[1], label, "an Int port", line)?;
+                let th = self.fresh("host");
+                let tp = self.fresh("port");
+                let oh = self.fresh("fd");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &oh, &oe);
+                (
+                    format!(
+                        "({{ const char* {th} = {host}; int64_t {tp} = {port}; int64_t {oh} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_listen({th}, {tp}, &{oh}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_accept" => {
+                let label = "`tcp_accept`/`tcp_svikar`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int listener handle", line)?;
+                let timeout = self.std_int(&args[1], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let tt = self.fresh("to");
+                let oh = self.fresh("fd");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &oh, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; int64_t {tt} = {timeout}; int64_t {oh} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_accept({th}, {tt}, &{oh}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_read" => {
+                let label = "`tcp_read`/`tcp_patha`";
+                self.std_check(args, 3, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let max = self.std_int(&args[1], label, "an Int max_bytes", line)?;
+                let timeout = self.std_int(&args[2], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let tm = self.fresh("max");
+                let tt = self.fresh("to");
+                let ot = self.fresh("text");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Str, &ok, &ot, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; int64_t {tm} = {max}; int64_t {tt} = {timeout}; const char* {ot} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_read_text({th}, {tm}, {tt}, &{ot}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_read_bytes" => {
+                let label = "`tcp_read_bytes`/`tcp_ank_patha`";
+                self.std_check(args, 3, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let max = self.std_int(&args[1], label, "an Int max_bytes", line)?;
+                let timeout = self.std_int(&args[2], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let tm = self.fresh("max");
+                let tt = self.fresh("to");
+                let oa = self.fresh("bytes");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::ArrInt, &ok, &oa, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; int64_t {tm} = {max}; int64_t {tt} = {timeout}; RamArr* {oa} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_read_bytes({th}, {tm}, {tt}, &{oa}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_read_until" => {
+                let label = "`tcp_read_until`/`tcp_sima_patha`";
+                self.std_check(args, 4, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let delim = self.std_str(&args[1], label, "a Str delimiter", line)?;
+                let max = self.std_int(&args[2], label, "an Int max_bytes", line)?;
+                let timeout = self.std_int(&args[3], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let td = self.fresh("delim");
+                let tm = self.fresh("max");
+                let tt = self.fresh("to");
+                let ot = self.fresh("text");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Str, &ok, &ot, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; const char* {td} = {delim}; int64_t {tm} = {max}; int64_t {tt} = {timeout}; const char* {ot} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_read_until({th}, {td}, {tm}, {tt}, &{ot}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_read_exact" => {
+                let label = "`tcp_read_exact`/`tcp_nishchit_patha`";
+                self.std_check(args, 3, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let count = self.std_int(&args[1], label, "an Int byte count", line)?;
+                let timeout = self.std_int(&args[2], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let tc = self.fresh("count");
+                let tt = self.fresh("to");
+                let oa = self.fresh("bytes");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::ArrInt, &ok, &oa, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; int64_t {tc} = {count}; int64_t {tt} = {timeout}; RamArr* {oa} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_read_exact({th}, {tc}, {tt}, &{oa}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_write" => {
+                let label = "`tcp_write`/`tcp_lekha`";
+                self.std_check(args, 3, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let text = self.std_str(&args[1], label, "a Str", line)?;
+                let timeout = self.std_int(&args[2], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let tx = self.fresh("text");
+                let tt = self.fresh("to");
+                let ow = self.fresh("written");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &ow, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; const char* {tx} = {text}; int64_t {tt} = {timeout}; int64_t {ow} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_write_text({th}, {tx}, {tt}, &{ow}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_write_bytes" => {
+                let label = "`tcp_write_bytes`/`tcp_ank_lekha`";
+                self.std_check(args, 3, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let bytes = self.std_int_arr(&args[1], label, line)?;
+                let timeout = self.std_int(&args[2], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let tb = self.fresh("bytes");
+                let tt = self.fresh("to");
+                let ow = self.fresh("written");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &ow, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; RamArr* {tb} = {bytes}; int64_t {tt} = {timeout}; int64_t {ow} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_write_bytes({th}, {tb}, {tt}, &{ow}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_shutdown" => {
+                let label = "`tcp_shutdown`/`tcp_ardh_bandh`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let how = self.std_str(&args[1], label, "a Str direction", line)?;
+                let th = self.fresh("h");
+                let thw = self.fresh("how");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Bool, &ok, "true", &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; const char* {thw} = {how}; const char* {oe} = 0; bool {ok} = ram_tcp_shutdown_stream({th}, {thw}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_close" | "udp_close" => {
+                let label = if canon == "tcp_close" {
+                    "`tcp_close`/`tcp_bandh`"
+                } else {
+                    "`udp_close`/`udp_bandh`"
+                };
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let th = self.fresh("h");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Bool, &ok, "true", &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; const char* {oe} = 0; bool {ok} = ram_socket_close_handle({th}, \"{canon}\", &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_local_port" => {
+                let label = "`tcp_local_port`/`tcp_sthaniya_dvar`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let th = self.fresh("h");
+                let op = self.fresh("port");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &op, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; int64_t {op} = 0; const char* {oe} = 0; bool {ok} = ram_tcp_local_port_value({th}, \"tcp_local_port\", &{op}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "tcp_local_addr" | "tcp_peer_addr" => {
+                let (label, helper, opname) = if canon == "tcp_local_addr" {
+                    (
+                        "`tcp_local_addr`/`tcp_sva_pata`",
+                        "ram_tcp_local_addr_text",
+                        "tcp_local_addr",
+                    )
+                } else {
+                    (
+                        "`tcp_peer_addr`/`tcp_para_pata`",
+                        "ram_tcp_peer_addr_text",
+                        "tcp_peer_addr",
+                    )
+                };
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let th = self.fresh("h");
+                let oa = self.fresh("addr");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Str, &ok, &oa, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; const char* {oa} = 0; const char* {oe} = 0; bool {ok} = {helper}({th}, \"{opname}\", &{oa}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "udp_bind" => {
+                let label = "`udp_bind`/`udp_sthapay`";
+                self.std_check(args, 2, label, line)?;
+                let host = self.std_str(&args[0], label, "a Str host", line)?;
+                let port = self.std_int(&args[1], label, "an Int port", line)?;
+                let th = self.fresh("host");
+                let tp = self.fresh("port");
+                let oh = self.fresh("fd");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &oh, &oe);
+                (
+                    format!(
+                        "({{ const char* {th} = {host}; int64_t {tp} = {port}; int64_t {oh} = 0; const char* {oe} = 0; bool {ok} = ram_udp_bind_socket({th}, {tp}, &{oh}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "udp_send_to" => {
+                let label = "`udp_send_to`/`udp_preshay`";
+                self.std_check(args, 5, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let host = self.std_str(&args[1], label, "a Str host", line)?;
+                let port = self.std_int(&args[2], label, "an Int port", line)?;
+                let text = self.std_str(&args[3], label, "a Str payload", line)?;
+                let timeout = self.std_int(&args[4], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let thost = self.fresh("host");
+                let tp = self.fresh("port");
+                let tx = self.fresh("text");
+                let tt = self.fresh("to");
+                let ow = self.fresh("written");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &ow, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; const char* {thost} = {host}; int64_t {tp} = {port}; const char* {tx} = {text}; int64_t {tt} = {timeout}; int64_t {ow} = 0; const char* {oe} = 0; bool {ok} = ram_udp_send_datagram({th}, {thost}, {tp}, {tx}, {tt}, &{ow}, &{oe}); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "udp_recv_from" => {
+                let label = "`udp_recv_from`/`udp_praap`";
+                self.std_check(args, 3, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int socket handle", line)?;
+                let max = self.std_int(&args[1], label, "an Int max_bytes", line)?;
+                let timeout = self.std_int(&args[2], label, "an Int timeout", line)?;
+                let th = self.fresh("h");
+                let tm = self.fresh("max");
+                let tt = self.fresh("to");
+                let ot = self.fresh("tuple");
+                let oe = self.fresh("err");
+                let ok = self.fresh("ok");
+                let tuple_ct = CType::Tuple(Box::leak(
+                    vec![CType::Str, CType::Str, CType::Int].into_boxed_slice(),
+                ));
+                let (res, ty) = self.std_result_expr(tuple_ct, &ok, &ot, &oe);
+                (
+                    format!(
+                        "({{ int64_t {th} = {h}; int64_t {tm} = {max}; int64_t {tt} = {timeout}; RamTuple* {ot} = 0; const char* {oe} = 0; bool {ok} = ram_udp_recv_datagram({th}, {tm}, {tt}, &{ot}, &{oe}); {res}; }})"
+                    ),
+                    ty,
                 )
             }
             _ => return Ok(None),

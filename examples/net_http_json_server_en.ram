@@ -1,0 +1,57 @@
+// 0.42 HTTP JSON echo server — port from first CLI arg, one request per connection.
+import "std:http" as http
+import "std:json" as json
+
+fn choose_port() -> Int {
+    let cli = args()
+    if len(cli) > 0 {
+        return to_int(cli[0])
+    }
+    return 8080
+}
+
+fn handle(req: http.Request) -> http.Response {
+    let parts = http.split_target(req.target)
+    if req.method == "GET" && parts.0 == "/health" {
+        return http.text_response(200, "ok")
+    }
+    if req.method == "POST" && parts.0 == "/echo" {
+        return match json.parse(req.body) {
+            Result.Ok(value) => http.json_response(200, json.stringify(value))
+            Result.Err(_) => http.json_response(400, "{\"error\":\"invalid json\"}")
+        }
+    }
+    return http.json_response(404, "{\"error\":\"not found\"}")
+}
+
+fn serve(port: Int) {
+    match tcp_listen("127.0.0.1", port) {
+        Result.Ok(listener) => {
+            println("http json listening on 127.0.0.1:", to_str(port))
+            while true {
+                match tcp_accept(listener, -1) {
+                    Result.Ok(sock) => {
+                        match http.read_request(sock, 5000) {
+                            Result.Ok(req) => {
+                                let resp = handle(req)
+                                match http.write_response(sock, resp, 5000) {
+                                    Result.Ok(_) => {}
+                                    Result.Err(msg) => println("write error: ", msg)
+                                }
+                            }
+                            Result.Err(_) => {}
+                        }
+                        match tcp_close(sock) {
+                            Result.Ok(_) => {}
+                            Result.Err(_) => {}
+                        }
+                    }
+                    Result.Err(msg) => println("accept error: ", msg)
+                }
+            }
+        }
+        Result.Err(msg) => println("listen error: ", msg)
+    }
+}
+
+serve(choose_port())
