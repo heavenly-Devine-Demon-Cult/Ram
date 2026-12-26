@@ -130,6 +130,22 @@ pub const BUILTINS: &[Builtin] = &[
         meaning: "parse a string as a Float, allowing surrounding whitespace (dashamsha 'decimal fraction' + kuru 'make')",
     },
     Builtin {
+        canonical: "assert",
+        english: "assert",
+        sanskrit_ascii: "pratijna",
+        sanskrit_iast: "pratijñā",
+        sanskrit_devanagari: "प्रतिज्ञा",
+        meaning: "assert that a Bool condition is true, optionally with a message (pratijñā 'assertion, proposition'; ModernExtension for testing)",
+    },
+    Builtin {
+        canonical: "assert_eq",
+        english: "assert_eq",
+        sanskrit_ascii: "samata_pariksha",
+        sanskrit_iast: "samatā_parīkṣā",
+        sanskrit_devanagari: "समता_परीक्षा",
+        meaning: "assert that two values compare equal using ==/Eq, optionally with a message (samatā 'equality' + parīkṣā 'test'; ModernCoinage for testing)",
+    },
+    Builtin {
         canonical: "exit",
         english: "exit",
         sanskrit_ascii: "nirgama",
@@ -615,6 +631,10 @@ mod tests {
         assert_eq!(canonical("vākya_kuru"), Some("to_str"));
         assert_eq!(canonical("pūrṇāṅka_kuru"), Some("to_int"));
         assert_eq!(canonical("daśāṃśa_kuru"), Some("to_float"));
+        assert_eq!(canonical("pratijna"), Some("assert"));
+        assert_eq!(canonical("pratijñā"), Some("assert"));
+        assert_eq!(canonical("samata_pariksha"), Some("assert_eq"));
+        assert_eq!(canonical("samatā_parīkṣā"), Some("assert_eq"));
         assert_eq!(canonical("nirgama"), Some("exit"));
         assert_eq!(canonical("vibhaj"), Some("split"));
         assert_eq!(canonical("saṃyojay"), Some("join"));

@@ -238,6 +238,96 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Run one discovered test function after executing the program's top-level
+/// statements. Used by the project test runner.
+pub fn run_test(prog: &[Stmt], test_name: &str) -> Result<(), String> {
+    let info = analyze(prog)?;
+    let Some(f) = info.fns.get(test_name).copied().cloned() else {
+        return Err(format!("test function `{}` was not found", test_name));
+    };
+    if !f.params.is_empty() || !f.type_params.is_empty() {
+        return Err(format!(
+            "test function `{}` must take no parameters and no type parameters",
+            test_name
+        ));
+    }
+    let concrete_structs: HashMap<String, Rc<StructDef>> = info
+        .structs
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let concrete_enums: HashMap<String, Rc<EnumDef>> = info
+        .enums
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let mut it = Interp {
+        fns: info.fns,
+        traits: info.traits,
+        impls: info.impls,
+        structs: concrete_structs,
+        enums: concrete_enums,
+        generic_structs: info.generic_structs,
+        generic_enums: info.generic_enums,
+        mono_structs: RefCell::new(HashMap::new()),
+        mono_enums: RefCell::new(HashMap::new()),
+        scopes: vec![Scope::new()],
+        depth: 0,
+        ret_stack: Vec::new(),
+        cli_args: Vec::new(),
+    };
+    for s in prog {
+        if matches!(
+            s,
+            Stmt::Fn(_)
+                | Stmt::StructDef(_)
+                | Stmt::EnumDef(_)
+                | Stmt::TraitDef(_)
+                | Stmt::ImplDef(_)
+        ) {
+            continue;
+        }
+        match it.exec_stmt(s) {
+            Ok(()) => {}
+            Err(EvalErr::Error(e)) => return Err(e),
+            Err(EvalErr::Return(_)) => return Err("return outside of a function".into()),
+            Err(EvalErr::Break(lbl)) => return Err(loop_control_error("break", &lbl)),
+            Err(EvalErr::Continue(lbl)) => return Err(loop_control_error("continue", &lbl)),
+        }
+    }
+    let value = it
+        .call(test_name, &[], Vec::new(), f.line)
+        .map_err(|e| match e {
+            EvalErr::Error(msg) => msg,
+            EvalErr::Return(_) => "test returned from an unexpected place".to_string(),
+            EvalErr::Break(lbl) => loop_control_error("break", &lbl),
+            EvalErr::Continue(lbl) => loop_control_error("continue", &lbl),
+        })?;
+    match value {
+        Value::Unit => Ok(()),
+        Value::Enum(e) if e.name == "Result" => match e.variant.as_str() {
+            "Ok" => Ok(()),
+            "Err" => {
+                let msg = e
+                    .fields
+                    .first()
+                    .map(|v| v.display())
+                    .unwrap_or_else(|| "test returned Result.Err".to_string());
+                Err(format!("test failed: {}", msg))
+            }
+            other => Err(format!(
+                "test returned unexpected Result variant `{}`",
+                other
+            )),
+        },
+        other => Err(format!(
+            "test function `{}` must return Unit or Result<_, Str>, found {}",
+            test_name,
+            other.ty_name()
+        )),
+    }
+}
+
 pub(crate) fn pattern_collect_names(
     p: &BindingPattern,
     out: &mut Vec<String>,

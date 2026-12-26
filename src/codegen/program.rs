@@ -41,6 +41,61 @@ impl Cg {
             }
         }
         self.scopes.pop();
+        if !self.test_harness.is_empty() {
+            line(&mut main_buf, 1, "if (argc > 1) {");
+            for test_name in &self.test_harness.clone() {
+                let info = self.fns.get(test_name).cloned().ok_or_else(|| {
+                    format!(
+                        "internal error: test function `{}` was not emitted",
+                        test_name
+                    )
+                })?;
+                line(
+                    &mut main_buf,
+                    2,
+                    &format!("if (strcmp(argv[1], {}) == 0) {{", c_escape(test_name)),
+                );
+                match info.ret {
+                    CType::Unit => {
+                        line(&mut main_buf, 3, &format!("{}();", c_fn(test_name)));
+                        line(&mut main_buf, 3, "return 0;");
+                    }
+                    CType::Enum(key) if key.starts_with("Result<") => {
+                        let rtmp = self.fresh("testret");
+                        line(
+                            &mut main_buf,
+                            3,
+                            &format!("{} {} = {}();", info.ret.c_name(), rtmp, c_fn(test_name)),
+                        );
+                        line(&mut main_buf, 3, &format!("if ({}.tag != 0) {{", rtmp));
+                        let err_val = decode_u64(CType::Str, &format!("{}.p0", rtmp));
+                        line(
+                            &mut main_buf,
+                            4,
+                            &format!("fprintf(stderr, \"test failed: %s\\n\", {});", err_val),
+                        );
+                        line(&mut main_buf, 4, "return 1;");
+                        line(&mut main_buf, 3, "}");
+                        line(&mut main_buf, 3, "return 0;");
+                    }
+                    other => {
+                        return Err(format!(
+                            "test function `{}` must return Unit or Result<_, Str>, found {}",
+                            test_name,
+                            other.name()
+                        ));
+                    }
+                }
+                line(&mut main_buf, 2, "}");
+            }
+            line(
+                &mut main_buf,
+                2,
+                "fprintf(stderr, \"unknown test `%s`\\n\", argv[1]);",
+            );
+            line(&mut main_buf, 2, "return 2;");
+            line(&mut main_buf, 1, "}");
+        }
         line(&mut main_buf, 1, "return 0;");
         line(&mut main_buf, 0, "}");
 

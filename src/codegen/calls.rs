@@ -896,6 +896,120 @@ impl Cg {
                 }
                 Ok((format!("ram_s2f({})", c), CType::Float))
             }
+            "assert" | "assert_eq" => {
+                let is_eq = canon == "assert_eq";
+                let label = if is_eq {
+                    "`assert_eq`/`samata_pariksha`"
+                } else {
+                    "`assert`/`pratijna`"
+                };
+                let min_args = if is_eq { 2 } else { 1 };
+                if args.len() < min_args || args.len() > min_args + 1 {
+                    return Err(format!(
+                        "{}: {} expects {} or {} arguments, got {}",
+                        line_no,
+                        label,
+                        min_args,
+                        min_args + 1,
+                        args.len()
+                    ));
+                }
+                let msg_code = if args.len() == min_args + 1 {
+                    let (mc, mt) = self.emit_expr(&args[min_args])?;
+                    if mt != CType::Str {
+                        return Err(format!(
+                            "{}: {} failure message must be Str, found {}",
+                            line_no,
+                            label,
+                            mt.name()
+                        ));
+                    }
+                    let mtmp = self.fresh("amsg");
+                    Some((mtmp.clone(), format!("const char* {} = {};", mtmp, mc)))
+                } else {
+                    None
+                };
+                if !is_eq {
+                    let (cc, ct) = self.emit_expr(&args[0])?;
+                    if ct != CType::Bool {
+                        return Err(format!(
+                            "{}: {} expects Bool, found {}",
+                            line_no,
+                            label,
+                            ct.name()
+                        ));
+                    }
+                    let ctmp = self.fresh("acond");
+                    let mtmp = msg_code.as_ref().map(|(n, _)| n.clone());
+                    let msg_setup = msg_code
+                        .as_ref()
+                        .map(|(_, setup)| setup.clone())
+                        .unwrap_or_default();
+                    let fail = if let Some(m) = mtmp {
+                        format!(
+                            "fprintf(stderr, \"assertion failed at line {line_no}: %s\\n\", {m});",
+                        )
+                    } else {
+                        format!("fprintf(stderr, \"assertion failed at line {line_no}\\n\");")
+                    };
+                    return Ok((
+                        format!(
+                            "({{ bool {ctmp} = {cc}; {msg_setup} if (!{ctmp}) {{ {fail} fflush(stderr); exit(1); }} (void)0; }})"
+                        ),
+                        CType::Unit,
+                    ));
+                }
+                let (lc, lt) = self.emit_expr(&args[0])?;
+                let (rc, rt) = self.emit_expr(&args[1])?;
+                if lt != rt {
+                    return Err(format!(
+                        "{}: {} arguments must have the same type, found {} and {}",
+                        line_no,
+                        label,
+                        lt.name(),
+                        rt.name()
+                    ));
+                }
+                let ltmp = self.fresh("aleft");
+                let rtmp = self.fresh("aright");
+                let (eq_code, eq_ty) = self.binop_code(BinOp::Eq, lt, &ltmp, rt, &rtmp, line_no)?;
+                if eq_ty != CType::Bool {
+                    return Err(format!(
+                        "{}: {} equality comparison did not produce Bool",
+                        line_no, label
+                    ));
+                }
+                let eqtmp = self.fresh("aeq");
+                let lprint = self.print_code(lt, &ltmp);
+                let rprint = self.print_code(rt, &rtmp);
+                let mtmp = msg_code.as_ref().map(|(n, _)| n.clone());
+                let msg_setup = msg_code
+                    .as_ref()
+                    .map(|(_, setup)| setup.clone())
+                    .unwrap_or_default();
+                let fail = if let Some(m) = mtmp {
+                    format!("fprintf(stderr, \"assertion failed at line {line_no}: %s\\n\", {m});",)
+                } else {
+                    format!(
+                        "fprintf(stderr, \"assertion failed at line {line_no}: values are not equal\\n\");"
+                    )
+                };
+                return Ok((
+                    format!(
+                        "({{ {} {} = {}; {} {} = {}; {msg_setup} bool {eqtmp} = {}; if (!{eqtmp}) {{ {fail} printf(\"  left:  \"); {} printf(\"\\n  right: \"); {} printf(\"\\n\"); fflush(stdout); fflush(stderr); exit(1); }} (void)0; }})",
+                        lt.c_name(),
+                        ltmp,
+                        lc,
+                        rt.c_name(),
+                        rtmp,
+                        rc,
+                        eq_code,
+                        lprint,
+                        rprint
+                    ),
+                    CType::Unit,
+                ));
+            }
             "exit" => {
                 if args.len() != 1 {
                     return Err(format!(

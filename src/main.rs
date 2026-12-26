@@ -1,10 +1,14 @@
 //! RAM command line interface.
 //!
-//!   ram run <file.ram>            interpret (development / quick tests)
-//!   ram build <file.ram> [-o exe] compile to native via C + clang/gcc
-//!   ram emit-c <file.ram>         print generated C to stdout
-//!   ram check <file.ram>          parse + static check (via the C backend)
-//!   ram version                   print version
+//!   ram new <dir>                  create a project (ram.toml, src/, tests/, examples/)
+//!   ram init [dir]                 initialize a project in an existing directory
+//!   ram run [file.ram] [-- args]   interpret a file or the project entry point
+//!   ram build [file.ram] [-o exe]  compile natively via C + clang/gcc
+//!   ram test [--interp|--native]   discover and run tests/test_*.ram functions
+//!   ram check [file.ram] [--all]   parse + static check
+//!   ram emit-c [file.ram]          print generated C to stdout
+//!   ram doc [file.ram]             print Markdown API documentation
+//!   ram version                    print version
 //!
 //! RAM is an independent project: Sanskrit-native, English-aliased,
 //! general-purpose and designed for performance and portability.
@@ -19,11 +23,14 @@ mod lexicon;
 mod loader;
 mod match_check;
 mod parser;
+mod project;
+mod test_runner;
 mod token;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use project::Project;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -32,17 +39,34 @@ fn usage() {
         "RAM {VERSION} - Sanskrit-rooted, English-aliased programming language
 
 USAGE:
-    ram run <file.ram> [args...]     Interpret a RAM program (args go to args()/yukti())
-    ram build <file.ram> [-o <out>]  Compile to a native binary (via C + clang/gcc)
-    ram emit-c <file.ram>            Print the generated C code
-    ram check <file.ram>             Parse and statically check a program
-    ram doc <file.ram>               Print Markdown API documentation
-    ram version                      Print version
-    ram help                         Show this help
+    ram new <dir>                      Create a new RAM project
+    ram init [dir]                     Initialize a project in an existing directory
+    ram run [file.ram] [-- args...]    Interpret a file, or the project entry
+    ram build [file.ram] [options]     Compile to a native binary (via C + clang/gcc)
+    ram test [options]                 Discover and run tests/test_*.ram functions
+    ram check [file.ram] [--all]       Parse and statically check a file or project
+    ram emit-c [file.ram]              Print the generated C code
+    ram doc [file.ram]                 Print Markdown API documentation
+    ram version                        Print version
+    ram help                           Show this help
+
+PROJECT COMMANDS (run inside a directory containing ram.toml):
+    ram run                            Runs [package] entry (default src/main.ram)
+    ram build                          Builds target/<package>; uses .ram/cache when fresh
+    ram check --all                    Checks src/, tests/ and examples/
+    ram test                           Runs every test_* function in interpreter + native
+    ram test --interp | --native       Select one execution mode
+    ram test --filter <text>           Only run tests whose file::name contains text
 
 BUILD OPTIONS:
-    -o <out>     Output binary path (default: input path without its extension)
+    -o <out>     Output binary path (default: file without extension, or target/<package>)
     --keep-c     Keep the generated .c file next to the output
+
+MANIFEST (ram.toml):
+    [package]      name, version, optional entry (default src/main.ram) and src (default src)
+    [dependencies] name = {{ path = \"../dep\" }} or {{ git = \"URL\", rev = \"...\" }}
+    [build]        optional opt = \"O0\"..\"O3\"|\"Os\", keep_c = true|false
+    Package imports: import \"pkg:package/file.ram\" as alias
 "
     );
 }
@@ -50,6 +74,101 @@ BUILD OPTIONS:
 fn die(msg: &str) -> ! {
     eprintln!("error: {}", loader::humanize_error(msg));
     std::process::exit(1);
+}
+
+fn project_from_cwd() -> Result<Project, String> {
+    let cwd = std::env::current_dir()
+        .map_err(|e| format!("cannot determine current directory: {}", e))?;
+    let root = project::find_project_root(&cwd).ok_or_else(|| {
+        format!(
+            "no ram.toml found in `{}` or its parent directories (run `ram new <dir>` or `ram init`)",
+            cwd.display()
+        )
+    })?;
+    project::resolve_project(&root, true)
+}
+
+fn load_project_entry(proj: &Project) -> Result<Vec<ast::Stmt>, String> {
+    let path = proj.entry.to_string_lossy().to_string();
+    loader::load_program_with_packages(&path, Some(&proj.env), Some(&proj.name))
+}
+
+/// Load an explicit source file. If it lives inside a RAM project, resolve the
+/// project first so `pkg:` imports and dependencies work for file arguments
+/// too. Standalone files keep the historical behavior.
+fn load_path(path: &str) -> Result<(Vec<ast::Stmt>, Option<Project>), String> {
+    let p = Path::new(path);
+    let start = match p.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    if let Some(root) = project::find_project_root(start) {
+        let proj = project::resolve_project(&root, true)?;
+        let pkg = project::package_for_file(&proj, p);
+        let prog = loader::load_program_with_packages(path, Some(&proj.env), Some(&pkg))?;
+        Ok((prog, Some(proj)))
+    } else {
+        Ok((loader::load_program(path)?, None))
+    }
+}
+
+fn check_program(prog: &[ast::Stmt]) -> Result<String, String> {
+    interp::static_validate(prog)?;
+    codegen::generate(prog)
+}
+
+fn build_project(proj: &Project, output: Option<PathBuf>, keep_c_flag: bool) -> Result<(), String> {
+    let prog = load_project_entry(proj)?;
+    let c_code = check_program(&prog)?;
+    let out_path = output.unwrap_or_else(|| project::default_binary_path(proj));
+    let keep_c = keep_c_flag || proj.keep_c;
+    let cache_dir = proj.root.join(".ram").join("cache").join("bin");
+    let key = project::build_cache_key("bin", &proj.opt, &c_code);
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let cache_path = cache_dir.join(format!("{}{}", key, suffix));
+    let c_path = out_path.with_extension("c");
+    let mut cached = false;
+    if cache_path.is_file() {
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create `{}`: {}", parent.display(), e))?;
+            }
+        }
+        fs::copy(&cache_path, &out_path).map_err(|e| {
+            format!(
+                "cannot copy cached binary to `{}`: {}",
+                out_path.display(),
+                e
+            )
+        })?;
+        cached = true;
+        if keep_c {
+            fs::write(&c_path, &c_code)
+                .map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
+        }
+    } else {
+        project::compile_c_code(&c_code, &c_path, &out_path, &proj.opt)?;
+        fs::create_dir_all(&cache_dir)
+            .map_err(|e| format!("cannot create `{}`: {}", cache_dir.display(), e))?;
+        fs::copy(&out_path, &cache_path)
+            .map_err(|e| format!("cannot store build cache `{}`: {}", cache_path.display(), e))?;
+        if !keep_c {
+            let _ = fs::remove_file(&c_path);
+        }
+    }
+    let input_display = proj
+        .entry
+        .strip_prefix(&proj.root)
+        .unwrap_or(&proj.entry)
+        .display();
+    println!(
+        "built {} -> {}{}",
+        input_display,
+        out_path.display(),
+        if cached { " (cached)" } else { "" }
+    );
+    Ok(())
 }
 
 fn main() {
@@ -63,53 +182,165 @@ fn main() {
             println!("ram {}", VERSION);
         }
         "help" | "--help" | "-h" => usage(),
-        "run" => {
-            if args.len() < 3 {
-                die("usage: ram run <file.ram> [args...]");
+        "new" => {
+            if args.len() != 3 {
+                die("usage: ram new <dir>");
             }
-            let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
-            if let Err(e) = interp::run(&prog, &args[3..]) {
-                die(&e);
+            let target = Path::new(&args[2]);
+            project::new_project(target).unwrap_or_else(|e| die(&e));
+            println!("created RAM project at {}", target.display());
+        }
+        "init" => {
+            if args.len() > 3 {
+                die("usage: ram init [dir]");
+            }
+            let target = args
+                .get(2)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."));
+            project::init_project(&target).unwrap_or_else(|e| die(&e));
+            println!("initialized RAM project at {}", target.display());
+        }
+        "run" => {
+            let raw = &args[2..];
+            if raw.is_empty() || raw[0] == "--" {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let prog = load_project_entry(&proj).unwrap_or_else(|e| die(&e));
+                let prog_args: &[String] = if raw.first().map(|s| s == "--").unwrap_or(false) {
+                    &raw[1..]
+                } else {
+                    raw
+                };
+                if let Err(e) = interp::run(&prog, prog_args) {
+                    die(&e);
+                }
+            } else {
+                let input = &raw[0];
+                let (prog, _) = load_path(input).unwrap_or_else(|e| die(&e));
+                if let Err(e) = interp::run(&prog, &raw[1..]) {
+                    die(&e);
+                }
+            }
+        }
+        "test" => {
+            let mut filter: Option<String> = None;
+            let mut use_interp = false;
+            let mut use_native = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--filter" | "-f" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --filter");
+                        }
+                        filter = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--interp" => {
+                        use_interp = true;
+                        i += 1;
+                    }
+                    "--native" => {
+                        use_native = true;
+                        i += 1;
+                    }
+                    other => die(&format!(
+                        "unknown test option `{}` (usage: ram test [--interp|--native] [--filter <text>])",
+                        other
+                    )),
+                }
+            }
+            if !use_interp && !use_native {
+                use_interp = true;
+                use_native = true;
+            }
+            let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+            let opts = test_runner::TestOptions {
+                filter,
+                interp: use_interp,
+                native: use_native,
+            };
+            match test_runner::run_tests(&proj, &opts) {
+                Ok(true) => {}
+                Ok(false) => std::process::exit(1),
+                Err(e) => die(&e),
             }
         }
         "check" => {
-            if args.len() != 3 {
-                die("usage: ram check <file.ram>");
+            if args.len() == 3 && args[2] != "--all" {
+                let input = &args[2];
+                let (prog, _) = load_path(input).unwrap_or_else(|e| die(&e));
+                check_program(&prog).unwrap_or_else(|e| die(&e));
+                println!("ok: {}", input);
+            } else if args.len() == 3 && args[2] == "--all" {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let mut files = Vec::new();
+                for sub in ["src", "tests", "examples"] {
+                    files.extend(project::collect_ram_files(&proj.root.join(sub)));
+                }
+                files.sort();
+                files.dedup();
+                if files.is_empty() {
+                    die("no RAM files found in src/, tests/ or examples/");
+                }
+                for file in files {
+                    let rel = file.strip_prefix(&proj.root).unwrap_or(&file);
+                    let path_str = file.to_string_lossy().to_string();
+                    let prog = loader::load_program_with_packages(
+                        &path_str,
+                        Some(&proj.env),
+                        Some(&proj.name),
+                    )
+                    .unwrap_or_else(|e| die(&e));
+                    check_program(&prog).unwrap_or_else(|e| die(&e));
+                    println!("ok: {}", rel.display());
+                }
+            } else if args.len() == 2 {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let prog = load_project_entry(&proj).unwrap_or_else(|e| die(&e));
+                check_program(&prog).unwrap_or_else(|e| die(&e));
+                let rel = proj.entry.strip_prefix(&proj.root).unwrap_or(&proj.entry);
+                println!("ok: {}", rel.display());
+            } else {
+                die("usage: ram check [file.ram] [--all]");
             }
-            let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
-            interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
-            codegen::generate(&prog).unwrap_or_else(|e| die(&e));
-            println!("ok: {}", args[2]);
         }
         "emit-c" => {
-            if args.len() != 3 {
-                die("usage: ram emit-c <file.ram>");
-            }
-            let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
-            interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
-            let c = codegen::generate(&prog).unwrap_or_else(|e| die(&e));
+            let prog = if args.len() == 2 {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                load_project_entry(&proj).unwrap_or_else(|e| die(&e))
+            } else if args.len() == 3 {
+                let (prog, _) = load_path(&args[2]).unwrap_or_else(|e| die(&e));
+                prog
+            } else {
+                die("usage: ram emit-c [file.ram]");
+            };
+            let c = check_program(&prog).unwrap_or_else(|e| die(&e));
             print!("{}", c);
         }
         "doc" => {
-            if args.len() != 3 {
-                die("usage: ram doc <file.ram>");
-            }
-            let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
+            let (prog, title) = if args.len() == 2 {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let prog = load_project_entry(&proj).unwrap_or_else(|e| die(&e));
+                (prog, proj.name.clone())
+            } else if args.len() == 3 {
+                let (prog, _) = load_path(&args[2]).unwrap_or_else(|e| die(&e));
+                let title = Path::new(&args[2])
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| args[2].clone());
+                (prog, title)
+            } else {
+                die("usage: ram doc [file.ram]");
+            };
             interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
-            let title = Path::new(&args[2])
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| args[2].clone());
             print!("{}", doc::generate(&prog, &title));
         }
         "build" => {
-            if args.len() < 3 {
-                die("usage: ram build <file.ram> [-o <out>] [--keep-c]");
-            }
-            let input = args[2].clone();
+            let mut input: Option<String> = None;
             let mut output: Option<PathBuf> = None;
             let mut keep_c = false;
-            let mut i = 3;
+            let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
                     "-o" => {
@@ -123,74 +354,47 @@ fn main() {
                         keep_c = true;
                         i += 1;
                     }
-                    other => die(&format!("unknown build option `{}`", other)),
-                }
-            }
-            let prog = loader::load_program(&input).unwrap_or_else(|e| die(&e));
-            interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
-            let c_code = codegen::generate(&prog).unwrap_or_else(|e| die(&e));
-
-            let in_path = Path::new(&input);
-            let out_path = match output {
-                Some(p) => p,
-                None => {
-                    if in_path.extension().is_some() {
-                        in_path.with_extension("")
-                    } else {
-                        let stem = in_path
-                            .file_name()
-                            .map(|s| s.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "ram_out".to_string());
-                        in_path.with_file_name(format!("{}.bin", stem))
+                    other if other.starts_with('-') => {
+                        die(&format!("unknown build option `{}`", other))
+                    }
+                    other => {
+                        if input.is_some() {
+                            die(&format!("unexpected build argument `{}`", other));
+                        }
+                        input = Some(other.to_string());
+                        i += 1;
                     }
                 }
-            };
-            let c_path = out_path.with_extension("c");
-            if let Some(parent) = out_path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    let _ = fs::create_dir_all(parent);
+            }
+            if let Some(input) = input {
+                let (prog, _) = load_path(&input).unwrap_or_else(|e| die(&e));
+                let c_code = check_program(&prog).unwrap_or_else(|e| die(&e));
+                let in_path = Path::new(&input);
+                let out_path = match output {
+                    Some(p) => p,
+                    None => {
+                        if in_path.extension().is_some() {
+                            in_path.with_extension("")
+                        } else {
+                            let stem = in_path
+                                .file_name()
+                                .map(|s| s.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "ram_out".to_string());
+                            in_path.with_file_name(format!("{}.bin", stem))
+                        }
+                    }
+                };
+                let c_path = out_path.with_extension("c");
+                project::compile_c_code(&c_code, &c_path, &out_path, "O3")
+                    .unwrap_or_else(|e| die(&e));
+                if !keep_c {
+                    let _ = fs::remove_file(&c_path);
                 }
+                println!("built {} -> {}", input, out_path.display());
+            } else {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                build_project(&proj, output, keep_c).unwrap_or_else(|e| die(&e));
             }
-            fs::write(&c_path, &c_code)
-                .unwrap_or_else(|e| die(&format!("cannot write `{}`: {}", c_path.display(), e)));
-
-            let compiler = ["clang", "gcc", "cc"]
-                .iter()
-                .find(|cc| {
-                    Command::new(cc)
-                        .arg("--version")
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false)
-                })
-                .copied()
-                .unwrap_or_else(|| {
-                    die("no C compiler found (looked for clang, gcc, cc). Generated C kept at the output path with .c extension")
-                });
-
-            let status = Command::new(compiler)
-                .arg("-O3")
-                .arg("-std=gnu11")
-                .arg("-w")
-                .arg(&c_path)
-                .arg("-o")
-                .arg(&out_path)
-                .arg("-lm")
-                .status()
-                .unwrap_or_else(|e| die(&format!("failed to run `{}`: {}", compiler, e)));
-            if !status.success() {
-                die(&format!(
-                    "C compiler `{}` failed; generated C kept at `{}`",
-                    compiler,
-                    c_path.display()
-                ));
-            }
-            if !keep_c {
-                let _ = fs::remove_file(&c_path);
-            }
-            println!("built {} -> {}", input, out_path.display());
         }
         other => die(&format!("unknown command `{}` (try `ram help`)", other)),
     }

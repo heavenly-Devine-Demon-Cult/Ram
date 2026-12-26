@@ -1,0 +1,15 @@
+// Assertion helpers for tests and sanity checks (Romanized Sanskrit names).
+// Inside a project, `ram test` automatically discovers functions named test_*.
+
+kriya sankalana(a: purnanka, b: purnanka) -> purnanka {
+    phala a + b
+}
+
+kriya test_sankhya() {
+    samata_pariksha(sankalana(2, 3), 5)
+    pratijna(sankalana(2, 2) == 4, "addition should work")
+    samata_pariksha("ra" + "ma", "rama")
+}
+
+test_sankhya()
+likh_pankti("assertions passed")

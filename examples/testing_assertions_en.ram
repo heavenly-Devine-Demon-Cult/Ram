@@ -1,0 +1,15 @@
+// Assertion helpers for tests and sanity checks (English names).
+// Inside a project, `ram test` automatically discovers functions named test_*.
+
+fn add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+fn test_math() {
+    assert_eq(add(2, 3), 5)
+    assert(add(2, 2) == 4, "addition should work")
+    assert_eq("ra" + "ma", "rama")
+}
+
+test_math()
+println("assertions passed")

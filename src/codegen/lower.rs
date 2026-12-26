@@ -282,6 +282,17 @@ pub(crate) fn generic_key(base: &str, args: &[Type]) -> String {
 }
 
 pub fn generate(prog: &[Stmt]) -> Result<String, String> {
+    generate_inner(prog, &[])
+}
+
+/// Generate C for a test file whose `main` dispatches to one selected test
+/// function named in argv[1]. This lets the test runner isolate failures in
+/// separate native processes while compiling each test file once.
+pub fn generate_test_harness(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
+    generate_inner(prog, tests)
+}
+
+fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
     // ---- collect top-level declarations ----
     let fn_map: HashMap<&str, &FnDef> = prog
         .iter()
@@ -686,6 +697,7 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
         loop_stack: Vec::new(),
         fn_ret: None,
         tmp: 0,
+        test_harness: tests.to_vec(),
     };
     cg.gen_program(prog)
 }
@@ -722,6 +734,9 @@ pub(crate) struct Cg {
     pub(crate) loop_stack: Vec<LoopCtx>,
     pub(crate) fn_ret: Option<CType>,
     pub(crate) tmp: usize,
+    /// When non-empty, `main` accepts a test name argument and dispatches to
+    /// that zero-argument test function for the project test runner.
+    pub(crate) test_harness: Vec<String>,
 }
 
 /// C goto labels and optional RAM label for an enclosing loop.

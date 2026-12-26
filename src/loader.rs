@@ -62,11 +62,26 @@ struct RawModule {
     stmts: Vec<Stmt>,
 }
 
+/// Package metadata supplied by the project system to the loader. `packages`
+/// is keyed by each package's declared manifest name; `deps` maps the import
+/// alias visible inside that package to the target package's declared name.
+#[derive(Clone, Debug, Default)]
+pub struct PackageEnv {
+    pub packages: HashMap<String, PackageInfo>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PackageInfo {
+    pub source_dir: PathBuf,
+    pub deps: HashMap<String, String>,
+}
+
 struct Loader {
     modules: Vec<RawModule>,
     by_path: HashMap<PathBuf, usize>,
     nss: Vec<ModuleNs>,
     stack: Vec<PathBuf>,
+    packages: Option<PackageEnv>,
 }
 
 /// Imported modules get line numbers offset by this stride so backend
@@ -130,6 +145,18 @@ pub fn humanize_error(msg: &str) -> String {
 
 /// Load, resolve and flatten a RAM entry file.
 pub fn load_program(path: &str) -> Result<Vec<Stmt>, String> {
+    load_program_with_packages(path, None, None)
+}
+
+/// Load a program with project package metadata. `current_package` names the
+/// package that owns the entry file; `pkg:NAME/path.ram` imports resolve
+/// against that package's own source directory or one of its declared
+/// dependencies.
+pub fn load_program_with_packages(
+    path: &str,
+    packages: Option<&PackageEnv>,
+    current_package: Option<&str>,
+) -> Result<Vec<Stmt>, String> {
     if let Ok(mut files) = module_files().lock() {
         *files = vec![String::new()];
     }
@@ -140,8 +167,9 @@ pub fn load_program(path: &str) -> Result<Vec<Stmt>, String> {
         by_path: HashMap::new(),
         nss: Vec::new(),
         stack: Vec::new(),
+        packages: packages.cloned(),
     };
-    let root = loader.load_file(&canon, path)?;
+    let root = loader.load_file(&canon, path, current_package)?;
     loader.build_namespaces()?;
     let mut resolved = Vec::with_capacity(loader.modules.len());
     for id in 0..loader.modules.len() {
@@ -158,7 +186,12 @@ pub fn load_program(path: &str) -> Result<Vec<Stmt>, String> {
 }
 
 impl Loader {
-    fn load_file(&mut self, canon: &Path, display: &str) -> Result<usize, String> {
+    fn load_file(
+        &mut self,
+        canon: &Path,
+        display: &str,
+        current_package: Option<&str>,
+    ) -> Result<usize, String> {
         let src =
             fs::read_to_string(canon).map_err(|e| format!("cannot read `{}`: {}", display, e))?;
         let toks = lexer::lex(&src).map_err(|e| format!("{}:{}", display, e))?;
@@ -188,7 +221,66 @@ impl Loader {
         for s in stmts {
             match s {
                 Stmt::Import { path, alias, line } => {
-                    let target_path = dir.join(&path);
+                    let mut target_package = current_package.map(str::to_string);
+                    let target_path = if let Some(rest) = path.strip_prefix("pkg:") {
+                        let Some((pkg_name, rel)) = rest.split_once('/') else {
+                            return Err(format!(
+                                "{}:{}: package import `{}` must name a file, e.g. `pkg:name/module.ram`",
+                                display, line, path
+                            ));
+                        };
+                        if rel.is_empty() {
+                            return Err(format!(
+                                "{}:{}: package import `{}` is missing a file path",
+                                display, line, path
+                            ));
+                        }
+                        if rel.starts_with('/') || rel.split(['/', '\\']).any(|p| p == "..") {
+                            return Err(format!(
+                                "{}:{}: package import `{}` must stay inside the package source directory",
+                                display, line, path
+                            ));
+                        }
+                        let Some(env) = &self.packages else {
+                            return Err(format!(
+                                "{}:{}: package import `{}` requires a ram.toml project",
+                                display, line, path
+                            ));
+                        };
+                        let Some(owner) = current_package else {
+                            return Err(format!(
+                                "{}:{}: package import `{}` has no owning package context",
+                                display, line, path
+                            ));
+                        };
+                        let Some(owner_info) = env.packages.get(owner) else {
+                            return Err(format!(
+                                "{}:{}: internal error: unknown current package `{}` for import `{}`",
+                                display, line, owner, path
+                            ));
+                        };
+                        let resolved = if pkg_name == owner {
+                            Some(owner.to_string())
+                        } else {
+                            owner_info.deps.get(pkg_name).cloned()
+                        };
+                        let Some(resolved) = resolved else {
+                            return Err(format!(
+                                "{}:{}: unknown package `{}` in import `{}`; add it to [dependencies] in ram.toml (or use the current package name `{}`)",
+                                display, line, pkg_name, path, owner
+                            ));
+                        };
+                        let Some(info) = env.packages.get(&resolved) else {
+                            return Err(format!(
+                                "{}:{}: internal error: missing resolved package `{}` for import `{}`",
+                                display, line, resolved, path
+                            ));
+                        };
+                        target_package = Some(resolved);
+                        info.source_dir.join(rel)
+                    } else {
+                        dir.join(&path)
+                    };
                     let target_canon = fs::canonicalize(&target_path).map_err(|e| {
                         format!("{}:{}: cannot import `{}`: {}", display, line, path, e)
                     })?;
@@ -210,7 +302,7 @@ impl Loader {
                         tid
                     } else {
                         let target_display = target_canon.display().to_string();
-                        self.load_file(&target_canon, &target_display)?
+                        self.load_file(&target_canon, &target_display, target_package.as_deref())?
                     };
                     let canon_str = target_canon.display().to_string();
                     // Store the canonical target path; the resolver looks it up

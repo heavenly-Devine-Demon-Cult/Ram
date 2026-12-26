@@ -101,7 +101,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.ram",
-          "match": "\\b(print|likh|println|likh_pankti|len|maap|māp|to_str|vakya_kuru|to_int|purnanka_kuru|to_float|dashamsha_kuru|split|join|sanyojay|fmt|samskara|map|filter|reduce|sort_by|sort|reverse|push|pop|any|all|find|flat_map)\\b"
+          "match": "\\b(print|likh|println|likh_pankti|len|maap|māp|to_str|vakya_kuru|to_int|purnanka_kuru|to_float|dashamsha_kuru|split|join|sanyojay|fmt|samskara|map|filter|reduce|sort_by|sort|reverse|push|pop|any|all|find|flat_map|assert|pratijna|pratijñā|प्रतिज्ञा|assert_eq|samata_pariksha|samatā_parīkṣā|समता_परीक्षा)\\b"
         }
       ]
     },

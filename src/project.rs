@@ -1,0 +1,1263 @@
+//! Project manifests, deterministic dependency resolution, lockfiles and the
+//! native C compilation helper used by project builds and tests.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use crate::loader::{PackageEnv, PackageInfo};
+
+#[derive(Clone, Debug)]
+pub enum DepSource {
+    Path(PathBuf),
+    Git { url: String, rev: Option<String> },
+}
+
+#[derive(Clone, Debug)]
+pub struct Dependency {
+    pub alias: String,
+    pub source: DepSource,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Manifest {
+    pub dir: PathBuf,
+    pub name: String,
+    pub version: String,
+    pub entry: String,
+    pub src_dir: String,
+    pub deps: Vec<Dependency>,
+    pub opt: String,
+    pub keep_c: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Package {
+    pub version: String,
+    pub root: PathBuf,
+    pub source_dir: PathBuf,
+    pub deps: HashMap<String, String>,
+    pub source_key: String,
+    pub git_commit: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockEntry {
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    pub commit: Option<String>,
+}
+
+pub struct Project {
+    pub root: PathBuf,
+    pub name: String,
+    pub entry: PathBuf,
+    pub packages: HashMap<String, Package>,
+    pub env: PackageEnv,
+    pub opt: String,
+    pub keep_c: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Value {
+    Str(String),
+    Bool(bool),
+    Table(BTreeMap<String, Value>),
+}
+
+impl Value {
+    fn as_str(&self, what: &str, line: usize) -> Result<&str, String> {
+        match self {
+            Value::Str(s) => Ok(s),
+            _ => Err(format!("{}: expected a string for {}", line, what)),
+        }
+    }
+
+    fn as_bool(&self, what: &str, line: usize) -> Result<bool, String> {
+        match self {
+            Value::Bool(b) => Ok(*b),
+            _ => Err(format!("{}: expected true or false for {}", line, what)),
+        }
+    }
+}
+
+pub fn is_valid_package_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphanumeric() || first == '_') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn strip_comment(line: &str) -> &str {
+    let mut in_str = false;
+    let mut escape = false;
+    for (i, ch) in line.char_indices() {
+        if in_str {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+        } else if ch == '#' {
+            return &line[..i];
+        }
+    }
+    line
+}
+
+fn parse_quoted(s: &str, line: usize) -> Result<String, String> {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() < 2 || chars[0] != '"' || chars[chars.len() - 1] != '"' {
+        return Err(format!("{}: expected a quoted string", line));
+    }
+    let mut out = String::new();
+    let mut i = 1;
+    while i + 1 < chars.len() {
+        let ch = chars[i];
+        if ch == '\\' {
+            i += 1;
+            if i + 1 >= chars.len() {
+                return Err(format!("{}: unterminated escape in string", line));
+            }
+            match chars[i] {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                other => return Err(format!("{}: unsupported string escape `\\{}`", line, other)),
+            }
+        } else if ch == '"' {
+            return Err(format!("{}: unexpected quote inside string", line));
+        } else {
+            out.push(ch);
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn split_top_level(s: &str, sep: char, line: usize) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_str = false;
+    let mut escape = false;
+    let mut braces = 0usize;
+    for ch in s.chars() {
+        if in_str {
+            cur.push(ch);
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_str = true;
+                cur.push(ch);
+            }
+            '{' => {
+                braces += 1;
+                cur.push(ch);
+            }
+            '}' => {
+                if braces == 0 {
+                    return Err(format!("{}: unexpected `}}`", line));
+                }
+                braces -= 1;
+                cur.push(ch);
+            }
+            c if c == sep && braces == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if in_str || braces != 0 {
+        return Err(format!("{}: unterminated string or inline table", line));
+    }
+    out.push(cur.trim().to_string());
+    Ok(out)
+}
+
+fn parse_value(raw: &str, line: usize) -> Result<Value, String> {
+    let raw = raw.trim();
+    if raw.starts_with('"') {
+        return Ok(Value::Str(parse_quoted(raw, line)?));
+    }
+    if raw == "true" {
+        return Ok(Value::Bool(true));
+    }
+    if raw == "false" {
+        return Ok(Value::Bool(false));
+    }
+    if raw.starts_with('{') {
+        if !raw.ends_with('}') {
+            return Err(format!("{}: inline table is missing closing `}}`", line));
+        }
+        let inner = raw[1..raw.len() - 1].trim();
+        let mut table = BTreeMap::new();
+        if inner.is_empty() {
+            return Ok(Value::Table(table));
+        }
+        for part in split_top_level(inner, ',', line)? {
+            if part.is_empty() {
+                return Err(format!("{}: empty entry in inline table", line));
+            }
+            let Some((k, v)) = part.split_once('=') else {
+                return Err(format!("{}: expected `key = value` in inline table", line));
+            };
+            let k = k.trim();
+            if k.is_empty() {
+                return Err(format!("{}: missing key in inline table", line));
+            }
+            if table.contains_key(k) {
+                return Err(format!("{}: duplicate key `{}`", line, k));
+            }
+            table.insert(k.to_string(), parse_value(v, line)?);
+        }
+        return Ok(Value::Table(table));
+    }
+    Err(format!(
+        "{}: expected a string, boolean or inline table, found `{}`",
+        line, raw
+    ))
+}
+
+fn manifest_dep(alias: &str, value: Value, dir: &Path, line: usize) -> Result<Dependency, String> {
+    if !is_valid_package_name(alias) {
+        return Err(format!(
+            "{}: invalid dependency name `{}` (use letters, digits, `_` or `-`)",
+            line, alias
+        ));
+    }
+    let source = match value {
+        Value::Str(path) => DepSource::Path(dir.join(path)),
+        Value::Table(table) => {
+            if table.contains_key("version") {
+                return Err(format!(
+                    "{}: dependency `{}` uses `version`; version constraints are not supported yet, use a path or git dependency",
+                    line, alias
+                ));
+            }
+            for key in table.keys() {
+                if !matches!(key.as_str(), "path" | "git" | "rev") {
+                    return Err(format!(
+                        "{}: unknown key `{}` in dependency `{}` (supported: path, git, rev)",
+                        line, key, alias
+                    ));
+                }
+            }
+            match (table.get("path"), table.get("git")) {
+                (Some(_), Some(_)) => {
+                    return Err(format!(
+                        "{}: dependency `{}` cannot specify both `path` and `git`",
+                        line, alias
+                    ))
+                }
+                (None, None) => {
+                    return Err(format!(
+                        "{}: dependency `{}` needs either `path` or `git`",
+                        line, alias
+                    ))
+                }
+                (Some(p), None) => {
+                    if table.contains_key("rev") {
+                        return Err(format!(
+                            "{}: dependency `{}` has `rev` but no `git` source",
+                            line, alias
+                        ));
+                    }
+                    DepSource::Path(dir.join(p.as_str("path", line)?))
+                }
+                (None, Some(g)) => {
+                    let url = g.as_str("git", line)?.to_string();
+                    if url.trim().is_empty() {
+                        return Err(format!(
+                            "{}: dependency `{}` has an empty git URL",
+                            line, alias
+                        ));
+                    }
+                    let rev = match table.get("rev") {
+                        Some(v) => {
+                            let rev = v.as_str("rev", line)?.to_string();
+                            if rev.trim().is_empty() {
+                                return Err(format!(
+                                    "{}: dependency `{}` has an empty git rev",
+                                    line, alias
+                                ));
+                            }
+                            Some(rev)
+                        }
+                        None => None,
+                    };
+                    DepSource::Git { url, rev }
+                }
+            }
+        }
+        Value::Bool(_) => {
+            return Err(format!(
+                "{}: dependency `{}` must be a path string or an inline table",
+                line, alias
+            ))
+        }
+    };
+    Ok(Dependency {
+        alias: alias.to_string(),
+        source,
+        line,
+    })
+}
+
+pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
+    let text = fs::read_to_string(manifest_path).map_err(|e| {
+        format!(
+            "cannot read project manifest `{}`: {}",
+            manifest_path.display(),
+            e
+        )
+    })?;
+    let dir = manifest_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()
+        .map_err(|e| {
+            format!(
+                "cannot resolve project directory `{}`: {}",
+                manifest_path.display(),
+                e
+            )
+        })?;
+    let mut section = String::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut name: Option<String> = None;
+    let mut version: Option<String> = None;
+    let mut entry: Option<String> = None;
+    let mut src_dir: Option<String> = None;
+    let mut opt: Option<String> = None;
+    let mut keep_c: Option<bool> = None;
+    let mut deps: BTreeMap<String, (usize, Value)> = BTreeMap::new();
+
+    for (idx, raw) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = strip_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            if line.starts_with("[[") {
+                return Err(format!(
+                    "{}:{}: arrays of tables are not supported in ram.toml",
+                    manifest_path.display(),
+                    line_no
+                ));
+            }
+            if !line.ends_with(']') {
+                return Err(format!(
+                    "{}:{}: section header is missing `]`",
+                    manifest_path.display(),
+                    line_no
+                ));
+            }
+            let sec = line[1..line.len() - 1].trim();
+            if !matches!(sec, "package" | "dependencies" | "build") {
+                return Err(format!(
+                    "{}:{}: unknown manifest section `[{}]` (supported: [package], [dependencies], [build])",
+                    manifest_path.display(),
+                    line_no,
+                    sec
+                ));
+            }
+            section = sec.to_string();
+            continue;
+        }
+        if section.is_empty() {
+            return Err(format!(
+                "{}:{}: expected a section such as [package] before keys",
+                manifest_path.display(),
+                line_no
+            ));
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(format!(
+                "{}:{}: expected `key = value`",
+                manifest_path.display(),
+                line_no
+            ));
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(format!(
+                "{}:{}: missing key before `=`",
+                manifest_path.display(),
+                line_no
+            ));
+        }
+        let canonical = format!("{}.{}", section, key);
+        if !seen.insert(canonical) {
+            return Err(format!(
+                "{}:{}: duplicate manifest key `{}`",
+                manifest_path.display(),
+                line_no,
+                key
+            ));
+        }
+        let val = parse_value(value, line_no)
+            .map_err(|e| format!("{}:{}", manifest_path.display(), e))?;
+        match section.as_str() {
+            "package" => match key {
+                "name" => name = Some(val.as_str("package name", line_no)?.to_string()),
+                "version" => version = Some(val.as_str("package version", line_no)?.to_string()),
+                "entry" => entry = Some(val.as_str("package entry", line_no)?.to_string()),
+                "src" => src_dir = Some(val.as_str("package src", line_no)?.to_string()),
+                other => {
+                    return Err(format!(
+                        "{}:{}: unknown [package] key `{}` (supported: name, version, entry, src)",
+                        manifest_path.display(),
+                        line_no,
+                        other
+                    ))
+                }
+            },
+            "build" => match key {
+                "opt" => opt = Some(val.as_str("build opt", line_no)?.to_string()),
+                "keep_c" => keep_c = Some(val.as_bool("build keep_c", line_no)?),
+                other => {
+                    return Err(format!(
+                        "{}:{}: unknown [build] key `{}` (supported: opt, keep_c)",
+                        manifest_path.display(),
+                        line_no,
+                        other
+                    ))
+                }
+            },
+            "dependencies" => {
+                if deps.insert(key.to_string(), (line_no, val)).is_some() {
+                    return Err(format!(
+                        "{}:{}: duplicate dependency `{}`",
+                        manifest_path.display(),
+                        line_no,
+                        key
+                    ));
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    let name = name.ok_or_else(|| {
+        format!(
+            "{}: missing [package] name in project manifest",
+            manifest_path.display()
+        )
+    })?;
+    if !is_valid_package_name(&name) {
+        return Err(format!(
+            "{}: invalid package name `{}` (use letters, digits, `_` or `-`, starting with a letter, digit or `_`)",
+            manifest_path.display(),
+            name
+        ));
+    }
+    let version = version.ok_or_else(|| {
+        format!(
+            "{}: missing [package] version in project manifest",
+            manifest_path.display()
+        )
+    })?;
+    if version.trim().is_empty() {
+        return Err(format!(
+            "{}: package version cannot be empty",
+            manifest_path.display()
+        ));
+    }
+    let entry = entry.unwrap_or_else(|| "src/main.ram".to_string());
+    let src_dir = src_dir.unwrap_or_else(|| "src".to_string());
+    let opt = opt.unwrap_or_else(|| "O3".to_string());
+    if !matches!(opt.as_str(), "O0" | "O1" | "O2" | "O3" | "Os") {
+        return Err(format!(
+            "{}: unsupported build opt `{}` (use O0, O1, O2, O3 or Os)",
+            manifest_path.display(),
+            opt
+        ));
+    }
+    let mut dependencies = Vec::new();
+    for (alias, (line_no, val)) in deps {
+        let dep = manifest_dep(&alias, val, &dir, line_no)
+            .map_err(|e| format!("{}:{}", manifest_path.display(), e))?;
+        if dep.alias == name {
+            return Err(format!(
+                "{}:{}: dependency alias `{}` cannot equal the package name",
+                manifest_path.display(),
+                line_no,
+                dep.alias
+            ));
+        }
+        dependencies.push(dep);
+    }
+
+    Ok(Manifest {
+        dir,
+        name,
+        version,
+        entry,
+        src_dir,
+        deps: dependencies,
+        opt,
+        keep_c: keep_c.unwrap_or(false),
+    })
+}
+
+pub fn find_project_root(start: &Path) -> Option<PathBuf> {
+    let mut cur = if start.is_file() {
+        start.parent()?.to_path_buf()
+    } else {
+        start.to_path_buf()
+    };
+    if let Ok(c) = cur.canonicalize() {
+        cur = c;
+    }
+    loop {
+        if cur.join("ram.toml").is_file() {
+            return Some(cur);
+        }
+        if !cur.pop() {
+            return None;
+        }
+    }
+}
+
+fn path_text(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    if cfg!(windows) {
+        s.replace('\\', "/")
+    } else {
+        s.to_string()
+    }
+}
+
+fn relative_text(from: &Path, to: &Path) -> String {
+    let from_comps: Vec<Component> = from.components().collect();
+    let to_comps: Vec<Component> = to.components().collect();
+    let mut common = 0usize;
+    while common < from_comps.len()
+        && common < to_comps.len()
+        && from_comps[common] == to_comps[common]
+    {
+        common += 1;
+    }
+    if common == 0 {
+        return path_text(to);
+    }
+    let mut out = PathBuf::new();
+    for _ in common..from_comps.len() {
+        out.push("..");
+    }
+    for c in &to_comps[common..] {
+        out.push(c.as_os_str());
+    }
+    if out.as_os_str().is_empty() {
+        ".".to_string()
+    } else {
+        path_text(&out)
+    }
+}
+
+fn cache_slug(value: &str) -> String {
+    let mut out = String::new();
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.len() > 48 {
+        out.truncate(48);
+    }
+    format!("{}-{:08x}", out, fnv1a(value.as_bytes()) as u32)
+}
+
+pub fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for byte in bytes {
+        h ^= *byte as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn read_lock(path: &Path) -> Result<HashMap<String, LockEntry>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(e) => return Err(format!("cannot read `{}`: {}", path.display(), e)),
+    };
+    let mut entries: HashMap<String, LockEntry> = HashMap::new();
+    let mut current: Option<LockEntry> = None;
+    let mut lock_version: Option<u32> = None;
+    for (idx, raw) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = strip_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "[[package]]" {
+            if let Some(e) = current.take() {
+                if e.name.is_empty() {
+                    return Err(format!(
+                        "{}:{}: lock entry is missing name",
+                        path.display(),
+                        line_no
+                    ));
+                }
+                if entries.insert(e.name.clone(), e).is_some() {
+                    return Err(format!(
+                        "{}:{}: duplicate package in ram.lock",
+                        path.display(),
+                        line_no
+                    ));
+                }
+            }
+            current = Some(LockEntry {
+                name: String::new(),
+                version: String::new(),
+                source: String::new(),
+                commit: None,
+            });
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            return Err(format!(
+                "{}:{}: invalid line in ram.lock",
+                path.display(),
+                line_no
+            ));
+        };
+        let key = key.trim();
+        let val = parse_value(val, line_no).map_err(|e| format!("{}:{}", path.display(), e))?;
+        if let Some(entry) = current.as_mut() {
+            match key {
+                "name" => entry.name = val.as_str("lock name", line_no)?.to_string(),
+                "version" => entry.version = val.as_str("lock version", line_no)?.to_string(),
+                "source" => entry.source = val.as_str("lock source", line_no)?.to_string(),
+                "commit" => entry.commit = Some(val.as_str("lock commit", line_no)?.to_string()),
+                other => {
+                    return Err(format!(
+                        "{}:{}: unknown ram.lock key `{}`",
+                        path.display(),
+                        line_no,
+                        other
+                    ))
+                }
+            }
+        } else if key == "lock_version" {
+            let s = val.as_str("lock_version", line_no)?;
+            let v: u32 = s.parse().map_err(|_| {
+                format!(
+                    "{}:{}: lock_version must be an integer string or 1",
+                    path.display(),
+                    line_no
+                )
+            })?;
+            if v != 1 {
+                return Err(format!(
+                    "{}:{}: unsupported ram.lock version {} (expected 1)",
+                    path.display(),
+                    line_no,
+                    v
+                ));
+            }
+            lock_version = Some(v);
+        } else {
+            return Err(format!(
+                "{}:{}: unexpected key `{}` before [[package]] in ram.lock",
+                path.display(),
+                line_no,
+                key
+            ));
+        }
+    }
+    if let Some(e) = current.take() {
+        if e.name.is_empty() {
+            return Err(format!("{}: lock entry is missing name", path.display()));
+        }
+        if entries.insert(e.name.clone(), e).is_some() {
+            return Err(format!("{}: duplicate package in ram.lock", path.display()));
+        }
+    }
+    if lock_version != Some(1) {
+        return Err(format!(
+            "{}: missing or unsupported `lock_version = \"1\"` in ram.lock",
+            path.display()
+        ));
+    }
+    Ok(entries)
+}
+
+fn render_lock(entries: &[LockEntry]) -> String {
+    let mut out =
+        String::from("# ram.lock - generated by RAM. Do not edit by hand.\nlock_version = \"1\"\n");
+    for e in entries {
+        out.push_str("\n[[package]]\n");
+        out.push_str(&format!("name = \"{}\"\n", e.name));
+        out.push_str(&format!("version = \"{}\"\n", e.version));
+        out.push_str(&format!("source = \"{}\"\n", e.source));
+        if let Some(c) = &e.commit {
+            out.push_str(&format!("commit = \"{}\"\n", c));
+        }
+    }
+    out
+}
+
+fn run_git(args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    if let Some(dir) = cwd {
+        cmd.arg("-C").arg(dir);
+    }
+    cmd.args(args);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to run git: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn resolve_git(
+    project_root: &Path,
+    alias: &str,
+    url: &str,
+    rev: Option<&str>,
+    locked_commit: Option<&str>,
+    line: usize,
+) -> Result<(PathBuf, String), String> {
+    let slug = cache_slug(alias);
+    let base = project_root
+        .join(".ram")
+        .join("deps")
+        .join("git")
+        .join(&slug);
+    if let Some(commit) = locked_commit {
+        let dir = base.join(commit);
+        if dir.join("ram.toml").is_file() {
+            return Ok((dir, commit.to_string()));
+        }
+    }
+    fs::create_dir_all(&base).map_err(|e| {
+        format!(
+            "cannot create git dependency cache `{}`: {}",
+            base.display(),
+            e
+        )
+    })?;
+    let tmp = base.join(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        fnv1a(url.as_bytes()) as u32
+    ));
+    if tmp.exists() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    run_git(&["clone", "--quiet", url, &path_text(&tmp)], None).map_err(|e| {
+        format!(
+            "{}: cannot clone git dependency `{}` from `{}`: {}",
+            line, alias, url, e
+        )
+    })?;
+    let checkout_result = match (locked_commit, rev) {
+        (Some(commit), _) => run_git(&["checkout", "--quiet", commit], Some(&tmp))
+            .or_else(|_| run_git(&["fetch", "--quiet", "origin", commit], Some(&tmp)))
+            .and_then(|_| run_git(&["checkout", "--quiet", commit], Some(&tmp))),
+        (None, Some(rev)) => run_git(&["checkout", "--quiet", rev], Some(&tmp)),
+        (None, None) => Ok(String::new()),
+    };
+    if let Err(e) = checkout_result {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(format!(
+            "{}: cannot check out git dependency `{}` at `{}`: {}",
+            line,
+            alias,
+            rev.or(locked_commit).unwrap_or("HEAD"),
+            e
+        ));
+    }
+    let commit = run_git(&["rev-parse", "HEAD"], Some(&tmp)).map_err(|e| {
+        let _ = fs::remove_dir_all(&tmp);
+        format!("{}: cannot resolve git commit for `{}`: {}", line, alias, e)
+    })?;
+    let dir = base.join(&commit);
+    if dir.join("ram.toml").is_file() {
+        let _ = fs::remove_dir_all(&tmp);
+        return Ok((dir, commit));
+    }
+    if dir.exists() {
+        let _ = fs::remove_dir_all(&dir);
+    }
+    fs::rename(&tmp, &dir).map_err(|e| {
+        let _ = fs::remove_dir_all(&tmp);
+        format!(
+            "{}: cannot store git dependency `{}` in cache: {}",
+            line, alias, e
+        )
+    })?;
+    Ok((dir, commit))
+}
+
+fn resolve_inner(
+    manifest_dir: &Path,
+    source_key: String,
+    git_commit: Option<String>,
+    project_root: &Path,
+    lock_entries: &HashMap<String, LockEntry>,
+    packages: &mut BTreeMap<String, Package>,
+    visiting: &mut Vec<String>,
+    is_root: bool,
+) -> Result<String, String> {
+    let manifest_path = manifest_dir.join("ram.toml");
+    let manifest = parse_manifest(&manifest_path)?;
+    let name = manifest.name.clone();
+    if let Some(existing) = packages.get(&name) {
+        if existing.source_key != source_key {
+            return Err(format!(
+                "package conflict: `{}` is required from both `{}` and `{}`",
+                name, existing.source_key, source_key
+            ));
+        }
+        return Ok(name);
+    }
+    if let Some(pos) = visiting.iter().position(|n| n == &name) {
+        let mut chain = visiting[pos..].to_vec();
+        chain.push(name.clone());
+        return Err(format!("dependency cycle: {}", chain.join(" -> ")));
+    }
+    visiting.push(name.clone());
+    let mut deps_map = HashMap::new();
+    for dep in &manifest.deps {
+        let (dep_dir, dep_source, dep_commit) = match &dep.source {
+            DepSource::Path(path) => {
+                let canon = path.canonicalize().map_err(|e| {
+                    format!(
+                        "{}:{}: path dependency `{}` does not exist at `{}`: {}",
+                        manifest_path.display(),
+                        dep.line,
+                        dep.alias,
+                        path.display(),
+                        e
+                    )
+                })?;
+                if !canon.join("ram.toml").is_file() {
+                    return Err(format!(
+                        "{}:{}: path dependency `{}` at `{}` has no ram.toml",
+                        manifest_path.display(),
+                        dep.line,
+                        dep.alias,
+                        canon.display()
+                    ));
+                }
+                let src = format!("path:{}", relative_text(project_root, &canon));
+                (canon, src, None)
+            }
+            DepSource::Git { url, rev } => {
+                let source = match rev {
+                    Some(r) => format!("git:{}?rev={}", url, r),
+                    None => format!("git:{}", url),
+                };
+                // We need the manifest name to look up a package-specific lock
+                // entry. Use the alias as a provisional key when possible by
+                // matching any lock entry with the same source; the first clone
+                // resolves the real name and the lock is corrected on write.
+                let locked = lock_entries
+                    .values()
+                    .find(|e| e.source == source)
+                    .and_then(|e| e.commit.as_deref());
+                let (dir, commit) = resolve_git(
+                    project_root,
+                    &dep.alias,
+                    url,
+                    rev.as_deref(),
+                    locked,
+                    dep.line,
+                )
+                .map_err(|e| format!("{}:{}: {}", manifest_path.display(), dep.line, e))?;
+                (dir, source, Some(commit))
+            }
+        };
+        let child_name = resolve_inner(
+            &dep_dir,
+            dep_source,
+            dep_commit,
+            project_root,
+            lock_entries,
+            packages,
+            visiting,
+            false,
+        )
+        .map_err(|e| {
+            format!(
+                "{}:{}: in dependency `{}`: {}",
+                manifest_path.display(),
+                dep.line,
+                dep.alias,
+                e
+            )
+        })?;
+        deps_map.insert(dep.alias.clone(), child_name);
+    }
+    visiting.pop();
+    if !is_root && !manifest.dir.join(&manifest.src_dir).is_dir() {
+        return Err(format!(
+            "{}: package `{}` has no source directory `{}`",
+            manifest_path.display(),
+            name,
+            manifest.src_dir
+        ));
+    }
+    let source_dir = manifest.dir.join(&manifest.src_dir);
+    packages.insert(
+        name.clone(),
+        Package {
+            version: manifest.version,
+            root: manifest.dir.clone(),
+            source_dir,
+            deps: deps_map,
+            source_key,
+            git_commit,
+        },
+    );
+    Ok(name)
+}
+
+pub fn resolve_project(root: &Path, write_lock: bool) -> Result<Project, String> {
+    let root = root.canonicalize().map_err(|e| {
+        format!(
+            "cannot resolve project directory `{}`: {}",
+            root.display(),
+            e
+        )
+    })?;
+    let manifest_path = root.join("ram.toml");
+    if !manifest_path.is_file() {
+        return Err(format!(
+            "no ram.toml found in `{}` (run `ram new` or `ram init` first)",
+            root.display()
+        ));
+    }
+    let root_manifest = parse_manifest(&manifest_path)?;
+    let lock_path = root.join("ram.lock");
+    let lock_entries = read_lock(&lock_path)?;
+    let mut packages = BTreeMap::new();
+    let mut visiting = Vec::new();
+    resolve_inner(
+        &root,
+        "root".to_string(),
+        None,
+        &root,
+        &lock_entries,
+        &mut packages,
+        &mut visiting,
+        true,
+    )?;
+    let entry = root.join(&root_manifest.entry);
+    if !entry.is_file() {
+        return Err(format!(
+            "project `{}` entry file `{}` does not exist (set [package] entry in ram.toml)",
+            root_manifest.name,
+            entry.display()
+        ));
+    }
+    let mut env = PackageEnv::default();
+    let mut entries: Vec<LockEntry> = Vec::new();
+    for (name, pkg) in &packages {
+        env.packages.insert(
+            name.clone(),
+            PackageInfo {
+                source_dir: pkg.source_dir.clone(),
+                deps: pkg.deps.clone(),
+            },
+        );
+        entries.push(LockEntry {
+            name: name.clone(),
+            version: pkg.version.clone(),
+            source: pkg.source_key.clone(),
+            commit: pkg.git_commit.clone(),
+        });
+    }
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    if write_lock {
+        let rendered = render_lock(&entries);
+        let current = fs::read_to_string(&lock_path).ok();
+        if current.as_deref() != Some(rendered.as_str()) {
+            fs::write(&lock_path, rendered)
+                .map_err(|e| format!("cannot write `{}`: {}", lock_path.display(), e))?;
+        }
+    }
+    Ok(Project {
+        root: root.clone(),
+        name: root_manifest.name,
+        entry,
+        packages: packages.into_iter().collect(),
+        env,
+        opt: root_manifest.opt,
+        keep_c: root_manifest.keep_c,
+    })
+}
+
+/// Pick the package that owns `file` inside a resolved project. The nearest
+/// package root wins (so an explicitly opened dependency file uses its own
+/// manifest context); files outside all package roots fall back to the root
+/// project package.
+pub fn package_for_file(project: &Project, file: &Path) -> String {
+    let canon = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let mut best: Option<(usize, String)> = None;
+    for (name, pkg) in &project.packages {
+        if canon.starts_with(&pkg.root) {
+            let len = pkg.root.components().count();
+            if best.as_ref().map(|(n, _)| len > *n).unwrap_or(true) {
+                best = Some((len, name.clone()));
+            }
+        }
+    }
+    best.map(|(_, n)| n).unwrap_or_else(|| project.name.clone())
+}
+
+/// Compile generated C to a native binary with the requested optimization.
+pub fn find_c_compiler() -> Option<&'static str> {
+    ["clang", "gcc", "cc"]
+        .iter()
+        .find(|cc| {
+            Command::new(cc)
+                .arg("--version")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        })
+        .copied()
+}
+
+pub fn compile_c_code(
+    c_code: &str,
+    c_path: &Path,
+    out_path: &Path,
+    opt: &str,
+) -> Result<(), String> {
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create `{}`: {}", parent.display(), e))?;
+        }
+    }
+    if let Some(parent) = c_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create `{}`: {}", parent.display(), e))?;
+        }
+    }
+    fs::write(c_path, c_code).map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
+    let compiler = find_c_compiler().ok_or_else(|| {
+        format!(
+            "no C compiler found (looked for clang, gcc, cc); generated C kept at `{}`",
+            c_path.display()
+        )
+    })?;
+    let status = Command::new(compiler)
+        .arg(format!("-{}", opt))
+        .arg("-std=gnu11")
+        .arg("-w")
+        .arg(c_path)
+        .arg("-o")
+        .arg(out_path)
+        .arg("-lm")
+        .status()
+        .map_err(|e| format!("failed to run `{}`: {}", compiler, e))?;
+    if !status.success() {
+        return Err(format!(
+            "C compiler `{}` failed; generated C kept at `{}`",
+            compiler,
+            c_path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn write_new(path: &Path, content: &str) -> Result<(), String> {
+    if path.exists() {
+        return Err(format!("`{}` already exists", path.display()));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create `{}`: {}", parent.display(), e))?;
+    }
+    fs::write(path, content).map_err(|e| format!("cannot write `{}`: {}", path.display(), e))
+}
+
+fn template_files(name: &str) -> Vec<(String, String)> {
+    let manifest = format!(
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n[dependencies]\n",
+        name
+    );
+    let main = "// RAM project entry point. Run with `ram run`, build with `ram build`.\n\nkriya namaskar() -> vakya {\n    phala \"Namaste from RAM!\"\n}\n\nlikh_pankti(namaskar())\n";
+    let test = "// Tests are top-level functions named `test_*` with no parameters.\n// `ram test` discovers them in tests/ and runs both interpreter and native modes.\n\nkriya test_sankhya() {\n    samata_pariksha(2 + 2, 4)\n    pratijna(2 + 2 == 4)\n}\n\nkriya test_vakya() {\n    samata_pariksha(\"ra\" + \"ma\", \"rama\")\n}\n";
+    let example = "kriya udaharan() -> vakya {\n    phala \"Example: \" + namaskar()\n}\n\nkriya namaskar() -> vakya {\n    phala \"Namaste from RAM!\"\n}\n\nlikh_pankti(udaharan())\n";
+    vec![
+        ("ram.toml".to_string(), manifest),
+        ("src/main.ram".to_string(), main.to_string()),
+        ("tests/basic_test.ram".to_string(), test.to_string()),
+        ("examples/hello.ram".to_string(), example.to_string()),
+        (".gitignore".to_string(), "/.ram/\n/target/\n".to_string()),
+    ]
+}
+
+pub fn new_project(target: &Path) -> Result<(), String> {
+    if target.exists() {
+        return Err(format!(
+            "destination `{}` already exists (use `ram init` inside an existing directory)",
+            target.display()
+        ));
+    }
+    let raw_name = target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "project destination needs a directory name".to_string())?;
+    let mut name = String::new();
+    for ch in raw_name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            name.push(ch);
+        } else {
+            name.push('_');
+        }
+    }
+    if name.is_empty() || !is_valid_package_name(&name) {
+        return Err(format!(
+            "cannot derive a valid package name from directory `{}`; rename the directory or create ram.toml manually",
+            raw_name
+        ));
+    }
+    fs::create_dir_all(target)
+        .map_err(|e| format!("cannot create `{}`: {}", target.display(), e))?;
+    for (rel, content) in template_files(&name) {
+        write_new(&target.join(rel), &content)?;
+    }
+    Ok(())
+}
+
+pub fn init_project(target: &Path) -> Result<(), String> {
+    if target.join("ram.toml").exists() {
+        return Err(format!(
+            "`{}` already contains a ram.toml project",
+            target.display()
+        ));
+    }
+    let root = if target.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        target
+    };
+    let raw_name = root
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
+        .unwrap_or_else(|| "ram_project".to_string());
+    let mut name = String::new();
+    for ch in raw_name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            name.push(ch);
+        } else {
+            name.push('_');
+        }
+    }
+    if name.is_empty() || !is_valid_package_name(&name) {
+        name = "ram_project".to_string();
+    }
+    for (rel, content) in template_files(&name) {
+        let path = root.join(&rel);
+        if path.exists() {
+            if rel == ".gitignore" {
+                continue;
+            }
+            return Err(format!(
+                "cannot initialize project: `{}` already exists",
+                path.display()
+            ));
+        }
+        write_new(&path, &content)?;
+    }
+    Ok(())
+}
+
+/// Build a stable cache key from compiler version, options and generated C.
+pub fn build_cache_key(tag: &str, opt: &str, c_code: &str) -> String {
+    let mut h1: u64 = 0xcbf29ce484222325;
+    for part in [
+        tag.as_bytes(),
+        b"|",
+        env!("CARGO_PKG_VERSION").as_bytes(),
+        b"|",
+        opt.as_bytes(),
+        b"|",
+        std::env::consts::OS.as_bytes(),
+        b"|",
+        std::env::consts::ARCH.as_bytes(),
+        b"|",
+        c_code.as_bytes(),
+    ] {
+        h1 ^= part.len() as u64;
+        h1 = h1.wrapping_mul(0x100000001b3);
+        for b in part {
+            h1 ^= *b as u64;
+            h1 = h1.wrapping_mul(0x100000001b3);
+        }
+    }
+    format!("{:016x}", h1)
+}
+
+pub fn default_binary_path(project: &Project) -> PathBuf {
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    project
+        .root
+        .join("target")
+        .join(format!("{}{}", project.name, suffix))
+}
+
+pub fn collect_ram_files(dir: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        entries.sort();
+        for p in entries {
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().and_then(|s| s.to_str()) == Some("ram") {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, &mut out);
+    out
+}

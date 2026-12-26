@@ -14,6 +14,7 @@ mod maps_destructuring;
 mod modules_formatting;
 mod named_modules;
 mod patterns_v2;
+mod projects;
 mod search_files;
 mod stdlib_sorting;
 mod text_helpers;

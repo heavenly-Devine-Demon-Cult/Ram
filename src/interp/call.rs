@@ -40,6 +40,73 @@ impl<'a> Interp<'a> {
                     }
                     return self.builtin_range(args[0].clone(), args[1].clone(), line);
                 }
+                "assert" | "assert_eq" => {
+                    let is_eq = canon == "assert_eq";
+                    let min_args = if is_eq { 2 } else { 1 };
+                    if args.len() < min_args || args.len() > min_args + 1 {
+                        return err(format!(
+                            "{}: `{}` expects {} or {} arguments, got {}",
+                            line,
+                            if is_eq {
+                                "assert_eq/samata_pariksha"
+                            } else {
+                                "assert/pratijna"
+                            },
+                            min_args,
+                            min_args + 1,
+                            args.len()
+                        ));
+                    }
+                    let message = if args.len() == min_args + 1 {
+                        match &args[min_args] {
+                            Value::Str(s) => Some(s.clone()),
+                            other => {
+                                return err(format!(
+                                    "{}: `{}` failure message must be Str, found {}",
+                                    line,
+                                    if is_eq { "assert_eq" } else { "assert" },
+                                    other.ty_name()
+                                ))
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if is_eq {
+                        let left = args[0].clone();
+                        let right = args[1].clone();
+                        let eq =
+                            self.apply_binary_op(BinOp::Eq, left.clone(), right.clone(), line)?;
+                        if let Value::Bool(true) = eq {
+                            return Ok(Value::Unit);
+                        }
+                        let detail = format!(
+                            "assertion failed: left == right\n  left:  {}\n  right: {}",
+                            left.display(),
+                            right.display()
+                        );
+                        return err(match message {
+                            Some(m) => format!("{}: {}: {}", line, m, detail),
+                            None => format!("{}: {}", line, detail),
+                        });
+                    }
+                    match &args[0] {
+                        Value::Bool(true) => return Ok(Value::Unit),
+                        Value::Bool(false) => {
+                            return err(match message {
+                                Some(m) => format!("{}: assertion failed: {}", line, m),
+                                None => format!("{}: assertion failed", line),
+                            })
+                        }
+                        other => {
+                            return err(format!(
+                                "{}: `assert`/`pratijna` expects Bool, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    }
+                }
                 "print" | "println" => {
                     let mut out = String::new();
                     for a in &args {

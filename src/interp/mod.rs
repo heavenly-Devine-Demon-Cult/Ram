@@ -26,7 +26,7 @@ mod traits;
 mod values;
 
 pub(crate) use analyze::*;
-pub use analyze::{run, static_validate};
+pub use analyze::{run, run_test, static_validate};
 pub(crate) use decl::*;
 pub(crate) use match_validate::*;
 pub(crate) use traits::{
