@@ -1,0 +1,58 @@
+// Default trait methods, overrides and generic bounds (English).
+trait Show {
+    fn show(self) -> Str
+    fn shout(self) -> Str {
+        return self.show() + "!"
+    }
+    fn twice(self) -> Str {
+        let same: Self = self
+        return same.show() + " " + same.show()
+    }
+}
+
+struct Point {
+    x: Int,
+}
+
+struct Circle {
+    r: Float,
+}
+
+struct Box<T> {
+    value: T,
+}
+
+impl Show for Point {
+    fn show(self) -> Str {
+        return "Point(" + to_str(self.x) + ")"
+    }
+}
+
+impl Show for Circle {
+    fn show(self) -> Str {
+        return "Circle(" + to_str(self.r) + ")"
+    }
+    fn shout(self) -> Str {
+        return "Circle[" + to_str(self.r) + "]"
+    }
+}
+
+impl<T: Show> Show for Box<T> {
+    fn show(self) -> Str {
+        return "Box(" + self.value.show() + ")"
+    }
+}
+
+fn show_all<T: Show>(item: T) -> Str {
+    return item.shout() + " / " + item.twice()
+}
+
+let point = Point { x: 3 };
+let circle = Circle { r: 2.5 };
+let boxed = Box<Point> { value: point };
+
+println(point.show(), " ", point.shout(), " ", point.twice());
+println(circle.show(), " ", circle.shout());
+println(boxed.show(), " ", boxed.shout());
+println(show_all(point));
+println(Show.shout(circle));

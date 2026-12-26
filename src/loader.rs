@@ -526,28 +526,22 @@ impl Loader {
                 Stmt::TraitDef(td) => {
                     let mut methods = Vec::new();
                     for m in &td.methods {
-                        let params = m
-                            .params
-                            .iter()
-                            .map(|p| {
-                                Ok(Param {
-                                    name: p.name.clone(),
-                                    pattern: None,
-                                    ty: match &p.ty {
-                                        Some(t) => Some(r.resolve_type(t, m.line)?),
-                                        None => None,
-                                    },
-                                })
-                            })
-                            .collect::<Result<Vec<_>, String>>()?;
-                        let ret = match &m.ret {
-                            Some(t) => Some(r.resolve_type(t, m.line)?),
-                            None => None,
+                        let raw = FnDef {
+                            name: m.name.clone(),
+                            is_pub: false,
+                            type_params: Vec::new(),
+                            bounds: Vec::new(),
+                            params: m.params.clone(),
+                            ret: m.ret.clone(),
+                            body: m.body.clone().unwrap_or_default(),
+                            line: m.line,
                         };
+                        let resolved = r.resolve_fn(&raw, false)?;
                         methods.push(TraitMethodSig {
                             name: m.name.clone(),
-                            params,
-                            ret,
+                            params: resolved.params,
+                            ret: resolved.ret,
+                            body: m.body.as_ref().map(|_| resolved.body),
                             line: m.line,
                         });
                     }

@@ -216,7 +216,7 @@ pub(crate) fn validate_traits<'p>(
             }
         }
         for sig in &trait_def.methods {
-            if !seen.contains(sig.name.as_str()) {
+            if !seen.contains(sig.name.as_str()) && sig.body.is_none() {
                 return Err(format!(
                     "{}: impl of trait `{}` for {} is missing method `{}`",
                     im.line,
@@ -310,10 +310,20 @@ impl<'a> Interp<'a> {
             if !bounds_ok {
                 continue;
             }
-            let Some(method_fn) = im.methods.iter().find(|m| m.name == method) else {
-                continue;
+            let concrete = if let Some(method_fn) = im.methods.iter().find(|m| m.name == method) {
+                subst_fn_def(method_fn, &map)
+            } else {
+                let Some(sig) = trait_def.methods.iter().find(|m| m.name == method) else {
+                    continue;
+                };
+                let Some(_) = &sig.body else { continue };
+                let base = trait_default_fn(sig, &im.target);
+                let mut self_map: HashMap<String, Type> = HashMap::new();
+                self_map.insert("Self".to_string(), im.target.clone());
+                let with_self = subst_fn_def(&base, &self_map);
+                subst_fn_def(&with_self, &map)
             };
-            let mut concrete = subst_fn_def(method_fn, &map);
+            let mut concrete = concrete;
             concrete.type_params.clear();
             concrete.bounds.clear();
             matches.push((im.trait_name.clone(), concrete));

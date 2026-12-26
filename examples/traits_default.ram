@@ -1,0 +1,58 @@
+// Default trait methods, overrides and generic bounds (Romanized Sanskrit).
+lakshana Pradarshaka {
+    kriya pradarshay(self) -> vakya
+    kriya pukara(self) -> vakya {
+        phala self.pradarshay() + "!"
+    }
+    kriya dviguna(self) -> vakya {
+        dhruva svayam: Self = self
+        phala svayam.pradarshay() + " " + svayam.pradarshay()
+    }
+}
+
+rachana Bindu {
+    x: purnanka,
+}
+
+rachana Vritta {
+    r: dashamsha,
+}
+
+rachana Peti<T> {
+    mulya: T,
+}
+
+anushthana Pradarshaka for Bindu {
+    kriya pradarshay(self) -> vakya {
+        phala "Bindu(" + to_str(self.x) + ")"
+    }
+}
+
+anushthana Pradarshaka for Vritta {
+    kriya pradarshay(self) -> vakya {
+        phala "Vritta(" + to_str(self.r) + ")"
+    }
+    kriya pukara(self) -> vakya {
+        phala "Vritta[" + to_str(self.r) + "]"
+    }
+}
+
+anushthana<T: Pradarshaka> Pradarshaka for Peti<T> {
+    kriya pradarshay(self) -> vakya {
+        phala "Peti(" + self.mulya.pradarshay() + ")"
+    }
+}
+
+kriya dikhao<T: Pradarshaka>(vastu: T) -> vakya {
+    phala vastu.pukara() + " / " + vastu.dviguna()
+}
+
+dhruva bindu = Bindu { x: 3 }
+dhruva vritta = Vritta { r: 2.5 }
+dhruva peti = Peti<Bindu> { mulya: bindu }
+
+likh_pankti(bindu.pradarshay(), " ", bindu.pukara(), " ", bindu.dviguna())
+likh_pankti(vritta.pradarshay(), " ", vritta.pukara())
+likh_pankti(peti.pradarshay(), " ", peti.pukara())
+likh_pankti(dikhao(bindu))
+likh_pankti(Pradarshaka.pukara(vritta))

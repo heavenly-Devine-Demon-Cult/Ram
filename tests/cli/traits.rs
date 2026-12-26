@@ -301,19 +301,16 @@ main()
 "#,
         "no trait method `nope` found for type P",
     );
-    assert_rejected_both(
-        "trait_default_body",
-        r#"trait Show { fn show(self) -> Str { return "x" } }
-fn main() {}
-main()
-"#,
-        "trait method bodies/default methods are not supported yet",
-    );
 }
 
 #[test]
 fn trait_examples_match_interpreter_and_native() {
-    for name in ["traits.ram", "traits_en.ram"] {
+    for name in [
+        "traits.ram",
+        "traits_en.ram",
+        "traits_default.ram",
+        "traits_default_en.ram",
+    ] {
         let path = example(name);
         let (ok, out, err) = run_file(&path);
         assert!(ok, "{} interpreter failed: {}", name, err);
@@ -356,6 +353,56 @@ likh_pankti(dikhao(b))
     let (cok, _, cerr) = check_src("trait_iast_devanagari_check", src);
     assert!(cok, "checker failed: {}", cerr);
     if let Some((nok, nout, nerr)) = build_and_run_src("trait_iast_devanagari", src) {
+        assert!(nok, "native failed: {}", nerr);
+        assert_eq!(nout, expected);
+    }
+}
+
+#[test]
+fn trait_default_methods_bounds_and_overrides_work_in_both_modes() {
+    let src = r#"trait Show {
+    fn show(self) -> Str
+    fn shout(self) -> Str {
+        return self.show() + "!"
+    }
+    fn twice(self) -> Str {
+        let me: Self = self
+        return me.show() + " " + me.show()
+    }
+}
+trait Tag {
+    fn tag(self) -> Str { return "tag" }
+}
+struct P { x: Int }
+impl Show for P {
+    fn show(self) -> Str { return "P(" + to_str(self.x) + ")" }
+}
+struct Q { name: Str }
+impl Show for Q {
+    fn show(self) -> Str { return self.name }
+    fn shout(self) -> Str { return self.name + "!!" }
+}
+impl Tag for Q {}
+struct Box<T> { value: T }
+impl<T: Show> Show for Box<T> {
+    fn show(self) -> Str { return "Box(" + self.value.show() + ")" }
+}
+fn render<T: Show>(x: T) -> Str { return x.shout() + " / " + x.twice() }
+let p = P { x: 3 };
+let q = Q { name: "ram" };
+let b = Box<P> { value: p };
+println(p.show(), " ", p.shout(), " ", p.twice());
+println(q.show(), " ", q.shout(), " ", q.tag());
+println(b.show(), " ", b.shout());
+println(render(p));
+println(Show.shout(q));
+"#;
+    let expected =
+        "P(3) P(3)! P(3) P(3)\nram ram!! tag\nBox(P(3)) Box(P(3))!\nP(3)! / P(3) P(3)\nram!!\n";
+    let (ok, out, err) = run_src("trait_defaults", src);
+    assert!(ok, "interpreter failed: {}", err);
+    assert_eq!(out, expected);
+    if let Some((nok, nout, nerr)) = build_and_run_src("trait_defaults", src) {
         assert!(nok, "native failed: {}", nerr);
         assert_eq!(nout, expected);
     }

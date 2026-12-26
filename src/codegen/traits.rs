@@ -79,10 +79,20 @@ impl Cg {
             if !bounds_ok {
                 continue;
             }
-            let Some(method_fn) = im.methods.iter().find(|m| m.name == method) else {
-                continue;
+            let concrete = if let Some(method_fn) = im.methods.iter().find(|m| m.name == method) {
+                subst_fn_def(method_fn, &map)
+            } else {
+                let Some(sig) = trait_def.methods.iter().find(|m| m.name == method) else {
+                    continue;
+                };
+                let Some(_) = &sig.body else { continue };
+                let base = trait_default_fn(sig, &im.target);
+                let mut self_map: HashMap<String, Type> = HashMap::new();
+                self_map.insert("Self".to_string(), im.target.clone());
+                let with_self = subst_fn_def(&base, &self_map);
+                subst_fn_def(&with_self, &map)
             };
-            matches.push((im.trait_name.clone(), subst_fn_def(method_fn, &map)));
+            matches.push((im.trait_name.clone(), concrete));
         }
         if matches.is_empty() {
             if let Some(tf) = trait_filter {

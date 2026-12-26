@@ -674,9 +674,11 @@ impl Parser {
                 } else {
                     None
                 };
-                if self.is(&Tok::LBrace) {
-                    return self.err("trait method bodies/default methods are not supported yet; write only a signature");
-                }
+                let body = if self.is(&Tok::LBrace) {
+                    Some(self.parse_block()?)
+                } else {
+                    None
+                };
                 if params.first().map(|p| p.name.as_str()) != Some("self") || params[0].ty.is_some()
                 {
                     return self.err(
@@ -688,6 +690,7 @@ impl Parser {
                     name: mname,
                     params,
                     ret,
+                    body,
                     line: mline,
                 });
                 if !self.is(&Tok::RBrace) && !had_semi && !self.at_line_end() {

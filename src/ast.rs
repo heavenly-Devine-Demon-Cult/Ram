@@ -149,7 +149,38 @@ pub struct TraitMethodSig {
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
+    /// Optional default body. Impls may omit methods that have a default.
+    pub body: Option<Vec<Stmt>>,
     pub line: usize,
+}
+
+/// Build the function body for a trait's default method before substituting
+/// `Self` and any generic impl parameters with concrete types.
+pub fn trait_default_fn(sig: &TraitMethodSig, target: &Type) -> FnDef {
+    let params = sig
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Param {
+            name: p.name.clone(),
+            pattern: p.pattern.clone(),
+            ty: if i == 0 {
+                Some(target.clone())
+            } else {
+                p.ty.clone()
+            },
+        })
+        .collect();
+    FnDef {
+        name: sig.name.clone(),
+        is_pub: false,
+        type_params: Vec::new(),
+        bounds: Vec::new(),
+        params,
+        ret: sig.ret.clone(),
+        body: sig.body.clone().unwrap_or_default(),
+        line: sig.line,
+    }
 }
 
 /// A named behavioural interface: `trait Show { fn show(self) -> Str }`.
