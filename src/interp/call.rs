@@ -1231,6 +1231,122 @@ impl<'a> Interp<'a> {
                     items.reverse();
                     return Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))));
                 }
+                "try_to_int" | "try_to_float" => {
+                    let (label, is_int) = if canon == "try_to_int" {
+                        ("`try_to_int`/`purnanka_pariksha`", true)
+                    } else {
+                        ("`try_to_float`/`dashamsha_pariksha`", false)
+                    };
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: {} expects 1 argument (string), got {}",
+                            line,
+                            label,
+                            args.len()
+                        ));
+                    }
+                    let text = match &args[0] {
+                        Value::Str(s) => s,
+                        other => {
+                            return err(format!(
+                                "{}: {} expects a Str, found {}",
+                                line,
+                                label,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let (ty, value) = if is_int {
+                        match text.trim().parse::<i64>() {
+                            Ok(v) => (Type::Int, Some(Value::Int(v))),
+                            Err(_) => (Type::Int, None),
+                        }
+                    } else {
+                        match text.trim().parse::<f64>() {
+                            Ok(v) => (Type::Float, Some(Value::Float(v))),
+                            Err(_) => (Type::Float, None),
+                        }
+                    };
+                    return Ok(match value {
+                        Some(v) => Value::Enum(EnumVal {
+                            name: "Option".to_string(),
+                            type_args: vec![ty],
+                            variant: "Some".to_string(),
+                            fields: vec![v],
+                        }),
+                        None => Value::Enum(EnumVal {
+                            name: "Option".to_string(),
+                            type_args: vec![ty],
+                            variant: "None".to_string(),
+                            fields: Vec::new(),
+                        }),
+                    });
+                }
+                "codepoint" => {
+                    if args.len() != 2 {
+                        return err(format!(
+                            "{}: `codepoint`/`varnanka` expects 2 arguments (string, index), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let text = match &args[0] {
+                        Value::Str(s) => s,
+                        other => {
+                            return err(format!(
+                                "{}: `codepoint`/`varnanka` expects a Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let idx = match &args[1] {
+                        Value::Int(i) => *i,
+                        other => {
+                            return err(format!(
+                                "{}: `codepoint`/`varnanka` expects an Int index, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let len = text.chars().count() as i64;
+                    if idx < 0 || idx >= len {
+                        return err(format!(
+                            "{}: codepoint index out of range: index {}, length {}",
+                            line, idx, len
+                        ));
+                    }
+                    let cp = text.chars().nth(idx as usize).unwrap() as u32;
+                    return Ok(Value::Int(cp as i64));
+                }
+                "from_codepoint" => {
+                    if args.len() != 1 {
+                        return err(format!(
+                            "{}: `from_codepoint`/`varnanka_akshara` expects 1 argument (code point), got {}",
+                            line,
+                            args.len()
+                        ));
+                    }
+                    let code = match &args[0] {
+                        Value::Int(i) => *i,
+                        other => {
+                            return err(format!(
+                                "{}: `from_codepoint`/`varnanka_akshara` expects an Int code point, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let ch = u32::try_from(code).ok().and_then(char::from_u32);
+                    let Some(ch) = ch else {
+                        return err(format!(
+                            "{}: from_codepoint expects a valid Unicode code point (0..=0x10FFFF, excluding surrogates), got {}",
+                            line, code
+                        ));
+                    };
+                    return Ok(Value::Str(ch.to_string()));
+                }
                 "is_int" => {
                     if args.len() != 1 {
                         return err(format!(

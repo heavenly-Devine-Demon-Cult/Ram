@@ -1,0 +1,58 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "RAM",
+  "scopeName": "source.ram",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#builtins" },
+    { "include": "#functions" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.ram", "match": "//.*$" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        { "name": "string.quoted.double.ram", "begin": "\"", "end": "\"", "patterns": [
+          { "name": "constant.character.escape.ram", "match": "\\\\(n|r|t|\\\\|\"|0)" }
+        ] }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.float.ram", "match": "\\b[0-9]+\\.[0-9]+([eE][+-]?[0-9]+)?\\b" },
+        { "name": "constant.numeric.integer.ram", "match": "\\b[0-9]+\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.ram", "match": "\\b(fn|kriya|क्रिया|if|yadi|यदि|else|anyatha|अन्यथा|match|milana|मिलान|while|yavat|यावत्|for|pratyekam|प्रत्येकम्|in|mein|में|return|phala|फल|break|bhang|भङ्ग|continue|agrim|अग्रिम)\\b" },
+        { "name": "storage.type.ram", "match": "\\b(let|dhruva|ध्रुव|let mut|cara|चर|struct|rachana|रचना|enum|varga|वर्ग|trait|lakshana|lakṣaṇa|लक्षण|impl|anushthana|anuṣṭhāna|अनुष्ठान|import|agama|आगम|pub|prakasha|prakāśa|प्रकाश|use|upayoga|उपयोग|as)\\b" },
+        { "name": "constant.language.boolean.ram", "match": "\\b(true|satya|सत्य|false|asatya|असत्य)\\b" },
+        { "name": "variable.language.self.ram", "match": "\\bself\\b" }
+      ]
+    },
+    "types": {
+      "patterns": [
+        { "name": "support.type.primitive.ram", "match": "\\b(Int|purnanka|pūrṇāṅka|पूर्णाङ्क|Float|dashamsha|daśāṃśa|दशांश|Bool|tarka|तर्क|Str|vakya|vākya|वाक्य|Unit|shunya|śūnya|शून्य|Option|Result|Map|fn|kriya)\\b" },
+        { "name": "entity.name.type.ram", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        { "name": "support.function.builtin.ram", "match": "\\b(print|likh|println|likh_pankti|len|maap|māp|to_str|vakya_kuru|to_int|purnanka_kuru|to_float|dashamsha_kuru|split|join|sanyojay|fmt|samskara|map|filter|reduce|sort_by|sort|reverse|push|pop|any|all|find|flat_map)\\b" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        { "name": "entity.name.function.ram", "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()" }
+      ]
+    }
+  }
+}

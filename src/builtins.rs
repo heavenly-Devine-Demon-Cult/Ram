@@ -505,6 +505,38 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "प्रत्येक_विस्तार",
         meaning: "apply an array-returning function to every element and concatenate the results into one array (pratyeka 'each' + vistāra 'expansion'; ModernCoinage)",
     },
+    Builtin {
+        canonical: "try_to_int",
+        english: "try_to_int",
+        sanskrit_ascii: "purnanka_pariksha",
+        sanskrit_iast: "pūrṇāṅka_parīkṣā",
+        sanskrit_devanagari: "पूर्णाङ्क_परीक्षा",
+        meaning: "try to parse a string as an Int, returning Option<Int> instead of failing (pūrṇāṅka 'integer' + parīkṣā 'test, examination'; ModernExtension)",
+    },
+    Builtin {
+        canonical: "try_to_float",
+        english: "try_to_float",
+        sanskrit_ascii: "dashamsha_pariksha",
+        sanskrit_iast: "daśāṃśa_parīkṣā",
+        sanskrit_devanagari: "दशांश_परीक्षा",
+        meaning: "try to parse a string as a Float, returning Option<Float> instead of failing (daśāṃśa 'decimal fraction' + parīkṣā 'test, examination'; ModernExtension)",
+    },
+    Builtin {
+        canonical: "codepoint",
+        english: "codepoint",
+        sanskrit_ascii: "varnanka",
+        sanskrit_iast: "varṇāṅka",
+        sanskrit_devanagari: "वर्णाङ्क",
+        meaning: "return the Unicode code point number of the character at a code-point index in a string (varṇa 'character/letter' + aṅka 'number'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "from_codepoint",
+        english: "from_codepoint",
+        sanskrit_ascii: "varnanka_akshara",
+        sanskrit_iast: "varṇāṅka_akṣara",
+        sanskrit_devanagari: "वर्णाङ्क_अक्षर",
+        meaning: "return the one-character string for a Unicode code point (varṇāṅka 'code point' + akṣara 'letter'; ModernCoinage)",
+    },
 ];
 
 /// Map any accepted builtin spelling to its canonical English name.

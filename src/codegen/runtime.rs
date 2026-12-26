@@ -276,6 +276,32 @@ static double ram_s2f(const char* s) {
     return v;
 }
 
+static bool ram_try_s2i(const char* s, int64_t* out) {
+    const char* p = s;
+    while (ram_is_space(*p)) p++;
+    errno = 0;
+    char* end = 0;
+    long long v = strtoll(p, &end, 10);
+    if (end == p || errno == ERANGE) return false;
+    while (ram_is_space(*end)) end++;
+    if (*end != '\0') return false;
+    if (out) *out = (int64_t)v;
+    return true;
+}
+
+static bool ram_try_s2f(const char* s, double* out) {
+    const char* p = s;
+    while (ram_is_space(*p)) p++;
+    errno = 0;
+    char* end = 0;
+    double v = strtod(p, &end);
+    if (end == p) return false;
+    while (ram_is_space(*end)) end++;
+    if (*end != '\0') return false;
+    if (out) *out = v;
+    return true;
+}
+
 static bool ram_is_i(const char* s) {
     const char* p = s;
     while (ram_is_space(*p)) p++;
@@ -449,6 +475,59 @@ static int64_t ram_utf8_off(const char* s, int64_t idx) {
         p++;
     }
     return (int64_t)(p - (const unsigned char*)s);
+}
+
+/* Unicode code point at a code-point index (UTF-8 aware, bounds-checked). */
+static int64_t ram_str_codepoint(const char* s, int64_t idx) {
+    int64_t len = ram_str_len(s);
+    if (idx < 0 || idx >= len) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "codepoint index out of range: index %lld, length %lld",
+                 (long long)idx, (long long)len);
+        ram_fatal(msg);
+    }
+    int64_t off = ram_utf8_off(s, idx);
+    const unsigned char* p = (const unsigned char*)s + off;
+    uint32_t cp;
+    if (p[0] < 0x80) {
+        cp = p[0];
+    } else if ((p[0] & 0xE0) == 0xC0) {
+        cp = ((uint32_t)(p[0] & 0x1F) << 6) | (uint32_t)(p[1] & 0x3F);
+    } else if ((p[0] & 0xF0) == 0xE0) {
+        cp = ((uint32_t)(p[0] & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (uint32_t)(p[2] & 0x3F);
+    } else {
+        cp = ((uint32_t)(p[0] & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) | ((uint32_t)(p[2] & 0x3F) << 6) | (uint32_t)(p[3] & 0x3F);
+    }
+    return (int64_t)cp;
+}
+
+static const char* ram_from_codepoint(int64_t code) {
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+        char msg[192];
+        snprintf(msg, sizeof msg, "from_codepoint expects a valid Unicode code point (0..=0x10FFFF, excluding surrogates), got %lld", (long long)code);
+        ram_fatal(msg);
+    }
+    uint32_t cp = (uint32_t)code;
+    char* r = (char*)malloc(5);
+    if (!r) ram_fatal("out of memory");
+    size_t n;
+    if (cp < 0x80) {
+        r[0] = (char)cp; n = 1;
+    } else if (cp < 0x800) {
+        r[0] = (char)(0xC0 | (cp >> 6));
+        r[1] = (char)(0x80 | (cp & 0x3F)); n = 2;
+    } else if (cp < 0x10000) {
+        r[0] = (char)(0xE0 | (cp >> 12));
+        r[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        r[2] = (char)(0x80 | (cp & 0x3F)); n = 3;
+    } else {
+        r[0] = (char)(0xF0 | (cp >> 18));
+        r[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        r[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        r[3] = (char)(0x80 | (cp & 0x3F)); n = 4;
+    }
+    r[n] = '\0';
+    return r;
 }
 
 /* One-code-point substring `s[i]`, UTF-8 aware and bounds-checked. */

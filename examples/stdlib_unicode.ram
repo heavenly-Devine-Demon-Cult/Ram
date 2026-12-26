@@ -1,0 +1,8 @@
+// Fallible parsing and Unicode code point helpers (Romanized Sanskrit).
+likh_pankti(purnanka_pariksha(" 42 "), " ", purnanka_pariksha("nope"), " ", dashamsha_pariksha("-1.5"), " ", dashamsha_pariksha("x"))
+likh_pankti(varnanka("aनमस्ते", 1), " ", varnanka_akshara(2344), " ", varnanka_akshara(128512))
+likh_pankti(codepoint("abc", 0), " ", varnanka("नमस्ते", 0), " ", from_codepoint(2344))
+milana try_to_int("7") {
+    Some(n) => likh_pankti("parsed=", n)
+    None => likh_pankti("bad")
+}

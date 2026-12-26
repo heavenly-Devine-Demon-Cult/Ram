@@ -12,6 +12,7 @@
 mod ast;
 mod builtins;
 mod codegen;
+mod doc;
 mod interp;
 mod lexer;
 mod lexicon;
@@ -35,6 +36,7 @@ USAGE:
     ram build <file.ram> [-o <out>]  Compile to a native binary (via C + clang/gcc)
     ram emit-c <file.ram>            Print the generated C code
     ram check <file.ram>             Parse and statically check a program
+    ram doc <file.ram>               Print Markdown API documentation
     ram version                      Print version
     ram help                         Show this help
 
@@ -87,6 +89,18 @@ fn main() {
             interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
             let c = codegen::generate(&prog).unwrap_or_else(|e| die(&e));
             print!("{}", c);
+        }
+        "doc" => {
+            if args.len() != 3 {
+                die("usage: ram doc <file.ram>");
+            }
+            let prog = loader::load_program(&args[2]).unwrap_or_else(|e| die(&e));
+            interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
+            let title = Path::new(&args[2])
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| args[2].clone());
+            print!("{}", doc::generate(&prog, &title));
         }
         "build" => {
             if args.len() < 3 {

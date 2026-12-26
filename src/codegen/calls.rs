@@ -1532,6 +1532,107 @@ impl Cg {
                     t,
                 ))
             }
+            "try_to_int" | "try_to_float" => {
+                let (label, is_int) = if canon == "try_to_int" {
+                    ("`try_to_int`/`purnanka_pariksha`", true)
+                } else {
+                    ("`try_to_float`/`dashamsha_pariksha`", false)
+                };
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: {} expects 1 argument (string), got {}",
+                        line_no,
+                        label,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Str {
+                    return Err(format!(
+                        "{}: {} expects a Str, found {}",
+                        line_no,
+                        label,
+                        t.name()
+                    ));
+                }
+                let (stmp, itype, helper, store_ty) = if is_int {
+                    ("ti", CType::Int, "ram_try_s2i", CType::Int)
+                } else {
+                    ("tf", CType::Float, "ram_try_s2f", CType::Float)
+                };
+                let stmp = self.fresh(stmp);
+                let vtmp = self.fresh("tval");
+                let otmp = self.fresh("topt");
+                let et = self.builtin_enum_ct("Option", &[itype]);
+                let etn = et.c_name();
+                let decl = if is_int { "int64_t" } else { "double" };
+                let conv = if is_int { "int64_t" } else { "double" };
+                let code = format!(
+                    "({{ const char* {stmp} = {c}; {decl} {vtmp} = 0; {etn} {otmp} = {{0}}; if ({helper}({stmp}, &{vtmp})) {{ {otmp}.tag = 0; {otmp}.p0 = {}; }} else {{ {otmp}.tag = 1; }} {otmp}; }})",
+                    store_u64(store_ty, &format!("({conv}){vtmp}")),
+                    stmp = stmp, c = c, decl = decl, vtmp = vtmp, etn = etn, otmp = otmp, helper = helper
+                );
+                return Ok((code, et));
+            }
+            "codepoint" | "from_codepoint" => {
+                if canon == "codepoint" {
+                    if args.len() != 2 {
+                        return Err(format!(
+                            "{}: `codepoint`/`varnanka` expects 2 arguments (string, index), got {}",
+                            line_no,
+                            args.len()
+                        ));
+                    }
+                    let (sc, st) = self.emit_expr(&args[0])?;
+                    if st != CType::Str {
+                        return Err(format!(
+                            "{}: `codepoint`/`varnanka` expects a Str, found {}",
+                            line_no,
+                            st.name()
+                        ));
+                    }
+                    let (ic, it) = self.emit_expr(&args[1])?;
+                    if it != CType::Int {
+                        return Err(format!(
+                            "{}: `codepoint`/`varnanka` expects an Int index, found {}",
+                            line_no,
+                            it.name()
+                        ));
+                    }
+                    let stmp = self.fresh("cps");
+                    let itmp = self.fresh("cpi");
+                    return Ok((
+                        format!(
+                            "({{ const char* {} = {}; int64_t {} = {}; ram_str_codepoint({}, {}); }})",
+                            stmp, sc, itmp, ic, stmp, itmp
+                        ),
+                        CType::Int,
+                    ));
+                }
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `from_codepoint`/`varnanka_akshara` expects 1 argument (code point), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (c, t) = self.emit_expr(&args[0])?;
+                if t != CType::Int {
+                    return Err(format!(
+                        "{}: `from_codepoint`/`varnanka_akshara` expects an Int code point, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                let tmp = self.fresh("cpv");
+                return Ok((
+                    format!(
+                        "({{ int64_t {} = {}; ram_from_codepoint({}); }})",
+                        tmp, c, tmp
+                    ),
+                    CType::Str,
+                ));
+            }
             "is_int" | "is_float" => {
                 let (label, helper) = if canon == "is_int" {
                     ("`is_int`/`purnanka_asti`", "ram_is_i")

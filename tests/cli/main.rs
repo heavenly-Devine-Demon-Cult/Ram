@@ -16,5 +16,6 @@ mod patterns_v2;
 mod search_files;
 mod stdlib_sorting;
 mod text_helpers;
+mod tooling;
 mod traits;
 mod tuples_gc;

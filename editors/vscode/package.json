@@ -1,0 +1,29 @@
+{
+  "name": "ram-language",
+  "displayName": "RAM Language",
+  "description": "Syntax highlighting and language configuration for RAM (.ram), the Sanskrit-rooted programming language.",
+  "version": "0.1.0",
+  "publisher": "heavenly-Devine-Demon-Cult",
+  "license": "MIT",
+  "icon": "images/ram-icon.svg",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "ram",
+        "aliases": ["RAM", "ram"],
+        "extensions": [".ram"],
+        "configuration": "./language-configuration.json",
+        "icon": "images/ram-icon.svg"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "ram",
+        "scopeName": "source.ram",
+        "path": "./syntaxes/ram.tmLanguage.json"
+      }
+    ]
+  }
+}
