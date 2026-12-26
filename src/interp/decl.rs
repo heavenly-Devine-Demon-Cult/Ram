@@ -276,30 +276,6 @@ pub(crate) fn validate_enums(
     Ok(())
 }
 
-/// Variant shapes for user enums and for built-in Option/Result instances.
-pub(crate) fn enum_variants_for(
-    enums: &HashMap<String, &EnumDef>,
-    name: &str,
-    args: &[Type],
-) -> Option<Vec<(String, Vec<Type>)>> {
-    match (name, args) {
-        ("Option", [t]) => Some(vec![
-            ("Some".to_string(), vec![t.clone()]),
-            ("None".to_string(), vec![]),
-        ]),
-        ("Result", [ok, err]) => Some(vec![
-            ("Ok".to_string(), vec![ok.clone()]),
-            ("Err".to_string(), vec![err.clone()]),
-        ]),
-        _ => enums.get(name).map(|ed| {
-            ed.variants
-                .iter()
-                .map(|v| (v.name.clone(), v.fields.clone()))
-                .collect()
-        }),
-    }
-}
-
 pub(crate) fn synthetic_enum_def(name: &str, args: &[Type]) -> Option<EnumDef> {
     let vs = match (name, args) {
         ("Option", [t]) => vec![

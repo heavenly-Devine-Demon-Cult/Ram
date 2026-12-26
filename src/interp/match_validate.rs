@@ -8,6 +8,7 @@ pub(crate) struct MatchValidator<'p, 'm> {
     fns: &'m HashMap<&'p str, &'p FnDef>,
     structs: &'m HashMap<String, &'p StructDef>,
     enums: &'m HashMap<String, &'p EnumDef>,
+    generic_structs: &'m HashMap<String, StructDef>,
     generic_enums: &'m HashMap<String, EnumDef>,
 }
 
@@ -16,15 +17,113 @@ pub(crate) fn validate_matches<'p>(
     fns: &HashMap<&'p str, &'p FnDef>,
     structs: &HashMap<String, &'p StructDef>,
     enums: &HashMap<String, &'p EnumDef>,
+    generic_structs: &HashMap<String, StructDef>,
     generic_enums: &HashMap<String, EnumDef>,
 ) -> Result<(), String> {
     let v = MatchValidator {
         fns,
         structs,
         enums,
+        generic_structs,
         generic_enums,
     };
     v.validate_program(prog)
+}
+
+impl<'p, 'm> MatchTypes for MatchValidator<'p, 'm> {
+    type Ty = Type;
+
+    fn shape(&self, ty: &Type) -> TypeKind<Type> {
+        match ty {
+            Type::Int => TypeKind::Scalar(ScalarKind::Int),
+            Type::Float => TypeKind::Scalar(ScalarKind::Float),
+            Type::Bool => TypeKind::Scalar(ScalarKind::Bool),
+            Type::Str => TypeKind::Scalar(ScalarKind::Str),
+            Type::Tuple(elems) => TypeKind::Tuple(elems.clone()),
+            Type::Option(inner) => TypeKind::Enum {
+                name: "Option".to_string(),
+                variants: vec![
+                    ("Some".to_string(), vec![(**inner).clone()]),
+                    ("None".to_string(), Vec::new()),
+                ],
+            },
+            Type::Result(ok, err) => TypeKind::Enum {
+                name: "Result".to_string(),
+                variants: vec![
+                    ("Ok".to_string(), vec![(**ok).clone()]),
+                    ("Err".to_string(), vec![(**err).clone()]),
+                ],
+            },
+            Type::Struct(n) => {
+                if let Some(ed) = self.enums.get(n) {
+                    TypeKind::Enum {
+                        name: n.clone(),
+                        variants: ed
+                            .variants
+                            .iter()
+                            .map(|v| (v.name.clone(), v.fields.clone()))
+                            .collect(),
+                    }
+                } else if let Some(sd) = self.structs.get(n) {
+                    TypeKind::Struct {
+                        name: n.clone(),
+                        fields: sd.fields.clone(),
+                    }
+                } else {
+                    TypeKind::Scalar(ScalarKind::Other)
+                }
+            }
+            Type::Generic(n, args) => {
+                if let Some(ed) = self.generic_enums.get(n) {
+                    if ed.type_params.len() == args.len() {
+                        let map: HashMap<String, Type> = ed
+                            .type_params
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        return TypeKind::Enum {
+                            name: n.clone(),
+                            variants: ed
+                                .variants
+                                .iter()
+                                .map(|v| {
+                                    (
+                                        v.name.clone(),
+                                        v.fields.iter().map(|t| subst_type(t, &map)).collect(),
+                                    )
+                                })
+                                .collect(),
+                        };
+                    }
+                }
+                if let Some(sd) = self.generic_structs.get(n) {
+                    if sd.type_params.len() == args.len() {
+                        let map: HashMap<String, Type> = sd
+                            .type_params
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        return TypeKind::Struct {
+                            name: n.clone(),
+                            fields: sd
+                                .fields
+                                .iter()
+                                .map(|(f, t)| (f.clone(), subst_type(t, &map)))
+                                .collect(),
+                        };
+                    }
+                }
+                TypeKind::Scalar(ScalarKind::Other)
+            }
+            _ => TypeKind::Scalar(ScalarKind::Other),
+        }
+    }
+
+    fn type_name(&self, ty: &Type) -> String {
+        ty.display()
+    }
 }
 
 impl<'p, 'm> MatchValidator<'p, 'm> {
@@ -43,8 +142,22 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
     pub(crate) fn validate_fn(&self, f: &FnDef) -> Result<(), String> {
         let mut env: Vec<HashMap<String, Type>> = vec![HashMap::new()];
         for p in &f.params {
-            if let Some(t) = &p.ty {
-                env[0].insert(p.name.clone(), t.clone());
+            match &p.pattern {
+                Some(pat) => {
+                    let mut binds = Vec::new();
+                    validate_pattern_types(pat, p.ty.as_ref(), self.structs, &mut binds)
+                        .map_err(|e| format!("{}: {}", f.line, e))?;
+                    for (name, ty) in binds {
+                        if let Some(t) = ty {
+                            env[0].insert(name, t);
+                        }
+                    }
+                }
+                None => {
+                    if let Some(t) = &p.ty {
+                        env[0].insert(p.name.clone(), t.clone());
+                    }
+                }
             }
         }
         self.validate_stmts(&f.body, &mut env)
@@ -208,67 +321,17 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 line,
             } => {
                 self.validate_expr(scrutinee, env)?;
-                let enum_info: Option<(String, Vec<Type>)> = match self.infer_type(scrutinee, env) {
-                    Some(Type::Struct(n)) if self.enums.contains_key(&n) => Some((n, vec![])),
-                    Some(Type::Generic(n, args)) => Some((n, args)),
-                    Some(Type::Option(t)) => Some(("Option".to_string(), vec![*t])),
-                    Some(Type::Result(ok, err)) => Some(("Result".to_string(), vec![*ok, *err])),
-                    _ => None,
-                };
-                let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
-                if let Some((en, args)) = &enum_info {
-                    let generic_variants = self.generic_enums.get(en).and_then(|ed| {
-                        if ed.type_params.len() != args.len() {
-                            return None;
-                        }
-                        let map: HashMap<String, Type> = ed
-                            .type_params
-                            .iter()
-                            .cloned()
-                            .zip(args.iter().cloned())
-                            .collect();
-                        Some(
-                            ed.variants
-                                .iter()
-                                .map(|v| {
-                                    (
-                                        v.name.clone(),
-                                        v.fields.iter().map(|t| subst_type(t, &map)).collect(),
-                                    )
-                                })
-                                .collect::<Vec<_>>(),
-                        )
-                    });
-                    let found = enum_variants_for(self.enums, en, args).or(generic_variants);
-                    if let Some(vs) = found {
-                        variants = vs;
-                        let shapes: Vec<VariantShape<'_>> = variants
-                            .iter()
-                            .map(|(n, fs)| VariantShape {
-                                name: n.as_str(),
-                                fields: fs.iter().map(enum_field_kind).collect(),
-                            })
-                            .collect();
-                        check_match(en, &shapes, arms, *line)?;
-                    }
+                let scrut_ty = self.infer_type(scrutinee, env);
+                if let Some(ty) = &scrut_ty {
+                    check_match(self, ty, arms, *line)?;
                 }
                 let mut arm_result: Option<Type> = None;
                 for arm in arms {
                     env.push(HashMap::new());
-                    if let (
-                        Some(_),
-                        Pattern::Variant {
-                            variant, fields, ..
-                        },
-                    ) = (&enum_info, &arm.pattern)
-                    {
-                        if let Some((_, vfields)) = variants.iter().find(|(n, _)| n == variant) {
-                            for (i, fp) in fields.iter().enumerate() {
-                                if let (PayloadPattern::Binding(name), Some(fty)) =
-                                    (fp, vfields.get(i))
-                                {
-                                    env.last_mut().unwrap().insert(name.clone(), fty.clone());
-                                }
+                    if let Some(ty) = &scrut_ty {
+                        if let Ok(bindings) = pattern_bindings(self, ty, &arm.pattern) {
+                            for (name, bty) in bindings {
+                                env.last_mut().unwrap().insert(name, bty);
                             }
                         }
                     }

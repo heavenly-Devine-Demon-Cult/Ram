@@ -532,6 +532,7 @@ impl Loader {
                             .map(|p| {
                                 Ok(Param {
                                     name: p.name.clone(),
+                                    pattern: None,
                                     ty: match &p.ty {
                                         Some(t) => Some(r.resolve_type(t, m.line)?),
                                         None => None,
@@ -698,19 +699,61 @@ fn collect_binding_names(p: &BindingPattern, out: &mut HashSet<String>) {
     }
 }
 
-fn payload_binding_names(p: &Pattern, out: &mut HashSet<String>) {
+fn collect_binding_names_checked(
+    p: &BindingPattern,
+    out: &mut HashSet<String>,
+    line: usize,
+) -> Result<(), String> {
     match p {
-        Pattern::Wildcard { .. } => {}
+        BindingPattern::Name(n) => {
+            if !out.insert(n.clone()) {
+                return Err(format!(
+                    "{}: duplicate binding `{}` in parameter pattern",
+                    line, n
+                ));
+            }
+            Ok(())
+        }
+        BindingPattern::Wildcard => Ok(()),
+        BindingPattern::Tuple(ps) => {
+            for q in ps {
+                collect_binding_names_checked(q, out, line)?;
+            }
+            Ok(())
+        }
+        BindingPattern::Struct { fields, .. } => {
+            for (_, q) in fields {
+                collect_binding_names_checked(q, out, line)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn pattern_binding_names(p: &Pattern, out: &mut HashSet<String>) {
+    match p {
+        Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
+        Pattern::Binding { name, .. } => {
+            out.insert(name.clone());
+        }
+        Pattern::Tuple { elems, .. } => {
+            for e in elems {
+                pattern_binding_names(e, out);
+            }
+        }
+        Pattern::Struct { fields, .. } => {
+            for (_, f) in fields {
+                pattern_binding_names(f, out);
+            }
+        }
         Pattern::Variant { fields, .. } => {
             for f in fields {
-                if let PayloadPattern::Binding(n) = f {
-                    out.insert(n.clone());
-                }
+                pattern_binding_names(f, out);
             }
         }
         Pattern::Or { alternatives, .. } => {
             for a in alternatives {
-                payload_binding_names(a, out);
+                pattern_binding_names(a, out);
             }
         }
     }
@@ -982,6 +1025,10 @@ impl<'a> Resolver<'a> {
             .map(|p| {
                 Ok(Param {
                     name: p.name.clone(),
+                    pattern: match &p.pattern {
+                        Some(pat) => Some(self.resolve_binding_pattern(pat, f.line)?),
+                        None => None,
+                    },
                     ty: match &p.ty {
                         Some(t) => Some(self.resolve_type(t, f.line)?),
                         None => None,
@@ -994,8 +1041,15 @@ impl<'a> Resolver<'a> {
             None => None,
         };
         let mut scope = HashSet::new();
-        for p in &f.params {
-            scope.insert(p.name.clone());
+        for p in &params {
+            match &p.pattern {
+                Some(pat) => {
+                    collect_binding_names_checked(pat, &mut scope, f.line)?;
+                }
+                None => {
+                    scope.insert(p.name.clone());
+                }
+            }
         }
         self.scopes.push(scope);
         let body = self.resolve_stmts(&f.body)?;
@@ -1216,6 +1270,38 @@ impl<'a> Resolver<'a> {
     fn resolve_pattern(&self, p: &Pattern, _line: usize) -> Result<Pattern, String> {
         Ok(match p {
             Pattern::Wildcard { line } => Pattern::Wildcard { line: *line },
+            Pattern::Binding { name, line } => Pattern::Binding {
+                name: name.clone(),
+                line: *line,
+            },
+            Pattern::Literal { value, line } => Pattern::Literal {
+                value: value.clone(),
+                line: *line,
+            },
+            Pattern::Tuple { elems, line } => Pattern::Tuple {
+                elems: elems
+                    .iter()
+                    .map(|q| self.resolve_pattern(q, *line))
+                    .collect::<Result<Vec<_>, _>>()?,
+                line: *line,
+            },
+            Pattern::Struct {
+                name,
+                type_args,
+                fields,
+                line,
+            } => Pattern::Struct {
+                name: self.resolve_struct_name(name, *line)?,
+                type_args: type_args
+                    .iter()
+                    .map(|t| self.resolve_type(t, *line))
+                    .collect::<Result<Vec<_>, _>>()?,
+                fields: fields
+                    .iter()
+                    .map(|(f, q)| Ok((f.clone(), self.resolve_pattern(q, *line)?)))
+                    .collect::<Result<Vec<_>, String>>()?,
+                line: *line,
+            },
             Pattern::Variant {
                 enum_name,
                 variant,
@@ -1227,7 +1313,10 @@ impl<'a> Resolver<'a> {
                     None => None,
                 },
                 variant: variant.clone(),
-                fields: fields.clone(),
+                fields: fields
+                    .iter()
+                    .map(|q| self.resolve_pattern(q, *line))
+                    .collect::<Result<Vec<_>, _>>()?,
                 line: *line,
             },
             Pattern::Or { alternatives, line } => Pattern::Or {
@@ -1442,7 +1531,7 @@ impl<'a> Resolver<'a> {
                 for arm in arms {
                     let pattern = self.resolve_pattern(&arm.pattern, *line)?;
                     let mut scope = HashSet::new();
-                    payload_binding_names(&pattern, &mut scope);
+                    pattern_binding_names(&pattern, &mut scope);
                     self.scopes.push(scope);
                     let guard = match &arm.guard {
                         Some((g, gl)) => Some((self.resolve_expr(g)?, *gl)),
@@ -1657,6 +1746,7 @@ impl<'a> Resolver<'a> {
                     .map(|p| {
                         Ok(Param {
                             name: p.name.clone(),
+                            pattern: None,
                             ty: match &p.ty {
                                 Some(t) => Some(self.resolve_type(t, *line)?),
                                 None => None,
@@ -1922,8 +2012,27 @@ fn shift_binding_pattern_lines(_p: &mut BindingPattern, _base: usize) {}
 
 fn shift_pattern_lines(p: &mut Pattern, base: usize) {
     match p {
-        Pattern::Wildcard { line } => shift_line(line, base),
-        Pattern::Variant { line, .. } => shift_line(line, base),
+        Pattern::Wildcard { line }
+        | Pattern::Binding { line, .. }
+        | Pattern::Literal { line, .. } => shift_line(line, base),
+        Pattern::Tuple { elems, line } => {
+            shift_line(line, base);
+            for e in elems {
+                shift_pattern_lines(e, base);
+            }
+        }
+        Pattern::Struct { fields, line, .. } => {
+            shift_line(line, base);
+            for (_, f) in fields {
+                shift_pattern_lines(f, base);
+            }
+        }
+        Pattern::Variant { fields, line, .. } => {
+            shift_line(line, base);
+            for f in fields {
+                shift_pattern_lines(f, base);
+            }
+        }
         Pattern::Or { alternatives, line } => {
             shift_line(line, base);
             for a in alternatives {

@@ -12,13 +12,14 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::builtins;
-use crate::match_check::{check_match, FieldKind, VariantShape};
+use crate::match_check::{check_match, pattern_bindings, MatchTypes, ScalarKind, TypeKind};
 
 mod analyze;
 mod call;
 mod decl;
 mod exec;
 mod match_validate;
+mod pattern;
 mod state;
 mod traits;
 mod values;

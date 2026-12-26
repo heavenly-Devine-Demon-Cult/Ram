@@ -1659,16 +1659,16 @@ impl<'a> Interp<'a> {
             return err(format!("{}: maximum recursion depth exceeded", line));
         }
         let mut scope = Scope::new();
-        for (p, a) in f.params.iter().zip(args) {
+        for (pi, (p, a)) in f.params.iter().zip(args).enumerate() {
             let ty = match &p.ty {
                 Some(t) => {
                     let at = a.type_of();
                     if at != *t {
                         return err(format!(
-                            "{}: argument of type {} passed to parameter `{}` of function `{}`, which expects {}",
+                            "{}: argument of type {} passed to {} of function `{}`, which expects {}",
                             line,
                             type_name(&at),
-                            p.name,
+                            param_label(p, pi),
                             name,
                             type_name(t)
                         ));
@@ -1677,14 +1677,32 @@ impl<'a> Interp<'a> {
                 }
                 None => a.type_of(),
             };
-            scope.insert(
-                p.name.clone(),
-                Binding {
-                    value: a,
-                    mutable: false,
-                    ty,
-                },
-            );
+            match &p.pattern {
+                Some(pat) => {
+                    let mut binds = Vec::new();
+                    self.collect_pattern_bindings(pat, &a, &ty, &mut binds, line)?;
+                    for (bname, bval, bty) in binds {
+                        scope.insert(
+                            bname,
+                            Binding {
+                                value: bval,
+                                mutable: false,
+                                ty: bty,
+                            },
+                        );
+                    }
+                }
+                None => {
+                    scope.insert(
+                        p.name.clone(),
+                        Binding {
+                            value: a,
+                            mutable: false,
+                            ty,
+                        },
+                    );
+                }
+            }
         }
         let expected_ret = f.ret.clone().unwrap_or(Type::Unit);
         let pushed_caps = !captures.is_empty();

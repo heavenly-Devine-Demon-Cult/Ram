@@ -56,33 +56,46 @@ pub struct EnumDef {
     pub line: usize,
 }
 
-/// One payload field in a variant pattern.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PayloadPattern {
-    /// `_` ignores the payload value.
-    Wildcard,
-    /// A binding name such as `n`.
-    Binding(String),
-    /// Literal payload patterns such as `0`, `"ok"`, `true` or `-1.5`.
+/// A scalar literal in a pattern.
+#[derive(Debug, Clone)]
+pub enum LiteralPattern {
     Int(i64),
     Float(f64),
     Bool(bool),
     Str(String),
 }
 
-/// A pattern in a `match` / `milana` arm.
+/// A pattern in a `match` / `milana` arm. Patterns nest arbitrarily: enum
+/// payloads, tuple elements and struct fields can themselves be literal,
+/// binding, wildcard, tuple, struct, enum or or-patterns.
 #[derive(Debug, Clone)]
 pub enum Pattern {
-    /// `_` matches any enum value and binds nothing.
+    /// `_` matches any value and binds nothing.
     Wildcard { line: usize },
-    /// `Variant`, `Variant(a, 0)`, `Enum.Variant` or `Enum.Variant(a, "ok")`.
+    /// A named binding inside a nested pattern. At the top level a bare name
+    /// stays a legacy enum pattern and is reinterpreted as a binding when the
+    /// scrutinee is not an enum.
+    Binding { name: String, line: usize },
+    /// Scalar literal: `0`, `-1.5`, `"ok"`, `true` or `false`.
+    Literal { value: LiteralPattern, line: usize },
+    /// Tuple pattern: `(a, Some(x), _)`.
+    Tuple { elems: Vec<Pattern>, line: usize },
+    /// Struct pattern: `Point { x, y: py }` or `Box<Int> { value }`.
+    Struct {
+        name: String,
+        type_args: Vec<Type>,
+        fields: Vec<(String, Pattern)>,
+        line: usize,
+    },
+    /// Variant pattern: `Variant`, `Variant(a, 0)`, `Enum.Variant` or
+    /// `Enum.Variant(Point { x, y })`.
     Variant {
         enum_name: Option<String>,
         variant: String,
-        fields: Vec<PayloadPattern>,
+        fields: Vec<Pattern>,
         line: usize,
     },
-    /// Alternatives separated by `|`: `A.x | A.y`.
+    /// Alternatives separated by `|`: `A.x | A.y`, `Some(1 | 2)`.
     Or {
         alternatives: Vec<Pattern>,
         line: usize,
@@ -99,8 +112,21 @@ pub struct MatchArm {
 
 #[derive(Debug, Clone)]
 pub struct Param {
+    /// Simple binding name when `pattern` is `None`; empty for a destructured
+    /// parameter (diagnostics use `param_label`).
     pub name: String,
+    /// Optional irrefutable destructuring pattern for a function parameter.
+    pub pattern: Option<BindingPattern>,
     pub ty: Option<Type>,
+}
+
+/// Human-readable label for a function parameter, used in diagnostics.
+pub fn param_label(p: &Param, index: usize) -> String {
+    if p.pattern.is_none() {
+        format!("`{}`", p.name)
+    } else {
+        format!("parameter {}", index + 1)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -850,6 +876,7 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
                 .iter()
                 .map(|p| Param {
                     name: p.name.clone(),
+                    pattern: p.pattern.as_ref().map(|q| subst_binding_pattern(q, map)),
                     ty: p.ty.as_ref().map(|t| subst_type(t, map)),
                 })
                 .collect(),
@@ -1026,6 +1053,7 @@ pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
             .iter()
             .map(|p| Param {
                 name: p.name.clone(),
+                pattern: p.pattern.as_ref().map(|q| subst_binding_pattern(q, map)),
                 ty: p.ty.as_ref().map(|t| subst_type(t, map)),
             })
             .collect(),

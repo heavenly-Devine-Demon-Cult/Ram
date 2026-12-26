@@ -161,7 +161,14 @@ pub(crate) fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
         }
     }
     check_struct_cycles(&structs, &enums, &generic_structs, &generic_enums)?;
-    validate_matches(prog, &fns, &structs, &enums, &generic_enums)?;
+    validate_matches(
+        prog,
+        &fns,
+        &structs,
+        &enums,
+        &generic_structs,
+        &generic_enums,
+    )?;
     let (traits, impls) = validate_traits(prog, &fns)?;
     Ok(Analysis {
         fns,

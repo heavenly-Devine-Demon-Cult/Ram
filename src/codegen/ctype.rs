@@ -69,16 +69,6 @@ pub(crate) fn enum_arr_print_fn(name: &str) -> String {
     format!("ram_print_arr_e_{}", mangle(name))
 }
 
-pub(crate) fn ctype_field_kind(t: CType) -> FieldKind {
-    match t {
-        CType::Int => FieldKind::Int,
-        CType::Float => FieldKind::Float,
-        CType::Bool => FieldKind::Bool,
-        CType::Str => FieldKind::Str,
-        _ => FieldKind::NonScalar,
-    }
-}
-
 pub(crate) fn c_int_lit(n: i64) -> String {
     if n == i64::MIN {
         "((int64_t)(-9223372036854775807LL - 1))".to_string()
@@ -98,26 +88,6 @@ pub(crate) fn c_float_lit(f: f64) -> String {
         }
     } else {
         format!("({:?})", f)
-    }
-}
-
-pub(crate) fn payload_literal_cond(ft: CType, fp: &PayloadPattern, slot: &str) -> Option<String> {
-    match fp {
-        PayloadPattern::Int(n) => Some(format!("({} == {})", decode_u64(ft, slot), c_int_lit(*n))),
-        PayloadPattern::Float(f) => {
-            Some(format!("({} == {})", decode_u64(ft, slot), c_float_lit(*f)))
-        }
-        PayloadPattern::Bool(b) => Some(format!(
-            "({} == {})",
-            decode_u64(ft, slot),
-            if *b { "true" } else { "false" }
-        )),
-        PayloadPattern::Str(st) => Some(format!(
-            "(strcmp({}, {}) == 0)",
-            decode_u64(ft, slot),
-            c_escape(st)
-        )),
-        PayloadPattern::Wildcard | PayloadPattern::Binding(_) => None,
     }
 }
 

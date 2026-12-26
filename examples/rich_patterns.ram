@@ -1,0 +1,52 @@
+// Nested patterns, or-pattern bindings, tuple/struct matching and parameter destructuring.
+varga Vastu {
+    shun
+    sankhya(purnanka)
+    yugma(purnanka, purnanka)
+    shabda(vakya)
+}
+
+rachana Bindu {
+    x: purnanka,
+    y: purnanka,
+}
+
+rachana Peti<T> {
+    mulya: T,
+}
+
+kriya varnana(v: Vastu) -> vakya {
+    phala milana v {
+        yugma(0, 0) => "shunya-yugma"
+        yugma(0, n) | yugma(n, 0) => "aksha:" + to_str(n)
+        yugma(a, b) yadi a == b => "samana:" + to_str(a)
+        yugma(a, b) => "yugma:" + to_str(a + b)
+        sankhya(1 | 2 | 3) => "laghu"
+        sankhya(n) => "sankhya:" + to_str(n)
+        shabda("ok" | "yes") => "svikara"
+        shabda(s) => "shabda:" + s
+        shun => "rikta"
+    }
+}
+
+kriya bindu_ganana(p: Bindu) -> purnanka {
+    phala milana p {
+        Bindu { x: 0, y } => y
+        Bindu { x, y: 0 } => x
+        Bindu { x, y } yadi x == y => x * 10
+        Bindu { x, y } => x + y
+    }
+}
+
+kriya yugma_yoga((a, b): (purnanka, purnanka)) -> purnanka {
+    phala a + b
+}
+
+kriya peti_mulya(Peti { mulya }: Peti<purnanka>) -> purnanka {
+    phala mulya
+}
+
+likh_pankti(varnana(Vastu.yugma(0, 0)), " ", varnana(Vastu.yugma(0, 4)), " ", varnana(Vastu.yugma(3, 3)), " ", varnana(Vastu.yugma(2, 5)))
+likh_pankti(varnana(Vastu.sankhya(2)), " ", varnana(Vastu.sankhya(9)), " ", varnana(Vastu.shabda("yes")), " ", varnana(Vastu.shabda("ram")), " ", varnana(Vastu.shun))
+likh_pankti(bindu_ganana(Bindu { x: 0, y: 7 }), " ", bindu_ganana(Bindu { x: 7, y: 0 }), " ", bindu_ganana(Bindu { x: 4, y: 4 }), " ", bindu_ganana(Bindu { x: 2, y: 5 }))
+likh_pankti(yugma_yoga((3, 4)), " ", peti_mulya(Peti<purnanka> { mulya: 12 }))

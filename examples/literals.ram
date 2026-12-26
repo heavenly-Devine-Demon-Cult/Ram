@@ -17,7 +17,6 @@ kriya varnana(v: vastu) -> vakya {
         shabda(_) => "word"
         tarka_phala(satya) => "true"
         tarka_phala(asatya) => "false"
-        tarka_phala(_) => "bool"
         yugma(0, "zero") => "pair-zero"
         yugma(_, _) => "pair"
         shun => "zero-unit"

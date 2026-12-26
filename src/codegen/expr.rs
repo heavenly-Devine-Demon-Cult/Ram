@@ -508,244 +508,60 @@ impl Cg {
                 line: line_no,
             } => {
                 let (sc, st) = self.emit_expr(scrutinee)?;
-                let ename = match st {
-                    CType::Enum(n) => n.to_string(),
-                    other => {
-                        return Err(format!(
-                            "{}: `match`/`milana` expects an enum value, found {}",
-                            line_no,
-                            other.name()
-                        ))
-                    }
-                };
-                let info = self
-                    .enums
-                    .get(&ename)
-                    .cloned()
-                    .ok_or_else(|| format!("{}: unknown enum `{}`", line_no, ename))?;
-                let shapes: Vec<VariantShape<'_>> = info
-                    .variants
-                    .iter()
-                    .map(|v| VariantShape {
-                        name: &v.name,
-                        fields: v.fields.iter().map(|t| ctype_field_kind(*t)).collect(),
-                    })
-                    .collect();
-                check_match(enum_base_name(&ename), &shapes, arms, *line_no)?;
+                {
+                    let view = self.match_view();
+                    check_match(&view, &st, arms, *line_no)?;
+                }
                 let mtmp = self.fresh("m");
                 let mut compiled: Vec<(String, String, String, String, CType)> = Vec::new();
                 let mut result_ty: Option<CType> = None;
                 for arm in arms {
                     self.scopes.push(HashMap::new());
-                    let pat_line = pattern_line(&arm.pattern);
-                    let (cond, binds_res): (String, Result<String, String>) = match &arm.pattern {
-                        Pattern::Wildcard { .. } => ("1".to_string(), Ok(String::new())),
-                        Pattern::Variant {
-                            enum_name,
-                            variant,
-                            fields,
-                            ..
-                        } => {
-                            if let Some(q) = enum_name {
-                                let base = enum_base_name(&ename);
-                                if q != &ename && q != base {
-                                    self.scopes.pop();
-                                    return Err(format!(
-                                        "{}: pattern enum `{}` does not match value of enum `{}`",
-                                        pat_line, q, ename
-                                    ));
-                                }
-                            }
-                            let found = info
-                                .variants
-                                .iter()
-                                .enumerate()
-                                .find(|(_, v)| &v.name == variant);
-                            let (tag, vinfo) = match found {
-                                Some(x) => x,
-                                None => {
-                                    self.scopes.pop();
-                                    return Err(format!(
-                                        "{}: enum `{}` has no variant `{}`",
-                                        pat_line, ename, variant
-                                    ));
-                                }
-                            };
-                            if fields.len() != vinfo.fields.len() {
-                                self.scopes.pop();
+                    let bindings_res = {
+                        let view = self.match_view();
+                        pattern_bindings(&view, &st, &arm.pattern)
+                    };
+                    let arm_res: Result<(String, String, String, String, CType), String> = (|| {
+                        let bindings = bindings_res?;
+                        let pat_line = pattern_line(&arm.pattern);
+                        let mut decls = String::new();
+                        for (name, bty) in bindings {
+                            if bty == CType::Unit {
                                 return Err(format!(
-                                    "{}: pattern `{}.{}` expects {} binding(s), got {}",
-                                    pat_line,
-                                    ename,
-                                    variant,
-                                    vinfo.fields.len(),
-                                    fields.len()
+                                    "{}: cannot bind `{}` to a Unit value",
+                                    pat_line, name
                                 ));
                             }
-                            let mut seen: Vec<&str> = Vec::new();
-                            for b in fields.iter().filter_map(|p| match p {
-                                PayloadPattern::Binding(name) => Some(name.as_str()),
-                                _ => None,
-                            }) {
-                                if seen.contains(&b) {
-                                    self.scopes.pop();
-                                    return Err(format!(
-                                        "{}: duplicate binding `{}` in pattern",
-                                        pat_line, b
-                                    ));
-                                }
-                                seen.push(b);
-                            }
-                            let mut cond = format!("({}.tag == {})", mtmp, tag);
-                            let mut decls = String::new();
-                            let mut res: Result<(), String> = Ok(());
-                            for (i, fp) in fields.iter().enumerate() {
-                                let ft = vinfo.fields[i];
-                                let slot = format!("{}.p{}", mtmp, i);
-                                match fp {
-                                    PayloadPattern::Wildcard => {}
-                                    PayloadPattern::Binding(name) => {
-                                        if let Err(e) =
-                                            self.declare_var(name, Var::local(ft, false), pat_line)
-                                        {
-                                            res = Err(e);
-                                            break;
-                                        }
-                                        decls.push_str(&format!(
-                                            "{} {} = {}; ",
-                                            ft.c_name(),
-                                            c_var(name),
-                                            decode_u64(ft, &slot)
-                                        ));
-                                    }
-                                    _ => {
-                                        if let Some(lc) = payload_literal_cond(ft, fp, &slot) {
-                                            cond.push_str(&format!(" && {}", lc));
-                                        }
-                                    }
-                                }
-                            }
-                            match res {
-                                Ok(()) => (cond, Ok(decls)),
-                                Err(e) => (String::new(), Err(e)),
-                            }
+                            self.declare_var(&name, Var::local(bty, false), pat_line)?;
+                            decls.push_str(&format!(
+                                "{} {} = {}; ",
+                                bty.c_name(),
+                                c_var(&name),
+                                bty.default_value()
+                            ));
                         }
-                        Pattern::Or { alternatives, .. } => {
-                            let mut conds = Vec::new();
-                            let mut res: Result<(), String> = Ok(());
-                            for alt in alternatives {
-                                match alt {
-                                    Pattern::Variant {
-                                        variant,
-                                        fields,
-                                        line,
-                                        ..
-                                    } => {
-                                        match info
-                                            .variants
-                                            .iter()
-                                            .enumerate()
-                                            .find(|(_, v)| &v.name == variant)
-                                        {
-                                            Some((tag, vinfo)) => {
-                                                if fields.len() != vinfo.fields.len() {
-                                                    res = Err(format!(
-                                                        "{}: pattern `{}.{}` expects {} binding(s), got {}",
-                                                        line,
-                                                        ename,
-                                                        variant,
-                                                        vinfo.fields.len(),
-                                                        fields.len()
-                                                    ));
-                                                    break;
-                                                }
-                                                let mut c = format!("({}.tag == {})", mtmp, tag);
-                                                let mut bad = false;
-                                                for (i, fp) in fields.iter().enumerate() {
-                                                    match fp {
-                                                        PayloadPattern::Binding(_) => {
-                                                            res = Err(format!(
-                                                                "{}: or-pattern alternatives cannot bind names yet; use `_` for payload fields",
-                                                                line
-                                                            ));
-                                                            bad = true;
-                                                            break;
-                                                        }
-                                                        _ => {
-                                                            if let Some(lc) = payload_literal_cond(
-                                                                vinfo.fields[i],
-                                                                fp,
-                                                                &format!("{}.p{}", mtmp, i),
-                                                            ) {
-                                                                c.push_str(" && ");
-                                                                c.push_str(&lc);
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                if bad {
-                                                    break;
-                                                }
-                                                conds.push(format!("({})", c));
-                                            }
-                                            None => {
-                                                res = Err(format!(
-                                                    "{}: enum `{}` has no variant `{}`",
-                                                    line, ename, variant
-                                                ));
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    _ => {
-                                        res = Err(format!(
-                                            "{}: invalid or-pattern alternative",
-                                            pattern_line(alt)
-                                        ));
-                                        break;
-                                    }
-                                }
-                            }
-                            match res {
-                                Ok(()) => (conds.join(" || "), Ok(String::new())),
-                                Err(e) => (String::new(), Err(e)),
-                            }
-                        }
-                    };
-                    let binds = match binds_res {
-                        Ok(b) => b,
-                        Err(e) => {
-                            self.scopes.pop();
-                            return Err(e);
-                        }
-                    };
-                    let guard_res: Result<String, String> = match &arm.guard {
-                        None => Ok("1".to_string()),
-                        Some((gexpr, gline)) => match self.emit_expr(gexpr) {
-                            Ok((gc, gt)) => {
+                        let cond = self.emit_pattern_condition(&arm.pattern, &mtmp, st)?;
+                        let guard = match &arm.guard {
+                            None => "1".to_string(),
+                            Some((gexpr, gline)) => {
+                                let (gc, gt) = self.emit_expr(gexpr)?;
                                 if gt == CType::Bool {
-                                    Ok(gc)
+                                    gc
                                 } else {
-                                    Err(format!(
+                                    return Err(format!(
                                         "{}: `match` guard must be Bool, found {}",
                                         gline,
                                         gt.name()
-                                    ))
+                                    ));
                                 }
                             }
-                            Err(e) => Err(e),
-                        },
-                    };
-                    let guard = match guard_res {
-                        Ok(g) => g,
-                        Err(e) => {
-                            self.scopes.pop();
-                            return Err(e);
-                        }
-                    };
-                    let body_res = self.emit_expr_expected(&arm.body, expected);
+                        };
+                        let (bc, bt) = self.emit_expr_expected(&arm.body, expected)?;
+                        Ok((decls, cond, guard, bc, bt))
+                    })(
+                    );
                     self.scopes.pop();
-                    let (bc, bt) = body_res?;
+                    let (decls, cond, guard, bc, bt) = arm_res?;
                     match result_ty {
                         None => result_ty = Some(bt),
                         Some(rt) => {
@@ -758,12 +574,16 @@ impl Cg {
                             }
                         }
                     }
-                    compiled.push((cond, binds, guard, bc, bt));
+                    compiled.push((decls, cond, guard, bc, bt));
                 }
                 let rt = result_ty.unwrap_or(CType::Unit);
                 let done = self.fresh("done");
                 let res = self.fresh("res");
-                let mut s = format!("({{ {} {} = {}; ", st.c_name(), mtmp, sc);
+                let mut s = if st == CType::Unit {
+                    format!("({{ {}; ", sc)
+                } else {
+                    format!("({{ {} {} = {}; ", st.c_name(), mtmp, sc)
+                };
                 if rt == CType::Unit {
                     s.push_str(&format!("int {} = 0; ", done));
                 } else {
@@ -775,16 +595,16 @@ impl Cg {
                         done
                     ));
                 }
-                for (cond, binds, guard, body, _) in &compiled {
+                for (decls, cond, guard, body, _) in &compiled {
                     if rt == CType::Unit {
                         s.push_str(&format!(
-                            "if (!{} && ({})) {{ {} if ({}) {{ {} = 1; (void)({}); }} }} ",
-                            done, cond, binds, guard, done, body
+                            "if (!{}) {{ {} if ({}) {{ if ({}) {{ {} = 1; (void)({}); }} }} }} ",
+                            done, decls, cond, guard, done, body
                         ));
                     } else {
                         s.push_str(&format!(
-                            "if (!{} && ({})) {{ {} if ({}) {{ {} = 1; {} = {}; }} }} ",
-                            done, cond, binds, guard, done, res, body
+                            "if (!{}) {{ {} if ({}) {{ if ({}) {{ {} = 1; {} = {}; }} }} }} ",
+                            done, decls, cond, guard, done, res, body
                         ));
                     }
                 }

@@ -605,12 +605,12 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
                     ));
                 }
                 if !f.type_params.is_empty() {
-                    for p in &f.params {
+                    for (pi, p) in f.params.iter().enumerate() {
                         if p.ty.is_none() {
                             return Err(format!(
-                                "{}: parameter `{}` of generic function `{}` needs a type annotation",
+                                "{}: {} of generic function `{}` needs a type annotation",
                                 f.line,
-                                p.name,
+                                param_label(p, pi),
                                 strip_module_prefixes(&f.name)
                             ));
                         }
@@ -619,7 +619,7 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
                     continue;
                 }
                 let mut params = Vec::new();
-                for p in &f.params {
+                for (pi, p) in f.params.iter().enumerate() {
                     let ty = match &p.ty {
                         Some(t) => {
                             let resolved = ctx.resolve(t)?;
@@ -627,12 +627,14 @@ pub fn generate(prog: &[Stmt]) -> Result<String, String> {
                         }
                         None => {
                             return Err(format!(
-                                "{}: parameter `{}` of function `{}` needs a type annotation in compiled mode (e.g. `{}: Int` or `{}: purnanka`)",
-                                f.line, p.name, f.name, p.name, p.name
+                                "{}: {} of function `{}` needs a type annotation in compiled mode (e.g. `x: Int` or `x: purnanka`)",
+                                f.line,
+                                param_label(p, pi),
+                                f.name
                             ))
                         }
                     };
-                    params.push((p.name.clone(), ty));
+                    params.push((cg_param_name(p, pi), ty));
                 }
                 let ret = match &f.ret {
                     Some(t) => {

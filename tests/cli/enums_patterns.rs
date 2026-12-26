@@ -320,9 +320,9 @@ fn enum_construction_and_pattern_errors_are_rejected_in_both_modes() {
             "value for `A.x` field 1 expects Int, found Str",
         ),
         (
-            "match_non_enum",
-            "likh_pankti(milana 1 { _ => 2 })\n",
-            "`match`/`milana` expects an enum value, found Int",
+            "match_enum_pattern_on_int",
+            "likh_pankti(milana 1 { Some(x) => x, _ => 2 })\n",
+            "enum pattern `Some` cannot match value of type Int",
         ),
         (
             "pattern_variant",
@@ -517,7 +517,7 @@ fn match_guard_and_or_pattern_errors_are_rejected_in_both_modes() {
         (
             "or_bindings",
             "varga A { x(purnanka), y(purnanka) }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(n) | y(m) => 1 })\n",
-            "or-pattern alternatives cannot bind names yet; use `_` for payload fields",
+            "or-pattern alternatives must bind the same names with the same types",
         ),
         (
             "or_duplicate",
@@ -571,7 +571,6 @@ kriya describe(t: token) -> vakya {
         dec(_) => "float"
         flag(satya) => "true"
         flag(asatya) => "false"
-        flag(_) => "bool"
         word("ok") | word("yes") => "agree"
         word(_) => "word"
         pair(0, "zero") => "pair-zero"
@@ -625,7 +624,7 @@ likh_pankti(shape.vritta(-0.0) == shape.vritta(0.0), " ", shape.vritta(1.0) != s
 
 #[test]
 fn literal_pattern_and_enum_equality_errors_are_rejected_in_both_modes() {
-    let cases: [(&str, &str, &str); 9] = [
+    let cases: [(&str, &str, &str); 8] = [
         (
             "literal_type_mismatch",
             "varga A { x(purnanka) }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(\"s\") => 1, _ => 2 })\n",
@@ -635,11 +634,6 @@ fn literal_pattern_and_enum_equality_errors_are_rejected_in_both_modes() {
             "literal_not_exhaustive",
             "varga A { x(purnanka), y }\ndhruva a = A.x(1)\nlikh_pankti(milana a { x(0) => 1, y => 2 })\n",
             "non-exhaustive `match`: missing `A.x` (literal patterns do not count toward coverage; add a binding or `_` arm)",
-        ),
-        (
-            "bool_literals_not_exhaustive",
-            "varga A { flag(tarka) }\ndhruva a = A.flag(satya)\nlikh_pankti(milana a { flag(satya) => 1, flag(asatya) => 2 })\n",
-            "non-exhaustive `match`: missing `A.flag` (literal patterns do not count toward coverage; add a binding or `_` arm)",
         ),
         (
             "unreachable_literal_after_binding",

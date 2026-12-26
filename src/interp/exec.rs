@@ -728,41 +728,13 @@ impl<'a> Interp<'a> {
                 line,
             } => {
                 let sv = self.eval(scrutinee)?;
-                let ev = match sv {
-                    Value::Enum(e) => e,
-                    other => {
-                        return err(format!(
-                            "{}: `match`/`milana` expects an enum value, found {}",
-                            line,
-                            other.ty_name()
-                        ))
-                    }
-                };
-                let ed: Rc<EnumDef> = match self.enum_for(&ev.name, &ev.type_args) {
-                    Some(e) => e,
-                    None => {
-                        return err(format!(
-                            "{}: unknown enum `{}` (or invalid type arguments)",
-                            line,
-                            display_source_name(&ev.name)
-                        ))
-                    }
-                };
-                // Validate every arm and require exhaustive coverage before running.
-                let shapes: Vec<VariantShape<'_>> = ed
-                    .variants
-                    .iter()
-                    .map(|v| VariantShape {
-                        name: &v.name,
-                        fields: v.fields.iter().map(enum_field_kind).collect(),
-                    })
-                    .collect();
-                if let Err(e) = check_match(enum_base_name(&ev.name), &shapes, arms, *line) {
+                let ty = sv.type_of();
+                if let Err(e) = check_match(self, &ty, arms, *line) {
                     return err(e);
                 }
                 for arm in arms {
                     let mut bound: Vec<(String, Value, Type)> = Vec::new();
-                    let matched = match_enum_pattern(&arm.pattern, &ev, &ed, &mut bound);
+                    let matched = self.match_value_pattern(&arm.pattern, &sv, &ty, &mut bound);
                     if matched {
                         let mut scope = Scope::new();
                         for (name, val, ty) in bound {
@@ -1363,6 +1335,7 @@ impl<'a> Interp<'a> {
                     }
                     ps.push(Param {
                         name: p.name.clone(),
+                        pattern: None,
                         ty: Some(ty),
                     });
                 }

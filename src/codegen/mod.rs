@@ -6,13 +6,14 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::builtins;
-use crate::match_check::{check_match, pattern_line, FieldKind, VariantShape};
+use crate::match_check::{check_match, pattern_bindings, pattern_line};
 
 mod calls;
 mod ctype;
 mod expr;
 mod functions;
 mod lower;
+mod pattern;
 mod program;
 mod runtime;
 mod stmt;
@@ -20,6 +21,7 @@ mod traits;
 
 pub(crate) use ctype::*;
 pub(crate) use lower::*;
+pub(crate) use pattern::*;
 pub(crate) use runtime::*;
 
 pub use lower::generate;

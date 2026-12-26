@@ -218,20 +218,21 @@ impl<'a> Interp<'a> {
             ));
         }
         let mut params = Vec::with_capacity(f.params.len());
-        for p in &f.params {
+        for (pi, p) in f.params.iter().enumerate() {
             let ty = match &p.ty {
                 Some(t) => t.clone(),
                 None => {
                     return err(format!(
-                        "{}: function `{}` parameter `{}` needs a type annotation to be used as a function value",
-                        line,
-                        display_source_name(&f.name),
-                        p.name
-                    ))
+                    "{}: function `{}` {} needs a type annotation to be used as a function value",
+                    line,
+                    display_source_name(&f.name),
+                    param_label(p, pi)
+                ))
                 }
             };
             params.push(Param {
                 name: p.name.clone(),
+                pattern: p.pattern.clone(),
                 ty: Some(ty),
             });
         }

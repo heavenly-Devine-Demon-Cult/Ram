@@ -1,0 +1,52 @@
+// Nested patterns, or-pattern bindings, tuple/struct matching and parameter destructuring.
+enum Thing {
+    Nothing
+    Number(Int)
+    Pair(Int, Int)
+    Text(Str)
+}
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+struct Box<T> {
+    value: T,
+}
+
+fn describe(t: Thing) -> Str {
+    return match t {
+        Pair(0, 0) => "zero-pair"
+        Pair(0, n) | Pair(n, 0) => "axis:" + to_str(n)
+        Pair(a, b) if a == b => "same:" + to_str(a)
+        Pair(a, b) => "pair:" + to_str(a + b)
+        Number(1 | 2 | 3) => "small"
+        Number(n) => "number:" + to_str(n)
+        Text("ok" | "yes") => "agree"
+        Text(s) => "word:" + s
+        Nothing => "empty"
+    }
+}
+
+fn point_value(p: Point) -> Int {
+    return match p {
+        Point { x: 0, y } => y
+        Point { x, y: 0 } => x
+        Point { x, y } if x == y => x * 10
+        Point { x, y } => x + y
+    }
+}
+
+fn pair_sum((a, b): (Int, Int)) -> Int {
+    return a + b
+}
+
+fn box_value(Box { value }: Box<Int>) -> Int {
+    return value
+}
+
+println(describe(Thing.Pair(0, 0)), " ", describe(Thing.Pair(0, 4)), " ", describe(Thing.Pair(3, 3)), " ", describe(Thing.Pair(2, 5)))
+println(describe(Thing.Number(2)), " ", describe(Thing.Number(9)), " ", describe(Thing.Text("yes")), " ", describe(Thing.Text("ram")), " ", describe(Thing.Nothing))
+println(point_value(Point { x: 0, y: 7 }), " ", point_value(Point { x: 7, y: 0 }), " ", point_value(Point { x: 4, y: 4 }), " ", point_value(Point { x: 2, y: 5 }))
+println(pair_sum((3, 4)), " ", box_value(Box<Int> { value: 12 }))

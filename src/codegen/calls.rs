@@ -203,12 +203,12 @@ impl Cg {
             let preferred = prefer_bound_method_calls(&f, &self.traits);
             let concrete = subst_fn_def(&preferred, &map);
             let mut params = Vec::new();
-            for p in &concrete.params {
+            for (pi, p) in concrete.params.iter().enumerate() {
                 let t = match &p.ty {
                     Some(t) => self.ctype_of(t)?,
                     None => unreachable!(),
                 };
-                params.push((p.name.clone(), t));
+                params.push((cg_param_name(p, pi), t));
             }
             let ret = match &concrete.ret {
                 Some(t) => self.ctype_of(t)?,

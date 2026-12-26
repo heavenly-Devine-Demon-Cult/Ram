@@ -33,8 +33,11 @@ impl Cg {
             ),
         );
         self.scopes.push(HashMap::new());
-        for (n, t) in &info.params {
+        for (pi, (n, t)) in info.params.iter().enumerate() {
             self.declare_var(n, Var::local(*t, false), f.line)?;
+            if let Some(pat) = f.params.get(pi).and_then(|p| p.pattern.as_ref()) {
+                self.emit_bind_pattern(pat, c_var(n), *t, false, f.line, buf, 1)?;
+            }
         }
         let saved_ret = self.fn_ret;
         let saved_loop = std::mem::take(&mut self.loop_stack);

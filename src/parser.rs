@@ -501,6 +501,30 @@ impl Parser {
         }
     }
 
+    /// Parse one function parameter. Simple parameters are `name: Type`;
+    /// destructuring parameters start with a binding pattern such as
+    /// `Point { x, y }: Point` or `(a, b): (Int, Int)`.
+    fn parse_param(&mut self) -> Result<Param, String> {
+        let pat = self.parse_binding_pattern()?;
+        let ty = if self.eat(&Tok::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        Ok(match pat {
+            BindingPattern::Name(name) => Param {
+                name,
+                pattern: None,
+                ty,
+            },
+            other => Param {
+                name: String::new(),
+                pattern: Some(other),
+                ty,
+            },
+        })
+    }
+
     fn parse_fn_def(&mut self, line: usize, is_pub: bool) -> Result<FnDef, String> {
         let name = self.expect_ident("function name")?;
         let (type_params, bounds) = self.parse_bounded_type_params()?;
@@ -513,14 +537,11 @@ impl Parser {
             let mut params = Vec::new();
             if !self.is(&Tok::RParen) {
                 loop {
-                    let pname = self.expect_ident("parameter name")?;
-                    let ty = if self.eat(&Tok::Colon) {
-                        Some(self.parse_type()?)
-                    } else {
-                        None
-                    };
-                    params.push(Param { name: pname, ty });
+                    params.push(self.parse_param()?);
                     if self.eat(&Tok::Comma) {
+                        if self.is(&Tok::RParen) {
+                            break;
+                        }
                         continue;
                     }
                     break;
@@ -636,7 +657,11 @@ impl Parser {
                         } else {
                             None
                         };
-                        params.push(Param { name: pname, ty });
+                        params.push(Param {
+                            name: pname,
+                            pattern: None,
+                            ty,
+                        });
                         if self.eat(&Tok::Comma) {
                             continue;
                         }
@@ -1400,6 +1425,16 @@ impl Parser {
                     };
                 }
             } else if self.is(&Tok::LParen) {
+                // A `(` on a new line starts a new statement/match arm (often a
+                // tuple pattern), not a call on the previous expression.
+                let prev_line = if self.pos > 0 {
+                    self.toks[self.pos - 1].line
+                } else {
+                    0
+                };
+                if self.peek().line > prev_line {
+                    break;
+                }
                 // `Shape.Circle(2.0)` or `lib.make(2)`: keep the dotted path;
                 // the module resolver decides whether it is an enum constructor
                 // or a namespaced function call. Other callees (a lambda,
@@ -1852,7 +1887,11 @@ impl Parser {
                 } else {
                     None
                 };
-                params.push(Param { name: pname, ty });
+                params.push(Param {
+                    name: pname,
+                    pattern: None,
+                    ty,
+                });
                 if self.eat(&Tok::Comma) {
                     if self.is(&Tok::RParen) {
                         break;
@@ -1878,15 +1917,27 @@ impl Parser {
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, String> {
-        let first = self.parse_single_pattern()?;
+        self.parse_pattern_impl(false)
+    }
+
+    fn parse_nested_pattern(&mut self) -> Result<Pattern, String> {
+        self.parse_pattern_impl(true)
+    }
+
+    fn parse_pattern_impl(&mut self, nested: bool) -> Result<Pattern, String> {
+        let first = self.parse_single_pattern(nested)?;
         let line = match &first {
-            Pattern::Wildcard { line } => *line,
-            Pattern::Variant { line, .. } => *line,
-            Pattern::Or { line, .. } => *line,
+            Pattern::Wildcard { line }
+            | Pattern::Binding { line, .. }
+            | Pattern::Literal { line, .. }
+            | Pattern::Tuple { line, .. }
+            | Pattern::Struct { line, .. }
+            | Pattern::Variant { line, .. }
+            | Pattern::Or { line, .. } => *line,
         };
         let mut alternatives = vec![first];
         while self.eat(&Tok::Pipe) {
-            alternatives.push(self.parse_single_pattern()?);
+            alternatives.push(self.parse_single_pattern(nested)?);
         }
         if alternatives.len() == 1 {
             Ok(alternatives.pop().unwrap())
@@ -1895,8 +1946,64 @@ impl Parser {
         }
     }
 
-    fn parse_single_pattern(&mut self) -> Result<Pattern, String> {
+    fn parse_pattern_literal(&mut self, t: &Token) -> Result<Option<Pattern>, String> {
+        let lit = match &t.kind {
+            Tok::Int(n) => LiteralPattern::Int(*n),
+            Tok::Float(f) => LiteralPattern::Float(*f),
+            Tok::Str(st) => LiteralPattern::Str(st.clone()),
+            Tok::True => LiteralPattern::Bool(true),
+            Tok::False => LiteralPattern::Bool(false),
+            Tok::Minus => {
+                self.advance();
+                let nt = self.peek().clone();
+                let value = match nt.kind {
+                    Tok::Int(n) => LiteralPattern::Int(n.wrapping_neg()),
+                    Tok::Float(f) => LiteralPattern::Float(-f),
+                    _ => return self.err("expected a number after `-` in a pattern literal"),
+                };
+                self.advance();
+                return Ok(Some(Pattern::Literal {
+                    value,
+                    line: t.line,
+                }));
+            }
+            _ => return Ok(None),
+        };
+        self.advance();
+        Ok(Some(Pattern::Literal {
+            value: lit,
+            line: t.line,
+        }))
+    }
+
+    fn parse_single_pattern(&mut self, nested: bool) -> Result<Pattern, String> {
         let t = self.peek().clone();
+        if self.eat(&Tok::LParen) {
+            if self.is(&Tok::RParen) {
+                return self.err("empty tuple pattern `()` is not supported");
+            }
+            let first = self.parse_nested_pattern()?;
+            if !self.eat(&Tok::Comma) {
+                self.expect(&Tok::RParen, "`)`")?;
+                return Ok(first);
+            }
+            let mut elems = vec![first];
+            while !self.is(&Tok::RParen) {
+                elems.push(self.parse_nested_pattern()?);
+                if self.eat(&Tok::Comma) {
+                    continue;
+                }
+                break;
+            }
+            self.expect(&Tok::RParen, "`)`")?;
+            return Ok(Pattern::Tuple {
+                elems,
+                line: t.line,
+            });
+        }
+        if let Some(lit) = self.parse_pattern_literal(&t)? {
+            return Ok(lit);
+        }
         let name = match &t.kind {
             Tok::Ident(s) => {
                 let s = s.clone();
@@ -1904,33 +2011,98 @@ impl Parser {
                 s
             }
             _ => {
-                return self.err("expected a pattern (`_`, `Variant` or `Enum.Variant`)");
+                return self.err(
+                    "expected a pattern (`_`, a literal, tuple, struct, `Variant`, or `Enum.Variant`)",
+                );
             }
         };
         if name == "_" {
-            if self.is(&Tok::LParen) || self.is(&Tok::Dot) {
-                return self.err("`_` wildcard cannot have a variant path or bindings");
+            if self.is(&Tok::LParen) || self.is(&Tok::Dot) || self.is(&Tok::LBrace) {
+                return self.err("`_` wildcard cannot have a variant path, fields or bindings");
             }
             return Ok(Pattern::Wildcard { line: t.line });
         }
         let mut segments = vec![name.clone()];
         while self.eat(&Tok::Dot) {
-            segments.push(self.expect_ident("variant name")?);
+            segments.push(self.expect_ident("variant or type name")?);
         }
-        let (enum_name, variant) = if segments.len() == 1 {
-            (None, segments.pop().unwrap())
-        } else {
-            let variant = segments.pop().unwrap();
-            (Some(segments.join(".")), variant)
-        };
-        let mut fields = Vec::new();
+        let mut type_args = Vec::new();
+        if self.is(&Tok::Lt) {
+            self.advance();
+            if self.is(&Tok::Gt) {
+                return self.err("generic struct pattern needs at least one type argument");
+            }
+            loop {
+                type_args.push(self.parse_type()?);
+                if self.eat(&Tok::Comma) {
+                    if self.is(&Tok::Gt) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            self.expect(&Tok::Gt, "`>`")?;
+        }
+        if self.eat(&Tok::LBrace) {
+            let mut fields = Vec::new();
+            let mut seen: Vec<String> = Vec::new();
+            while !self.is(&Tok::RBrace) {
+                if self.at_eof() {
+                    return self.err("unexpected end of file: missing `}` in struct pattern");
+                }
+                let fname = self.expect_ident("field name in struct pattern")?;
+                if fname == "_" {
+                    return self.err("`_` cannot be used as a struct field name");
+                }
+                if seen.iter().any(|x| x == &fname) {
+                    return Err(format!(
+                        "{}:{}: duplicate field `{}` in struct pattern",
+                        t.line, t.col, fname
+                    ));
+                }
+                seen.push(fname.clone());
+                let pat = if self.eat(&Tok::Colon) {
+                    self.parse_nested_pattern()?
+                } else {
+                    Pattern::Binding {
+                        name: fname.clone(),
+                        line: t.line,
+                    }
+                };
+                fields.push((fname, pat));
+                if self.eat(&Tok::Comma) {
+                    continue;
+                }
+                if self.is(&Tok::RBrace) {
+                    break;
+                }
+                if self.at_line_end() {
+                    continue;
+                }
+                return self.err("expected `,`, a newline or `}` after struct pattern field");
+            }
+            self.expect(&Tok::RBrace, "`}`")?;
+            return Ok(Pattern::Struct {
+                name: segments.join("."),
+                type_args,
+                fields,
+                line: t.line,
+            });
+        }
+        if !type_args.is_empty() {
+            return self.err(
+                "generic pattern arguments are only valid on struct patterns `Name<...> { ... }`",
+            );
+        }
         if self.eat(&Tok::LParen) {
+            let mut fields = Vec::new();
             if !self.is(&Tok::RParen) {
                 loop {
-                    fields.push(self.parse_payload_pattern()?);
+                    fields.push(self.parse_nested_pattern()?);
                     if self.eat(&Tok::Comma) {
                         if self.is(&Tok::RParen) {
-                            break; // trailing comma allowed
+                            break;
                         }
                         continue;
                     }
@@ -1938,66 +2110,37 @@ impl Parser {
                 }
             }
             self.expect(&Tok::RParen, "`)`")?;
+            let variant = segments.pop().unwrap();
+            let enum_name = if segments.is_empty() {
+                None
+            } else {
+                Some(segments.join("."))
+            };
+            return Ok(Pattern::Variant {
+                enum_name,
+                variant,
+                fields,
+                line: t.line,
+            });
         }
-        Ok(Pattern::Variant {
-            enum_name,
-            variant,
-            fields,
-            line: t.line,
-        })
-    }
-
-    fn parse_payload_pattern(&mut self) -> Result<PayloadPattern, String> {
-        let t = self.peek().clone();
-        match &t.kind {
-            Tok::Ident(s) => {
-                let s = s.clone();
-                self.advance();
-                if s == "_" {
-                    Ok(PayloadPattern::Wildcard)
-                } else {
-                    Ok(PayloadPattern::Binding(s))
-                }
-            }
-            Tok::Int(n) => {
-                let n = *n;
-                self.advance();
-                Ok(PayloadPattern::Int(n))
-            }
-            Tok::Float(f) => {
-                let f = *f;
-                self.advance();
-                Ok(PayloadPattern::Float(f))
-            }
-            Tok::Str(s) => {
-                let s = s.clone();
-                self.advance();
-                Ok(PayloadPattern::Str(s))
-            }
-            Tok::True => {
-                self.advance();
-                Ok(PayloadPattern::Bool(true))
-            }
-            Tok::False => {
-                self.advance();
-                Ok(PayloadPattern::Bool(false))
-            }
-            Tok::Minus => {
-                self.advance();
-                let nt = self.peek().clone();
-                match nt.kind {
-                    Tok::Int(n) => {
-                        self.advance();
-                        Ok(PayloadPattern::Int(n.wrapping_neg()))
-                    }
-                    Tok::Float(f) => {
-                        self.advance();
-                        Ok(PayloadPattern::Float(-f))
-                    }
-                    _ => self.err("expected a number after `-` in a pattern literal"),
-                }
-            }
-            _ => self.err("expected a pattern payload: `_`, a binding name, or a literal"),
+        if segments.len() > 1 {
+            let variant = segments.pop().unwrap();
+            return Ok(Pattern::Variant {
+                enum_name: Some(segments.join(".")),
+                variant,
+                fields: Vec::new(),
+                line: t.line,
+            });
+        }
+        if nested {
+            Ok(Pattern::Binding { name, line: t.line })
+        } else {
+            Ok(Pattern::Variant {
+                enum_name: None,
+                variant: name,
+                fields: Vec::new(),
+                line: t.line,
+            })
         }
     }
 
