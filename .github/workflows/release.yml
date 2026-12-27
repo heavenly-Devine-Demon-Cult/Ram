@@ -66,10 +66,13 @@ jobs:
             echo "Uploading assets to existing release $TAG"
             gh release upload "$TAG" release-assets/* --clobber
           else
-            # Annotated tag messages carry the detailed release notes. If a
-            # lightweight tag is used, GitHub generates notes from commits.
-            if [ "$(git cat-file -t "$TAG")" = "tag" ]; then
-              gh release create "$TAG" --title "RAM $VERSION" --notes-from-tag release-assets/*
+            # Annotated tag messages carry the detailed release notes. Fetch
+            # the tag explicitly so checkout does not hand us a lightweight ref.
+            git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+            if [ "$(git cat-file -t "refs/tags/${TAG}")" = "tag" ]; then
+              NOTES="$(mktemp)"
+              git for-each-ref "refs/tags/${TAG}" --format='%(contents)' > "$NOTES"
+              gh release create "$TAG" --title "RAM $VERSION" --notes-file "$NOTES" release-assets/*
             else
               gh release create "$TAG" --title "RAM $VERSION" --generate-notes release-assets/*
             fi
