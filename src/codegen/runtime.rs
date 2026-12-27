@@ -1468,7 +1468,39 @@ static uint64_t ram_tuple_get(RamTuple* t, int64_t i) {
 
 /* ---- string-keyed maps (insertion order preserved) ---- */
 typedef struct { const char* key; uint64_t val; } RamMapEntry;
-typedef struct { RamMapEntry* data; int64_t len; int64_t cap; } RamMap;
+/* `data` keeps insertion order compact; `index` is an open-addressed table of
+ * data positions (stored as index+1, with 0 meaning empty). Load factor is kept
+ * at or below 1/2 so lookups are average O(1). Removal shifts `data` to keep
+ * insertion order and rehashes the index, so removal is O(n). */
+typedef struct {
+    RamMapEntry* data;
+    int64_t len;
+    int64_t cap;
+    int64_t* index;
+    int64_t index_cap;
+} RamMap;
+static uint64_t ram_map_hash(const char* key) {
+    uint64_t h = 1469598103934665603ULL;
+    for (const unsigned char* p = (const unsigned char*)key; *p; ++p) {
+        h ^= (uint64_t)*p;
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+static void ram_map_index_put(RamMap* m, int64_t data_idx, int64_t mask) {
+    int64_t pos = (int64_t)(ram_map_hash(m->data[data_idx].key) & (uint64_t)mask);
+    while (m->index[pos] != 0) pos = (pos + 1) & mask;
+    m->index[pos] = data_idx + 1;
+}
+static void ram_map_rehash(RamMap* m, int64_t cap) {
+    if (cap < 16) cap = 16;
+    int64_t* index = (int64_t*)realloc(m->index, (size_t)cap * sizeof(int64_t));
+    if (!index) ram_fatal("out of memory");
+    m->index = index;
+    m->index_cap = cap;
+    memset(m->index, 0, (size_t)cap * sizeof(int64_t));
+    for (int64_t i = 0; i < m->len; i++) ram_map_index_put(m, i, cap - 1);
+}
 static RamMap* ram_map_new(void) {
     RamMap* m = (RamMap*)malloc(sizeof(RamMap));
     if (!m) ram_fatal("out of memory");
@@ -1476,6 +1508,9 @@ static RamMap* ram_map_new(void) {
     m->data = (RamMapEntry*)malloc((size_t)m->cap * sizeof(RamMapEntry));
     if (!m->data) ram_fatal("out of memory");
     m->len = 0;
+    m->index = 0;
+    m->index_cap = 0;
+    ram_map_rehash(m, 16);
     return m;
 }
 static void ram_map_reserve(RamMap* m, int64_t need) {
@@ -1488,9 +1523,13 @@ static void ram_map_reserve(RamMap* m, int64_t need) {
     m->cap = cap;
 }
 static int64_t ram_map_find(RamMap* m, const char* key) {
-    if (!m) return -1;
-    for (int64_t i = 0; i < m->len; i++) {
+    if (!m || m->len == 0 || m->index_cap == 0) return -1;
+    int64_t mask = m->index_cap - 1;
+    int64_t pos = (int64_t)(ram_map_hash(key) & (uint64_t)mask);
+    while (m->index[pos] != 0) {
+        int64_t i = m->index[pos] - 1;
         if (strcmp(m->data[i].key, key) == 0) return i;
+        pos = (pos + 1) & mask;
     }
     return -1;
 }
@@ -1498,8 +1537,14 @@ static void ram_map_set(RamMap* m, const char* key, uint64_t val) {
     int64_t i = ram_map_find(m, key);
     if (i >= 0) { m->data[i].val = val; return; }
     ram_map_reserve(m, m->len + 1);
+    if (m->index_cap == 0 || (m->len + 1) * 2 > m->index_cap) {
+        int64_t cap = m->index_cap ? m->index_cap * 2 : 16;
+        while (cap < (m->len + 1) * 2) cap *= 2;
+        ram_map_rehash(m, cap);
+    }
     m->data[m->len].key = key;
     m->data[m->len].val = val;
+    ram_map_index_put(m, m->len, m->index_cap - 1);
     m->len++;
 }
 static bool ram_map_lookup(RamMap* m, const char* key, uint64_t* out) {
@@ -1517,10 +1562,15 @@ static bool ram_map_remove(RamMap* m, const char* key, uint64_t* out) {
     if (out) *out = m->data[i].val;
     for (int64_t j = i; j + 1 < m->len; j++) m->data[j] = m->data[j + 1];
     m->len--;
+    ram_map_rehash(m, m->index_cap);
     return true;
 }
 static void ram_map_clear(RamMap* m) {
-    if (m) m->len = 0;
+    if (!m) return;
+    m->len = 0;
+    if (m->index && m->index_cap > 0) {
+        memset(m->index, 0, (size_t)m->index_cap * sizeof(int64_t));
+    }
 }
 
 static RamArr* ram_arr_new(int64_t cap) {
@@ -1884,6 +1934,42 @@ static const char* ram_str_join(RamArr* a, const char* sep) {
     }
     r[pos] = '\0';
     return r;
+}
+
+static int64_t ram_str_byte_len(const char* s) {
+    return (int64_t)strlen(s);
+}
+
+static RamArr* ram_str_chars(const char* s) {
+    int64_t n = ram_str_len(s);
+    RamArr* out = ram_arr_new(n);
+    for (int64_t i = 0; i < n; i++) {
+        ram_arr_push(out, (uint64_t)(uintptr_t)ram_str_at(s, i));
+    }
+    return out;
+}
+
+static const char* ram_str_substr(const char* s, int64_t start, int64_t length) {
+    if (start < 0) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "substr start must be non-negative, got %lld", (long long)start);
+        ram_fatal(msg);
+    }
+    if (length < 0) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "substr length must be non-negative, got %lld", (long long)length);
+        ram_fatal(msg);
+    }
+    int64_t total = ram_str_len(s);
+    if (start > total || length > total - start) {
+        char msg[192];
+        snprintf(msg, sizeof msg, "substr range out of bounds: start %lld, length %lld, string length %lld",
+                 (long long)start, (long long)length, (long long)total);
+        ram_fatal(msg);
+    }
+    int64_t a = ram_utf8_off(s, start);
+    int64_t b = ram_utf8_off(s, start + length);
+    return ram_str_dup_range(s + a, (size_t)(b - a));
 }
 
 static void ram_write_lines(const char* path, RamArr* a) {

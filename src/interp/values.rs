@@ -51,14 +51,11 @@ pub(crate) fn values_equal(a: &Value, b: &Value) -> bool {
             let xb = x.borrow();
             let yb = y.borrow();
             xb.val == yb.val
-                && xb.entries.len() == yb.entries.len()
-                && xb.entries.iter().all(|(k, v)| {
-                    yb.entries
-                        .iter()
-                        .find(|(yk, _)| yk == k)
-                        .map(|(_, yv)| values_equal(v, yv))
-                        .unwrap_or(false)
-                })
+                && xb.len() == yb.len()
+                && xb
+                    .entries
+                    .iter()
+                    .all(|(k, v)| yb.get(k).map(|yv| values_equal(v, yv)).unwrap_or(false))
         }
         (Value::Tuple(x), Value::Tuple(y)) => {
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(u, v)| values_equal(u, v))

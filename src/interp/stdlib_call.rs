@@ -502,6 +502,30 @@ pub(crate) fn call_stdlib(
             let s = want_str(&args[0], "`utf8_valid`", "a Str", line)?;
             Value::Bool(stdlib::utf8_valid(s))
         }
+        "chars" => {
+            check_args(args, 1, "`chars`/`varna_suchi`", line)?;
+            let s = want_str(&args[0], "`chars`/`varna_suchi`", "a Str", line)?;
+            str_array(stdlib::string_chars(s))
+        }
+        "char_len" => {
+            check_args(args, 1, "`char_len`/`varna_sankhya`", line)?;
+            let s = want_str(&args[0], "`char_len`/`varna_sankhya`", "a Str", line)?;
+            Value::Int(s.chars().count() as i64)
+        }
+        "byte_len" => {
+            check_args(args, 1, "`byte_len`/`akshara_ank_maap`", line)?;
+            let s = want_str(&args[0], "`byte_len`/`akshara_ank_maap`", "a Str", line)?;
+            Value::Int(s.len() as i64)
+        }
+        "substr" => {
+            check_args(args, 3, "`substr`/`vakya_ansha`", line)?;
+            let s = want_str(&args[0], "`substr`/`vakya_ansha`", "a Str", line)?;
+            let start = want_int(&args[1], "`substr`/`vakya_ansha`", "an Int start", line)?;
+            let length = want_int(&args[2], "`substr`/`vakya_ansha`", "an Int length", line)?;
+            let out = stdlib::substr_codepoints(s, start, length)
+                .map_err(|e| EvalErr::Error(format!("{}: {}", line, e)))?;
+            Value::Str(out)
+        }
         "path_join" | "path_basename" | "path_dirname" | "path_extension" | "path_normalize" => {
             let label = match canon {
                 "path_join" => "`path_join`/`marg_yojay`",

@@ -558,6 +558,37 @@ pub fn string_lines(text: &str) -> Vec<String> {
     out
 }
 
+/// Unicode code points of `text`, each as a one-character string.
+pub fn string_chars(text: &str) -> Vec<String> {
+    text.chars().map(|c| c.to_string()).collect()
+}
+
+/// Extract `length` Unicode code points starting at `start`. Bounds and negative
+/// values are errors, matching the native runtime's messages.
+pub fn substr_codepoints(text: &str, start: i64, length: i64) -> Result<String, String> {
+    if start < 0 {
+        return Err(format!("substr start must be non-negative, got {}", start));
+    }
+    if length < 0 {
+        return Err(format!(
+            "substr length must be non-negative, got {}",
+            length
+        ));
+    }
+    let total = text.chars().count() as i64;
+    if start > total || length > total - start {
+        return Err(format!(
+            "substr range out of bounds: start {}, length {}, string length {}",
+            start, length, total
+        ));
+    }
+    Ok(text
+        .chars()
+        .skip(start as usize)
+        .take(length as usize)
+        .collect())
+}
+
 pub fn pad_string(text: &str, width: i64, fill: &str, at_start: bool) -> Result<String, String> {
     if width < 0 {
         return Err(format!("pad width must be non-negative, found {}", width));

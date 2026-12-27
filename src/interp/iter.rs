@@ -271,7 +271,7 @@ impl<'a> Interp<'a> {
                 ))
             }
         };
-        let mut entries: Vec<(String, Value)> = Vec::new();
+        let mut map = MapVal::new(val_ty);
         while let Some(v) = self.iter_next(iter, line)? {
             match v {
                 Value::Tuple(parts) if parts.len() == 2 => {
@@ -285,11 +285,7 @@ impl<'a> Interp<'a> {
                             ))
                         }
                     };
-                    if let Some(slot) = entries.iter_mut().find(|(k, _)| *k == key) {
-                        slot.1 = parts[1].clone();
-                    } else {
-                        entries.push((key, parts[1].clone()));
-                    }
+                    map.set(key, parts[1].clone());
                 }
                 other => {
                     return err(format!(
@@ -300,10 +296,7 @@ impl<'a> Interp<'a> {
                 }
             }
         }
-        Ok(Value::Map(Rc::new(RefCell::new(MapVal {
-            val: val_ty,
-            entries,
-        }))))
+        Ok(Value::Map(Rc::new(RefCell::new(map))))
     }
 
     /// Built-in iterator and iterable methods. Returns `Ok(None)` when the
@@ -865,7 +858,7 @@ impl<'a> Interp<'a> {
         self.scopes.push(hidden_scope);
         let result = (|this: &mut Self| -> Result<Value, EvalErr> {
             let mut items: Vec<Value> = Vec::new();
-            let mut entries: Vec<(String, Value)> = Vec::new();
+            let mut map_entries: Vec<(String, Value)> = Vec::new();
             let mut val_ty: Option<Type> = None;
             loop {
                 let cur = this.lookup(&hidden, line)?.value.clone();
@@ -914,10 +907,10 @@ impl<'a> Interp<'a> {
                                 }
                             };
                             val_ty.get_or_insert_with(|| parts[1].type_of());
-                            if let Some(slot) = entries.iter_mut().find(|(k, _)| *k == key) {
+                            if let Some(slot) = map_entries.iter_mut().find(|(k, _)| *k == key) {
                                 slot.1 = parts[1].clone();
                             } else {
-                                entries.push((key, parts[1].clone()));
+                                map_entries.push((key, parts[1].clone()));
                             }
                         }
                         other => {
@@ -944,10 +937,11 @@ impl<'a> Interp<'a> {
                         line, method
                     ));
                 }
-                Ok(Value::Map(Rc::new(RefCell::new(MapVal {
-                    val: val_ty,
-                    entries,
-                }))))
+                let mut map = MapVal::new(val_ty);
+                for (key, value) in map_entries {
+                    map.set(key, value);
+                }
+                Ok(Value::Map(Rc::new(RefCell::new(map))))
             } else {
                 let elem = if matches!(elem_ty, Type::Unit) {
                     items.first().map(|v| v.type_of()).unwrap_or(Type::Unit)

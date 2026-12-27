@@ -1303,6 +1303,9 @@ impl<'a> Interp<'a> {
                         };
                     }
                 }
+                if let Some(v) = self.try_value_method(receiver, &recv_val, method, args, *line)? {
+                    return Ok(v);
+                }
                 if let Some(v) = self.try_iter_method(receiver, &recv_val, method, args, *line)? {
                     return Ok(v);
                 }
@@ -1713,10 +1716,7 @@ impl<'a> Interp<'a> {
                 if matches!(inner, Type::Unit) {
                     return err(format!("{}: Map value type cannot be Unit", line));
                 }
-                Ok(Value::Map(Rc::new(RefCell::new(MapVal {
-                    val: inner,
-                    entries: Vec::new(),
-                }))))
+                Ok(Value::Map(Rc::new(RefCell::new(MapVal::new(inner)))))
             }
             Expr::Try { expr, line } => {
                 let ret = match self.ret_stack.last().cloned() {

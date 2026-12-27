@@ -2361,6 +2361,43 @@ impl Cg {
                     at,
                 ))
             }
+            "map_entries" => {
+                if args.len() != 1 {
+                    return Err(format!(
+                        "{}: `map_entries`/`kosh_yugm` expects 1 argument (map), got {}",
+                        line_no,
+                        args.len()
+                    ));
+                }
+                let (mc, mt) = self.emit_expr(&args[0])?;
+                let inner = match mt {
+                    CType::Map(inner) => *inner,
+                    other => {
+                        return Err(format!(
+                            "{}: `map_entries`/`kosh_yugm` expects a Map, found {}",
+                            line_no,
+                            other.name()
+                        ))
+                    }
+                };
+                let tuple_ct = CType::Tuple(Box::leak(vec![CType::Str, inner].into_boxed_slice()));
+                let out_ct = CType::from_elem(tuple_ct).ok_or_else(|| {
+                    format!(
+                        "{}: arrays of {} are not supported",
+                        line_no,
+                        tuple_ct.name()
+                    )
+                })?;
+                let mtmp = self.fresh("m");
+                let atmp = self.fresh("a");
+                let itmp = self.fresh("i");
+                Ok((
+                    format!(
+                        "({{ RamMap* {mtmp} = {mc}; RamArr* {atmp} = ram_arr_new({mtmp}->len); for (int64_t {itmp} = 0; {itmp} < {mtmp}->len; {itmp}++) {{ RamTuple* __ram_t = ram_tuple_new(2); __ram_t->data[0] = (uint64_t)(uintptr_t){mtmp}->data[{itmp}].key; __ram_t->data[1] = {mtmp}->data[{itmp}].val; ram_arr_push({atmp}, (uint64_t)(uintptr_t)__ram_t); }} {atmp}; }})"
+                    ),
+                    out_ct,
+                ))
+            }
             "map_clear" => {
                 if args.len() != 1 {
                     return Err(format!(

@@ -46,10 +46,67 @@ pub struct ArrVal {
 
 /// String-keyed map value. Like arrays, maps are reference values; mutation
 /// (`map_set`/`map_remove`/`map_clear`) is visible through every handle.
+/// `entries` keeps insertion order while `index` gives average O(1) key lookup.
+/// Removing a key shifts `entries` and rebuilds the index, preserving order.
 #[derive(Debug, Clone)]
 pub struct MapVal {
     pub val: Type,
     pub entries: Vec<(String, Value)>,
+    index: HashMap<String, usize>,
+}
+
+impl MapVal {
+    pub(crate) fn new(val: Type) -> Self {
+        Self {
+            val,
+            entries: Vec::new(),
+            index: HashMap::new(),
+        }
+    }
+
+    fn rebuild_index(&mut self) {
+        self.index.clear();
+        for (i, (key, _)) in self.entries.iter().enumerate() {
+            self.index.insert(key.clone(), i);
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<&Value> {
+        self.index
+            .get(key)
+            .and_then(|&i| self.entries.get(i))
+            .map(|(_, v)| v)
+    }
+
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.index.contains_key(key)
+    }
+
+    pub(crate) fn set(&mut self, key: String, value: Value) {
+        if let Some(&i) = self.index.get(&key) {
+            self.entries[i].1 = value;
+        } else {
+            let i = self.entries.len();
+            self.index.insert(key.clone(), i);
+            self.entries.push((key, value));
+        }
+    }
+
+    pub(crate) fn remove(&mut self, key: &str) -> Option<Value> {
+        let i = self.index.remove(key)?;
+        let (_, value) = self.entries.remove(i);
+        self.rebuild_index();
+        Some(value)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.index.clear();
+    }
 }
 
 /// Struct (record) value. Structs are value types: assigning or passing a

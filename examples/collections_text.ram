@@ -1,0 +1,33 @@
+// 0.50.0: hash-backed insertion-ordered Map and Unicode code-point string helpers.
+// Romanized Sanskrit names; English methods are aliases of the same operations.
+
+let mut kosha: Map < Int > = Map()
+kosha.nikshep("ram", 10)
+kosha.nikshep("sita", 20)
+kosha.nikshep("ram", 15)
+likh_pankti("len=", kosha.maap())
+likh_pankti("get=", kosha.praap("ram"), " has=", kosha.asti("sita"), " nope=", kosha.praap("nope"))
+likh_pankti("keys=", kosha.kunjikah())
+likh_pankti("values=", kosha.mulya())
+likh_pankti("entries=", kosha.yugm())
+for y in kosha.yugm() {
+    likh_pankti(y.0, " -> ", y.1)
+}
+likh_pankti("remove=", kosha.apanay("sita"))
+kosha.nikshep("sita", 25)
+likh_pankti("keys=", kosha.kunjikah())
+kosha.rikt()
+likh_pankti("clear_len=", kosha.maap())
+
+let vani = "नमस्ते जगत्"
+likh_pankti("chars=", vani.maap(), " char_len=", vani.varna_sankhya(), " bytes=", vani.akshara_ank_maap())
+likh_pankti("chars_array=", vani.varna_suchi())
+likh_pankti("substr=", vani.vakya_ansha(0, 6), "|", vani.vakya_ansha(7, 4))
+likh_pankti("index=", vani.suchi("जगत्"), " contains=", vani.antargata("स्ते"))
+let shabd = ["rama", "sita", "lakshmana"]
+likh_pankti("join=", shabd.sanyojay("-"))
+likh_pankti("split=", "a-b-c".vibhaj("-").sanyojay("+"))
+likh_pankti("trim=", "  rama  ".shodhay(), "|", "abc".maha_akshara(), "|", "ABC".laghu_akshara())
+let vichitra = "😀नम"
+likh_pankti("mixed=", vichitra.varna_suchi(), "|", vichitra.akshara_ank_maap())
+likh_pankti("pad=", "7".adi_purnay(3, "0"), "|", "x".anta_purnay(3, "."))

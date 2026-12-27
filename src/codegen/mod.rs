@@ -14,6 +14,7 @@ mod expr;
 mod functions;
 mod iter;
 mod lower;
+mod methods;
 mod pattern;
 mod program;
 mod runtime;

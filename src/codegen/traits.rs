@@ -693,6 +693,9 @@ impl Cg {
         line_no: usize,
     ) -> Result<(String, CType), String> {
         let (rcode, rct) = self.emit_expr(receiver)?;
+        if let Some(found) = self.emit_value_method(receiver, &rcode, rct, method, args, line_no)? {
+            return Ok(found);
+        }
         if let Some(found) = self.emit_iter_method(receiver, &rcode, rct, method, args, line_no)? {
             return Ok(found);
         }

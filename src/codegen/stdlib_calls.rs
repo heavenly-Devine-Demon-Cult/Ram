@@ -576,6 +576,50 @@ impl Cg {
                     CType::Bool,
                 )
             }
+            "chars" => {
+                self.std_check(args, 1, "`chars`/`varna_suchi`", line)?;
+                let s = self.std_str(&args[0], "`chars`/`varna_suchi`", "a Str", line)?;
+                let tmp = self.fresh("s");
+                (
+                    format!("({{ const char* {tmp} = {s}; ram_str_chars({tmp}); }})"),
+                    CType::ArrStr,
+                )
+            }
+            "char_len" => {
+                self.std_check(args, 1, "`char_len`/`varna_sankhya`", line)?;
+                let s = self.std_str(&args[0], "`char_len`/`varna_sankhya`", "a Str", line)?;
+                let tmp = self.fresh("s");
+                (
+                    format!("({{ const char* {tmp} = {s}; ram_str_len({tmp}); }})"),
+                    CType::Int,
+                )
+            }
+            "byte_len" => {
+                self.std_check(args, 1, "`byte_len`/`akshara_ank_maap`", line)?;
+                let s = self.std_str(&args[0], "`byte_len`/`akshara_ank_maap`", "a Str", line)?;
+                let tmp = self.fresh("s");
+                (
+                    format!("({{ const char* {tmp} = {s}; ram_str_byte_len({tmp}); }})"),
+                    CType::Int,
+                )
+            }
+            "substr" => {
+                self.std_check(args, 3, "`substr`/`vakya_ansha`", line)?;
+                let s = self.std_str(&args[0], "`substr`/`vakya_ansha`", "a Str", line)?;
+                let start =
+                    self.std_int(&args[1], "`substr`/`vakya_ansha`", "an Int start", line)?;
+                let length =
+                    self.std_int(&args[2], "`substr`/`vakya_ansha`", "an Int length", line)?;
+                let ts = self.fresh("s");
+                let ta = self.fresh("start");
+                let tl = self.fresh("len");
+                (
+                    format!(
+                        "({{ const char* {ts} = {s}; int64_t {ta} = {start}; int64_t {tl} = {length}; ram_str_substr({ts}, {ta}, {tl}); }})"
+                    ),
+                    CType::Str,
+                )
+            }
             "path_join" => {
                 self.std_check(args, 2, "`path_join`/`marg_yojay`", line)?;
                 let a = self.std_str(&args[0], "`path_join`", "a Str path", line)?;

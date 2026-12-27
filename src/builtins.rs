@@ -482,6 +482,14 @@ pub const BUILTINS: &[Builtin] = &[
         meaning: "all values of a Map in insertion order as [V] (kosa 'storehouse' + mulya 'value'; ModernCoinage)",
     },
     Builtin {
+        canonical: "map_entries",
+        english: "map_entries",
+        sanskrit_ascii: "kosh_yugm",
+        sanskrit_iast: "kośa_yugma",
+        sanskrit_devanagari: "कोश_युग्म",
+        meaning: "return a Map as an array of (Str, V) key/value tuples in insertion order (kośa 'treasury, dictionary' + yugma 'pair'; ModernCoinage)",
+    },
+    Builtin {
         canonical: "map_clear",
         english: "map_clear",
         sanskrit_ascii: "kosh_rikt",
@@ -584,6 +592,38 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_iast: "varṇāṅka_akṣara",
         sanskrit_devanagari: "वर्णाङ्क_अक्षर",
         meaning: "return the one-character string for a Unicode code point (varṇāṅka 'code point' + akṣara 'letter'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "chars",
+        english: "chars",
+        sanskrit_ascii: "varna_suchi",
+        sanskrit_iast: "varṇa_sūcī",
+        sanskrit_devanagari: "वर्ण_सूची",
+        meaning: "return the Unicode code points of a string as an array of one-character strings (varṇa 'character' + sūcī 'list'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "char_len",
+        english: "char_len",
+        sanskrit_ascii: "varna_sankhya",
+        sanskrit_iast: "varṇa_saṃkhyā",
+        sanskrit_devanagari: "वर्ण_संख्या",
+        meaning: "number of Unicode code points in a string, also available as len (varṇa 'character' + saṃkhyā 'number'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "byte_len",
+        english: "byte_len",
+        sanskrit_ascii: "akshara_ank_maap",
+        sanskrit_iast: "akṣara_aṅka_māp",
+        sanskrit_devanagari: "अक्षर_अङ्क_माप",
+        meaning: "number of UTF-8 bytes in a string (akṣara 'character' + aṅka 'number' + māp 'measure'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "substr",
+        english: "substr",
+        sanskrit_ascii: "vakya_ansha",
+        sanskrit_iast: "vākya_aṃśa",
+        sanskrit_devanagari: "वाक्य_अंश",
+        meaning: "extract a substring by Unicode code-point start and length, bounds-checked (vākya 'utterance, string' + aṃśa 'part'; ModernCoinage)",
     },
     Builtin {
         canonical: "range",
@@ -1345,6 +1385,81 @@ pub fn iterator_method(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Built-in receiver kinds that support method-call sugar. Iterator methods
+/// are handled separately by `iterator_method`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MethodKind {
+    Str,
+    Array,
+    Map,
+}
+
+/// Resolve `receiver.method(...)` to an ordinary builtin. English shorthand
+/// methods (`m.get`, `s.bytes`, `m.entries`, ...) map to their canonical
+/// builtins, and existing Sanskrit/IAST/Devanagari builtin aliases also work as
+/// method names. Returns `None` when the method is not built in for that
+/// receiver, so iterator or trait dispatch can handle it.
+pub fn method_builtin(kind: MethodKind, name: &str) -> Option<&'static str> {
+    let shorthand = match (kind, name) {
+        (MethodKind::Map, "get" | "praap" | "prāp" | "प्राप्") => Some("map_get"),
+        (MethodKind::Map, "set" | "nikshep" | "nikṣep" | "निक्षेप") => {
+            Some("map_set")
+        }
+        (MethodKind::Map, "has" | "asti" | "अस्ति") => Some("map_has"),
+        (MethodKind::Map, "remove" | "apanay" | "अपनय") => Some("map_remove"),
+        (MethodKind::Map, "keys" | "kunjikah" | "kuñjikāḥ" | "कुञ्जिकाः") => {
+            Some("map_keys")
+        }
+        (MethodKind::Map, "values" | "mulya" | "mūlya" | "मूल्य") => Some("map_values"),
+        (MethodKind::Map, "entries" | "yugm" | "युग्म") => Some("map_entries"),
+        (MethodKind::Map, "clear" | "rikt" | "रिक्त") => Some("map_clear"),
+        (MethodKind::Str, "bytes") => Some("str_to_bytes"),
+        _ => None,
+    };
+    let canon = shorthand.or_else(|| canonical(name))?;
+    let allowed = match kind {
+        MethodKind::Str => matches!(
+            canon,
+            "len"
+                | "split"
+                | "trim"
+                | "trim_start"
+                | "trim_end"
+                | "repeat"
+                | "contains"
+                | "replace"
+                | "index_of"
+                | "starts_with"
+                | "ends_with"
+                | "to_upper"
+                | "to_lower"
+                | "lines"
+                | "pad_start"
+                | "pad_end"
+                | "is_ascii"
+                | "str_to_bytes"
+                | "chars"
+                | "char_len"
+                | "byte_len"
+                | "substr"
+        ),
+        MethodKind::Array => matches!(canon, "len" | "contains" | "index_of" | "join"),
+        MethodKind::Map => matches!(
+            canon,
+            "len"
+                | "map_get"
+                | "map_set"
+                | "map_has"
+                | "map_remove"
+                | "map_keys"
+                | "map_values"
+                | "map_entries"
+                | "map_clear"
+        ),
+    };
+    allowed.then_some(canon)
+}
+
 /// Map any accepted builtin spelling to its canonical English name.
 pub fn canonical(name: &str) -> Option<&'static str> {
     for b in BUILTINS {
@@ -1463,6 +1578,46 @@ mod tests {
         assert_eq!(canonical("kosh_mulya"), Some("map_values"));
         assert_eq!(canonical("kośa_mūlya"), Some("map_values"));
         assert_eq!(canonical("kosh_rikt"), Some("map_clear"));
+        assert_eq!(canonical("map_entries"), Some("map_entries"));
+        assert_eq!(canonical("kosh_yugm"), Some("map_entries"));
+        assert_eq!(canonical("kośa_yugma"), Some("map_entries"));
+        assert_eq!(canonical("chars"), Some("chars"));
+        assert_eq!(canonical("varna_suchi"), Some("chars"));
+        assert_eq!(canonical("varṇa_sūcī"), Some("chars"));
+        assert_eq!(canonical("char_len"), Some("char_len"));
+        assert_eq!(canonical("varna_sankhya"), Some("char_len"));
+        assert_eq!(canonical("byte_len"), Some("byte_len"));
+        assert_eq!(canonical("akshara_ank_maap"), Some("byte_len"));
+        assert_eq!(canonical("substr"), Some("substr"));
+        assert_eq!(canonical("vakya_ansha"), Some("substr"));
+        assert_eq!(canonical("vākya_aṃśa"), Some("substr"));
+        assert_eq!(method_builtin(MethodKind::Str, "shodhay"), Some("trim"));
+        assert_eq!(
+            method_builtin(MethodKind::Str, "varna_suchi"),
+            Some("chars")
+        );
+        assert_eq!(
+            method_builtin(MethodKind::Str, "bytes"),
+            Some("str_to_bytes")
+        );
+        assert_eq!(method_builtin(MethodKind::Array, "sanyojay"), Some("join"));
+        assert_eq!(method_builtin(MethodKind::Map, "nikshep"), Some("map_set"));
+        assert_eq!(method_builtin(MethodKind::Map, "praap"), Some("map_get"));
+        assert_eq!(method_builtin(MethodKind::Map, "asti"), Some("map_has"));
+        assert_eq!(
+            method_builtin(MethodKind::Map, "apanay"),
+            Some("map_remove")
+        );
+        assert_eq!(
+            method_builtin(MethodKind::Map, "kunjikah"),
+            Some("map_keys")
+        );
+        assert_eq!(method_builtin(MethodKind::Map, "mulya"), Some("map_values"));
+        assert_eq!(method_builtin(MethodKind::Map, "yugm"), Some("map_entries"));
+        assert_eq!(method_builtin(MethodKind::Map, "rikt"), Some("map_clear"));
+        assert_eq!(method_builtin(MethodKind::Map, "maap"), Some("len"));
+        assert_eq!(method_builtin(MethodKind::Str, "iter"), None);
+        assert_eq!(method_builtin(MethodKind::Array, "substr"), None);
         assert_eq!(canonical("map"), Some("map"));
         assert_eq!(canonical("pratyek_parivartay"), Some("map"));
         assert_eq!(canonical("pratyeka_parivartay"), Some("map"));

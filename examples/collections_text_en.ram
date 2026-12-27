@@ -1,0 +1,33 @@
+// 0.50.0: hash-backed insertion-ordered Map and Unicode code-point string helpers.
+// English counterpart of collections_text.ram; output must be identical.
+
+let mut scores: Map < Int > = Map()
+scores.set("ram", 10)
+scores.set("sita", 20)
+scores.set("ram", 15)
+println("len=", scores.len())
+println("get=", scores.get("ram"), " has=", scores.has("sita"), " nope=", scores.get("nope"))
+println("keys=", scores.keys())
+println("values=", scores.values())
+println("entries=", scores.entries())
+for pair in scores.entries() {
+    println(pair.0, " -> ", pair.1)
+}
+println("remove=", scores.remove("sita"))
+scores.set("sita", 25)
+println("keys=", scores.keys())
+scores.clear()
+println("clear_len=", scores.len())
+
+let text = "नमस्ते जगत्"
+println("chars=", text.len(), " char_len=", text.char_len(), " bytes=", text.byte_len())
+println("chars_array=", text.chars())
+println("substr=", text.substr(0, 6), "|", text.substr(7, 4))
+println("index=", text.index_of("जगत्"), " contains=", text.contains("स्ते"))
+let words = ["rama", "sita", "lakshmana"]
+println("join=", words.join("-"))
+println("split=", "a-b-c".split("-").join("+"))
+println("trim=", "  rama  ".trim(), "|", "abc".to_upper(), "|", "ABC".to_lower())
+let mixed = "😀नम"
+println("mixed=", mixed.chars(), "|", mixed.byte_len())
+println("pad=", "7".pad_start(3, "0"), "|", "x".pad_end(3, "."))

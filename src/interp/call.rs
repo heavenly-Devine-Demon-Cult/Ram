@@ -9,6 +9,70 @@ impl<'a> Interp<'a> {
         args: Vec<Value>,
         line: usize,
     ) -> EvalResult {
+        self.call_inner(name, type_args, args, line, false)
+    }
+
+    /// Invoke one of the built-in collection/string methods on an already
+    /// evaluated receiver. Built-in methods cannot be shadowed by user
+    /// functions because the receiver was statically known to be a built-in
+    /// Str/Array/Map value.
+    pub(crate) fn try_value_method(
+        &mut self,
+        receiver: &Expr,
+        recv_val: &Value,
+        method: &str,
+        args: &[Expr],
+        line: usize,
+    ) -> Result<Option<Value>, EvalErr> {
+        let kind = match recv_val {
+            Value::Str(_) => builtins::MethodKind::Str,
+            Value::Array(_) => builtins::MethodKind::Array,
+            Value::Map(_) => builtins::MethodKind::Map,
+            _ => return Ok(None),
+        };
+        let Some(canon) = builtins::method_builtin(kind, method) else {
+            return Ok(None);
+        };
+        if kind == builtins::MethodKind::Map
+            && matches!(canon, "map_set" | "map_remove" | "map_clear")
+        {
+            match receiver {
+                Expr::Ident { name, line: vline } => {
+                    let b = self.lookup(name, *vline)?;
+                    if !b.mutable {
+                        return err(format!(
+                            "{}: `{}` needs a mutable Map variable (declare it with `let mut`/`cara`)",
+                            line, canon
+                        ));
+                    }
+                }
+                _ => {
+                    return err(format!(
+                        "{}: first argument to `{}` must be a Map variable",
+                        line, canon
+                    ))
+                }
+            }
+        }
+        let mut vals = Vec::with_capacity(args.len() + 1);
+        vals.push(recv_val.clone());
+        for a in args {
+            vals.push(self.eval(a)?);
+        }
+        match self.call_inner(canon, &[], vals, line, true) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn call_inner(
+        &mut self,
+        name: &str,
+        type_args: &[Type],
+        args: Vec<Value>,
+        line: usize,
+        force_builtin: bool,
+    ) -> EvalResult {
         if !type_args.is_empty()
             && !self
                 .fns
@@ -24,11 +88,12 @@ impl<'a> Interp<'a> {
         }
         // Builtins (user functions may shadow them). English, Sanskrit ASCII,
         // IAST and Devanagari spellings resolve to the same canonical builtin.
-        let canon = if self.fns.contains_key(name) || self.lookup_opt(name).is_some() {
-            None
-        } else {
-            builtins::canonical(name)
-        };
+        let canon =
+            if !force_builtin && (self.fns.contains_key(name) || self.lookup_opt(name).is_some()) {
+                None
+            } else {
+                builtins::canonical(name)
+            };
         if let Some(canon) = canon {
             if canon == "thread_spawn" {
                 if args.len() != 2 {
@@ -468,7 +533,7 @@ impl<'a> Interp<'a> {
                     return match &args[0] {
                         Value::Str(s) => Ok(Value::Int(s.chars().count() as i64)),
                         Value::Array(a) => Ok(Value::Int(a.borrow().items.len() as i64)),
-                        Value::Map(m) => Ok(Value::Int(m.borrow().entries.len() as i64)),
+                        Value::Map(m) => Ok(Value::Int(m.borrow().len() as i64)),
                         other => err(format!(
                             "{}: `len`/`maap` expects a Str/vakya, an array or a Map, found {}",
                             line,
@@ -1762,11 +1827,7 @@ impl<'a> Interp<'a> {
                             val.ty_name()
                         ));
                     }
-                    if let Some((_, slot)) = b.entries.iter_mut().find(|(k, _)| k == &key) {
-                        *slot = val;
-                    } else {
-                        b.entries.push((key, val));
-                    }
+                    b.set(key, val);
                     return Ok(Value::Unit);
                 }
                 "map_get" | "map_remove" => {
@@ -1802,15 +1863,9 @@ impl<'a> Interp<'a> {
                     };
                     let mut b = m.borrow_mut();
                     let found = if canon == "map_remove" {
-                        match b.entries.iter().position(|(k, _)| k == &key) {
-                            Some(i) => Some(b.entries.remove(i).1),
-                            None => None,
-                        }
+                        b.remove(&key)
                     } else {
-                        b.entries
-                            .iter()
-                            .find(|(k, _)| k == &key)
-                            .map(|(_, v)| v.clone())
+                        b.get(&key).cloned()
                     };
                     let inner = b.val.clone();
                     drop(b);
@@ -1858,11 +1913,9 @@ impl<'a> Interp<'a> {
                             ))
                         }
                     };
-                    return Ok(Value::Bool(
-                        m.borrow().entries.iter().any(|(k, _)| k == key),
-                    ));
+                    return Ok(Value::Bool(m.borrow().contains_key(key)));
                 }
-                "map_keys" | "map_values" => {
+                "map_keys" | "map_values" | "map_entries" => {
                     if args.len() != 1 {
                         return err(format!(
                             "{}: `{}` expects 1 argument (map), got {}",
@@ -1894,6 +1947,17 @@ impl<'a> Interp<'a> {
                             items,
                         }))));
                     }
+                    if canon == "map_entries" {
+                        let items = b
+                            .entries
+                            .iter()
+                            .map(|(k, v)| Value::Tuple(vec![Value::Str(k.clone()), v.clone()]))
+                            .collect();
+                        return Ok(Value::Array(Rc::new(RefCell::new(ArrVal {
+                            elem: Type::Tuple(vec![Type::Str, b.val.clone()]),
+                            items,
+                        }))));
+                    }
                     let elem = b.val.clone();
                     let items = b.entries.iter().map(|(_, v)| v.clone()).collect();
                     return Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))));
@@ -1916,7 +1980,7 @@ impl<'a> Interp<'a> {
                             ))
                         }
                     };
-                    m.borrow_mut().entries.clear();
+                    m.borrow_mut().clear();
                     return Ok(Value::Unit);
                 }
                 _ => {}

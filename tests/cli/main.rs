@@ -3,6 +3,7 @@
 mod arrays_structs;
 mod async_runtime;
 mod basics;
+mod collections_text;
 mod common;
 mod concurrency;
 mod developer_tools;
