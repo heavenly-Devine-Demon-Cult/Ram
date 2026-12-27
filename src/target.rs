@@ -329,7 +329,15 @@ fn host_cc_candidates() -> Vec<String> {
             out.push(cc.to_string());
         }
     }
-    out.extend(["clang", "gcc", "cc"].iter().map(|s| s.to_string()));
+    if cfg!(windows) {
+        out.extend(
+            ["x86_64-w64-mingw32-gcc", "gcc", "clang", "cc"]
+                .iter()
+                .map(|s| s.to_string()),
+        );
+    } else {
+        out.extend(["clang", "gcc", "cc"].iter().map(|s| s.to_string()));
+    }
     out
 }
 

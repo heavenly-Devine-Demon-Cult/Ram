@@ -7,7 +7,6 @@
 //! through a tiny FFI layer. This keeps the compiler dependency-free.
 
 use std::io::{self, IsTerminal, Write};
-use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
 pub(crate) fn is_tty() -> bool {
@@ -32,6 +31,7 @@ pub(crate) fn write(text: &str) -> Result<(), String> {
 mod platform {
     use super::*;
     use std::os::raw::{c_int, c_short, c_ulong, c_void};
+    use std::process::{Command, Stdio};
 
     #[repr(C)]
     struct PollFd {
