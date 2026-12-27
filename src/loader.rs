@@ -157,11 +157,53 @@ pub fn load_program_with_packages(
     packages: Option<&PackageEnv>,
     current_package: Option<&str>,
 ) -> Result<Vec<Stmt>, String> {
+    load_program_inner(path, None, packages, current_package)
+}
+
+/// Load a program from an in-memory entry source while resolving its imports
+/// from disk. Used by the language server for unsaved editor buffers.
+pub fn load_program_with_source(
+    path: &str,
+    source: &str,
+    packages: Option<&PackageEnv>,
+    current_package: Option<&str>,
+) -> Result<Vec<Stmt>, String> {
+    load_program_inner(path, Some(source), packages, current_package)
+}
+
+fn canonical_or_virtual(
+    entry: &Path,
+    display: &str,
+    virtual_source: bool,
+) -> Result<PathBuf, String> {
+    if let Ok(canon) = fs::canonicalize(entry) {
+        return Ok(canon);
+    }
+    if virtual_source {
+        let parent = entry.parent().unwrap_or_else(|| Path::new("."));
+        if let Ok(parent_canon) = fs::canonicalize(parent) {
+            if let Some(name) = entry.file_name() {
+                return Ok(parent_canon.join(name));
+            }
+        }
+    }
+    Err(format!(
+        "cannot read `{}`: no such file or directory",
+        display
+    ))
+}
+
+fn load_program_inner(
+    path: &str,
+    source_override: Option<&str>,
+    packages: Option<&PackageEnv>,
+    current_package: Option<&str>,
+) -> Result<Vec<Stmt>, String> {
     if let Ok(mut files) = module_files().lock() {
         *files = vec![String::new()];
     }
     let entry = PathBuf::from(path);
-    let canon = fs::canonicalize(&entry).map_err(|e| format!("cannot read `{}`: {}", path, e))?;
+    let canon = canonical_or_virtual(&entry, path, source_override.is_some())?;
     let mut loader = Loader {
         modules: Vec::new(),
         by_path: HashMap::new(),
@@ -169,7 +211,7 @@ pub fn load_program_with_packages(
         stack: Vec::new(),
         packages: packages.cloned(),
     };
-    let root = loader.load_file(&canon, path, current_package, None)?;
+    let root = loader.load_file(&canon, path, current_package, None, source_override)?;
     loader.build_namespaces()?;
     let mut resolved = Vec::with_capacity(loader.modules.len());
     for id in 0..loader.modules.len() {
@@ -202,10 +244,12 @@ impl Loader {
         display: &str,
         current_package: Option<&str>,
         embedded: Option<&str>,
+        source_override: Option<&str>,
     ) -> Result<usize, String> {
-        let src = match embedded {
-            Some(text) => text.to_string(),
-            None => fs::read_to_string(canon)
+        let src = match (source_override, embedded) {
+            (Some(text), _) => text.to_string(),
+            (None, Some(text)) => text.to_string(),
+            (None, None) => fs::read_to_string(canon)
                 .map_err(|e| format!("cannot read `{}`: {}", display, e))?,
         };
         let toks = lexer::lex(&src).map_err(|e| format!("{}:{}", display, e))?;
@@ -333,6 +377,7 @@ impl Loader {
                             &target_display,
                             target_package.as_deref(),
                             target_embedded,
+                            None,
                         )?
                     };
                     let canon_str = target_canon.display().to_string();

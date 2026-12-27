@@ -203,12 +203,20 @@ fn vscode_extension_assets_recognize_ram_files() {
     let manifest = fs::read_to_string(root.join("package.json")).unwrap();
     let grammar = fs::read_to_string(root.join("syntaxes/ram.tmLanguage.json")).unwrap();
     let config = fs::read_to_string(root.join("language-configuration.json")).unwrap();
+    let extension = fs::read_to_string(root.join("extension.js")).unwrap();
     assert!(manifest.contains("\".ram\""));
     assert!(manifest.contains("source.ram"));
     assert!(manifest.contains("ram.tmLanguage.json"));
+    assert!(manifest.contains("\"main\": \"./extension.js\""));
+    assert!(manifest.contains("onLanguage:ram"));
+    assert!(manifest.contains("ram.serverPath"));
     assert!(grammar.contains("source.ram"));
     assert!(grammar.contains("kriya"));
     assert!(grammar.contains("likh_pankti"));
     assert!(config.contains("lineComment"));
+    assert!(extension.contains("textDocument/formatting"));
+    assert!(extension.contains("textDocument/completion"));
+    assert!(extension.contains("textDocument/publishDiagnostics"));
+    assert!(extension.contains("'lsp'"));
     assert!(root.join("images/ram-icon.svg").exists());
 }

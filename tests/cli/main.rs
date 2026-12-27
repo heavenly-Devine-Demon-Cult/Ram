@@ -14,6 +14,7 @@ mod input_env;
 mod io_strings;
 mod iterators;
 mod iterators_v2;
+mod lsp;
 mod maps_destructuring;
 mod modules_formatting;
 mod named_modules;

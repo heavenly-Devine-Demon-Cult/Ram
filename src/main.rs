@@ -10,6 +10,7 @@
 //!   ram lint [file.ram] [--all]    report common lint warnings
 //!   ram emit-c [file.ram]          print generated C to stdout
 //!   ram doc [file.ram]             print Markdown API documentation
+//!   ram lsp                        start the stdio language server
 //!   ram version                    print version
 //!
 //! RAM is an independent project: Sanskrit-native, English-aliased,
@@ -26,6 +27,7 @@ mod lexer;
 mod lexicon;
 mod lint;
 mod loader;
+mod lsp;
 mod match_check;
 mod netlib;
 mod parser;
@@ -57,6 +59,7 @@ USAGE:
     ram lint [file.ram] [--all] [--deny-warnings] Report common lint warnings
     ram emit-c [file.ram]              Print the generated C code
     ram doc [file.ram]                 Print Markdown API documentation
+    ram lsp                            Start the stdio Language Server Protocol server
     ram version                        Print version
     ram help                           Show this help
 
@@ -215,6 +218,19 @@ fn main() {
         std::process::exit(1);
     }
     match args[1].as_str() {
+        "lsp" => {
+            if args.len() != 2 {
+                die("usage: ram lsp");
+            }
+            match lsp::run() {
+                Ok(code) => {
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
+                }
+                Err(e) => die(&e),
+            }
+        }
         "version" | "--version" | "-V" => {
             println!("ram {}", VERSION);
         }
