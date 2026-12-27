@@ -8,7 +8,7 @@ RAM is an independent, general-purpose programming language written in Rust. Its
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
-**Version 0.47.0** — TUI stage 2: styles, diff redraw, events and widgets. The current release extends `std:tui` with color and attribute styles, incremental screen patches, mouse/bracketed-paste/focus event decoding, and higher-level drawing widgets (panels, wrapped text, progress bars and scrollable lists) in both backends. It remains a terminal UI toolkit: there is still no desktop GUI/windowing layer, mobile packaging, grapheme-cluster/wide-cell layout or async event-loop scheduler. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
+**Version 0.48.0** — Developer tooling foundation: formatter and linter. The current release adds `ram fmt` (comment-preserving, idempotent, token-preserving 4-space formatting) and `ram lint` (conservative W001–W006 rules for unused bindings/imports, self-assignment, constant conditions, duplicate imports and redundant boolean comparisons), with single-file and project `--all` modes. Both backends and existing language syntax are unchanged. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
 
 ## Quick start
 
@@ -75,7 +75,7 @@ while i < 10 {
 - **A compact language:** types and variables, functions and closures, arrays, tuples, structs, enums, pattern matching, generics, traits with default methods and associated types, operator traits and dynamic trait objects, `Option`/`Result` with `?`, string-keyed maps, destructuring, labelled loops and modules with visibility.
 - **A practical standard library:** strings, formatting, files and stdin/stdout, math, environment and process helpers, lexical paths, bytes/hex/Base64/UTF-8, UTC time, SHA-256/HMAC/random bytes, JSON, URL and HTTP foundations, TCP/UDP sockets, and eager array helpers plus lazy iterator pipelines.
 - **Two backends with one behavior:** the interpreter and the native C backend share the same programs; native builds include conservative garbage collection. Every example and error case is tested in both modes.
-- **Projects and tooling:** `ram.toml` manifests with path/git dependencies, deterministic lockfiles, build caching, `ram new`/`init`/`run`/`build`/`test`/`check`/`doc`/`emit-c`, assertion helpers, dual-mode tests and VS Code syntax highlighting.
+- **Projects and tooling:** `ram.toml` manifests with path/git dependencies, deterministic lockfiles, build caching, `ram new`/`init`/`run`/`build`/`test`/`check`/`fmt`/`lint`/`doc`/`emit-c`, assertion helpers, dual-mode tests and VS Code syntax highlighting.
 - **Native C interop:** call C libraries through a small explicit FFI boundary. FFI programs are built natively; the interpreter rejects extern declarations rather than silently skipping them.
 - **Concurrency and async foundations:** spawn top-level workers or `async fn` tasks, communicate through bounded `Int` channels, and share counters with mutexes and atomics in both backends. Async calls return task handles for `await`, timeout, try-await and cooperative cancellation. Tasks never share GC objects; native threads use private GC heaps.
 - **Terminal/TUI toolkit:** raw terminal input/output helpers and the embedded `std:tui` module provide key and mouse/paste/focus event decoding, styled Unicode cell buffers, diff redraw, clipping, panels, wrapped text, progress bars and scrollable lists in both backends; `ram new --template tui` starts a working interactive project.
@@ -170,9 +170,13 @@ End-to-end tests live in `tests/cli/` and target both the interpreter and native
 - [VS Code extension notes](editors/README.md) — syntax highlighting for `.ram` files.
 - `RAM_FUTURE_ROADMAP.txt` — the plain-text roadmap kept outside the repository.
 
+## Developer tools in brief
+
+`ram fmt <file.ram>` (or `ram fmt --all` inside a project) normalizes indentation and spacing without changing tokens, keyword spelling, comments or string literals. `ram fmt --check` leaves files untouched and exits non-zero when formatting is needed. `ram lint <file.ram>` reports conservative warnings W001–W006; use `--all` for project files and `--deny-warnings` in CI. See the [language reference](docs/REFERENCE.md) for the exact rules and current scope.
+
 ## Roadmap
 
-Application layers are underway: 0.45.0 provides the terminal/TUI foundation, 0.46.0 adds scalar async task foundations, and 0.47.0 adds styled cells, diff redraw, rich input events and higher-level TUI widgets. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, desktop GUI toolkits and mobile packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling such as a REPL, formatter and language server, compiler performance work and self-hosting experiments are also planned.
+Application layers and developer tools are underway: 0.45.0 provides the terminal/TUI foundation, 0.46.0 adds scalar async task foundations, 0.47.0 adds styled cells, diff redraw, rich input events and higher-level TUI widgets, and 0.48.0 adds the formatter/linter foundation. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, desktop GUI toolkits and mobile packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling beyond stage 1 (REPL, language server, debugger integration, package registry/publishing and configurable lint rules) plus compiler performance work and self-hosting experiments are also planned.
 
 ## License
 

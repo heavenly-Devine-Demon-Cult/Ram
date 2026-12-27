@@ -6,6 +6,8 @@
 //!   ram build [file.ram] [-o exe]  compile natively via C + clang/gcc
 //!   ram test [--interp|--native]   discover and run tests/test_*.ram functions
 //!   ram check [file.ram] [--all]   parse + static check
+//!   ram fmt [file.ram] [--all]     format source (comment-preserving)
+//!   ram lint [file.ram] [--all]    report common lint warnings
 //!   ram emit-c [file.ram]          print generated C to stdout
 //!   ram doc [file.ram]             print Markdown API documentation
 //!   ram version                    print version
@@ -18,9 +20,11 @@ mod builtins;
 mod codegen;
 mod concurrency;
 mod doc;
+mod fmt;
 mod interp;
 mod lexer;
 mod lexicon;
+mod lint;
 mod loader;
 mod match_check;
 mod netlib;
@@ -49,6 +53,8 @@ USAGE:
     ram build [file.ram] [options]     Compile to a native binary (via C + clang/gcc)
     ram test [options]                 Discover and run tests/test_*.ram functions
     ram check [file.ram] [--all]       Parse and statically check a file or project
+    ram fmt [file.ram] [--all] [--check] Format source (4-space style; preserves comments)
+    ram lint [file.ram] [--all] [--deny-warnings] Report common lint warnings
     ram emit-c [file.ram]              Print the generated C code
     ram doc [file.ram]                 Print Markdown API documentation
     ram version                        Print version
@@ -58,6 +64,8 @@ PROJECT COMMANDS (run inside a directory containing ram.toml):
     ram run                            Runs [package] entry (default src/main.ram)
     ram build                          Builds target/<package>; uses .ram/cache when fresh
     ram check --all                    Checks src/, tests/ and examples/
+    ram fmt --all [--check]            Formats or checks src/, tests/ and examples/
+    ram lint --all [--deny-warnings]   Lints src/, tests/ and examples/
     ram test                           Runs every test_* function in interpreter + native
     ram test --interp | --native       Select one execution mode
     ram test --filter <text>           Only run tests whose file::name contains text
@@ -125,6 +133,16 @@ fn load_path(path: &str) -> Result<(Vec<ast::Stmt>, Option<Project>), String> {
 fn check_program(prog: &[ast::Stmt]) -> Result<String, String> {
     interp::static_validate(prog)?;
     codegen::generate(prog)
+}
+
+fn project_source_files(proj: &Project) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for sub in ["src", "tests", "examples"] {
+        files.extend(project::collect_ram_files(&proj.root.join(sub)));
+    }
+    files.sort();
+    files.dedup();
+    files
 }
 
 fn build_project(
@@ -315,6 +333,167 @@ fn main() {
                 Ok(true) => {}
                 Ok(false) => std::process::exit(1),
                 Err(e) => die(&e),
+            }
+        }
+        "fmt" => {
+            let usage = "usage: ram fmt [file.ram] [--all] [--check]";
+            let mut path: Option<String> = None;
+            let mut all = false;
+            let mut check = false;
+            for arg in &args[2..] {
+                match arg.as_str() {
+                    "--all" => all = true,
+                    "--check" => check = true,
+                    other if other.starts_with('-') => die(usage),
+                    other => {
+                        if path.is_some() {
+                            die(usage);
+                        }
+                        path = Some(other.to_string());
+                    }
+                }
+            }
+            if all && path.is_some() {
+                die(usage);
+            }
+            let mut targets: Vec<(PathBuf, String)> = Vec::new();
+            if all {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let files = project_source_files(&proj);
+                if files.is_empty() {
+                    die("no RAM files found in src/, tests/ or examples/");
+                }
+                for file in files {
+                    let rel = file
+                        .strip_prefix(&proj.root)
+                        .unwrap_or(&file)
+                        .to_string_lossy()
+                        .to_string();
+                    targets.push((file, rel));
+                }
+            } else if let Some(input) = path {
+                let p = PathBuf::from(&input);
+                targets.push((p, input));
+            } else {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let rel = proj
+                    .entry
+                    .strip_prefix(&proj.root)
+                    .unwrap_or(&proj.entry)
+                    .to_string_lossy()
+                    .to_string();
+                targets.push((proj.entry.clone(), rel));
+            }
+            let mut needs_format = false;
+            for (file, display) in targets {
+                let src = fs::read_to_string(&file)
+                    .unwrap_or_else(|e| die(&format!("cannot read `{}`: {}", display, e)));
+                let formatted = fmt::format_source(&src)
+                    .unwrap_or_else(|e| die(&format!("{}: {}", display, e)));
+                if check {
+                    if formatted != src {
+                        needs_format = true;
+                        println!("needs formatting: {}", display);
+                    } else {
+                        println!("ok: {}", display);
+                    }
+                } else if formatted != src {
+                    fs::write(&file, &formatted)
+                        .unwrap_or_else(|e| die(&format!("cannot write `{}`: {}", display, e)));
+                    println!("formatted: {}", display);
+                } else {
+                    println!("ok: {}", display);
+                }
+            }
+            if check && needs_format {
+                std::process::exit(1);
+            }
+        }
+        "lint" => {
+            let usage = "usage: ram lint [file.ram] [--all] [--deny-warnings]";
+            let mut path: Option<String> = None;
+            let mut all = false;
+            let mut deny_warnings = false;
+            for arg in &args[2..] {
+                match arg.as_str() {
+                    "--all" => all = true,
+                    "--deny-warnings" => deny_warnings = true,
+                    other if other.starts_with('-') => die(usage),
+                    other => {
+                        if path.is_some() {
+                            die(usage);
+                        }
+                        path = Some(other.to_string());
+                    }
+                }
+            }
+            if all && path.is_some() {
+                die(usage);
+            }
+            let mut targets: Vec<(PathBuf, String, Option<Project>)> = Vec::new();
+            if all {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let files = project_source_files(&proj);
+                if files.is_empty() {
+                    die("no RAM files found in src/, tests/ or examples/");
+                }
+                for file in files {
+                    let display = file
+                        .strip_prefix(&proj.root)
+                        .unwrap_or(&file)
+                        .to_string_lossy()
+                        .to_string();
+                    targets.push((file, display, Some(proj.clone())));
+                }
+            } else if let Some(input) = path {
+                let p = PathBuf::from(&input);
+                targets.push((p, input, None));
+            } else {
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let display = proj
+                    .entry
+                    .strip_prefix(&proj.root)
+                    .unwrap_or(&proj.entry)
+                    .to_string_lossy()
+                    .to_string();
+                targets.push((proj.entry.clone(), display, Some(proj.clone())));
+            }
+            let mut total_warnings = 0usize;
+            let total_files = targets.len();
+            for (file, display, proj_opt) in targets {
+                let path_str = file.to_string_lossy().to_string();
+                let (prog, _) = if let Some(proj) = &proj_opt {
+                    let pkg = project::package_for_file(proj, &file);
+                    let prog =
+                        loader::load_program_with_packages(&path_str, Some(&proj.env), Some(&pkg))
+                            .unwrap_or_else(|e| die(&e));
+                    (prog, Some(proj.clone()))
+                } else {
+                    load_path(&path_str).unwrap_or_else(|e| die(&e))
+                };
+                interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
+                let src = fs::read_to_string(&file)
+                    .unwrap_or_else(|e| die(&format!("cannot read `{}`: {}", display, e)));
+                let warnings =
+                    lint::lint_source(&src).unwrap_or_else(|e| die(&format!("{}: {}", display, e)));
+                total_warnings += warnings.len();
+                for warning in warnings {
+                    println!(
+                        "{}:{}:{}: warning[{}]: {}",
+                        display, warning.line, warning.col, warning.code, warning.message
+                    );
+                }
+            }
+            if total_warnings == 0 {
+                println!("ok: {} file(s), no lint warnings", total_files);
+            } else {
+                println!(
+                    "lint: {} warning(s) in {} file(s)",
+                    total_warnings, total_files
+                );
+            }
+            if deny_warnings && total_warnings > 0 {
+                std::process::exit(1);
             }
         }
         "check" => {

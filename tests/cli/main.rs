@@ -5,6 +5,7 @@ mod async_runtime;
 mod basics;
 mod common;
 mod concurrency;
+mod developer_tools;
 mod enums_patterns;
 mod ffi;
 mod functions;

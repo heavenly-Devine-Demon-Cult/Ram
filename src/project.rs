@@ -89,6 +89,7 @@ pub struct LockEntry {
     pub commit: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Project {
     pub root: PathBuf,
     pub name: String,
