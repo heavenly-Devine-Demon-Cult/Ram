@@ -113,7 +113,10 @@ fn host_target_build_uses_target_output_dir_and_cache() {
     assert!(default_bin.is_file());
     let run = Command::new(&default_bin).output().unwrap();
     assert!(run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "target ok\n");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "target ok\n"
+    );
 
     let (ok, stdout, err) = cmd_in(&dir, &["build"]);
     assert!(ok, "cached build failed: {err}");
@@ -130,7 +133,10 @@ fn host_target_build_uses_target_output_dir_and_cache() {
     assert!(target_bin.is_file(), "missing {}", target_bin.display());
     let run = Command::new(&target_bin).output().unwrap();
     assert!(run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "target ok\n");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "target ok\n"
+    );
     let (ok, stdout, err) = cmd_in(&dir, &["build", "--target", &host]);
     assert!(ok, "cached explicit target build failed: {err}");
     assert!(stdout.contains("(cached)"), "stdout: {stdout}");
@@ -249,7 +255,7 @@ fn app_metadata_is_backward_compatible_and_validated() {
     assert!(stdout.contains("assets = assets/logo.txt,data/names.txt"));
     let (ok, stdout, err) = cmd_in(&rich, &["run"]);
     assert!(ok, "run with [app] failed: {err}");
-    assert_eq!(stdout, "rich\n");
+    assert_eq!(stdout.replace("\r\n", "\n"), "rich\n");
     let (ok, _, err) = cmd_in(&rich, &["check"]);
     assert!(ok, "check with [app] failed: {err}");
 

@@ -70,7 +70,7 @@ jobs:
           printf 'likh_pankti("windows target ok")\n' > target/ci-smoke/hello.ram
           ./target/release/ram.exe build target/ci-smoke/hello.ram --target x86_64-pc-windows-gnu -o target/ci-smoke/hello.exe
           ./target/ci-smoke/hello.exe > target/ci-smoke/out.txt
-          grep -qx 'windows target ok' target/ci-smoke/out.txt
+          grep -q 'windows target ok' target/ci-smoke/out.txt
           cat target/ci-smoke/out.txt
 
   android:
