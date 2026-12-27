@@ -1,0 +1,76 @@
+name: Release artifacts
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check toolchain
+        run: |
+          cargo --version
+          rustc --version
+          cc --version | head -1
+          zip --version | head -2
+          gh --version
+
+      - name: Run test suite
+        run: cargo test --quiet
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Verify binary
+        run: |
+          ./target/release/ram --version
+          ./target/release/ram check examples/tour.ram
+          ./target/release/ram run examples/fib.ram >/dev/null
+
+      - name: Package release assets
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          BUNDLE="ram-${VERSION}-linux-x86_64"
+          mkdir -p release-assets "dist/${BUNDLE}"
+          cp target/release/ram "dist/${BUNDLE}/ram"
+          chmod +x "dist/${BUNDLE}/ram"
+          cp README.md "dist/${BUNDLE}/README.md"
+          cp -R docs "dist/${BUNDLE}/docs"
+          cp -R examples "dist/${BUNDLE}/examples"
+          cp -R editors "dist/${BUNDLE}/editors"
+          (cd dist && zip -r -9 "../release-assets/${BUNDLE}.zip" "${BUNDLE}")
+          git archive --format=zip --prefix="ram-${VERSION}/" \
+            -o "release-assets/ram-${VERSION}-source.zip" HEAD
+          (cd release-assets && sha256sum *.zip > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Uploading assets to existing release $TAG"
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            # Annotated tag messages carry the detailed release notes. If a
+            # lightweight tag is used, GitHub generates notes from commits.
+            if [ "$(git cat-file -t "$TAG")" = "tag" ]; then
+              gh release create "$TAG" --title "RAM $VERSION" --notes-from-tag release-assets/*
+            else
+              gh release create "$TAG" --title "RAM $VERSION" --generate-notes release-assets/*
+            fi
+          fi

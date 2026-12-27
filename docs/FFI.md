@@ -102,4 +102,4 @@ End-to-end coverage lives in [`tests/cli/ffi.rs`](../tests/cli/ffi.rs): scalar, 
 
 FFI is verified on Android/Termux with clang. The ABI assumes the host C compiler and data model; cross-compilation needs a suitable `CC` and sysroot/link flags supplied by the caller, and no cross-compilation presets exist yet. By-value or by-pointer structs/unions/arrays, C enums, function pointers returned from C, variadic functions, custom ABIs, C preprocessor/header parsing and generated binding scripts are deferred. C crashes and ABI mismatches cannot be caught from RAM. Context-carrying or thread-safe callbacks, native-handle finalizers and real TLS backend integration remain future work.
 
-See [REFERENCE.md](REFERENCE.md) for the rest of the language and [RELEASES.md](RELEASES.md) for the full 0.43.0 release notes.
+See [REFERENCE.md](REFERENCE.md) for the rest of the language and [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for the full 0.43.0 release notes and downloadable archives.

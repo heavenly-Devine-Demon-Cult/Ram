@@ -1,6 +1,6 @@
 # RAM reference
 
-This is the detailed reference for the RAM language, standard library, tooling and current limitations. For a shorter overview start with the [README](../README.md); for C interop see [FFI.md](FFI.md) and for release history see [RELEASES.md](RELEASES.md).
+This is the detailed reference for the RAM language, standard library, tooling and current limitations. For a shorter overview start with the [README](../README.md); for C interop see [FFI.md](FFI.md); for per-version notes and downloads see [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases).
 
 ## What works
 

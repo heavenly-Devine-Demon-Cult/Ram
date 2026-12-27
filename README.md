@@ -8,7 +8,7 @@ RAM is an independent, general-purpose programming language written in Rust. Its
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
-**Version 0.43.0** — FFI and native interop. The current release adds `extern "C"`/`bahya` declarations, opaque `RawPtr` handles, scalar/string/pointer/callback calls into C, explicit linker metadata, and native-only FFI with clear interpreter diagnostics. See the [release history](docs/RELEASES.md) for what changed in each version.
+**Version 0.43.0** — FFI and native interop. The current release adds `extern "C"`/`bahya` declarations, opaque `RawPtr` handles, scalar/string/pointer/callback calls into C, explicit linker metadata, and native-only FFI with clear interpreter diagnostics. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
 
 ## Quick start
 
@@ -117,7 +117,7 @@ End-to-end tests live in `tests/cli/` and target both the interpreter and native
 
 - [Language reference](docs/REFERENCE.md) — syntax, types, standard library, project system, testing, tooling, design and current limitations.
 - [Native C FFI guide](docs/FFI.md) — declarations, ABI types, callbacks, linking, ownership and restrictions.
-- [Release history](docs/RELEASES.md) — detailed notes for 0.33.0 through 0.43.0; tagged [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) mirror the release notes.
+- [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) — detailed notes for each tagged version plus downloadable assets: a Linux x86_64 binary bundle (`ram-<version>-linux-x86_64.zip`), a tracked-source archive (`ram-<version>-source.zip`) and `SHA256SUMS.txt`. Pushing a `v*` tag runs the release workflow, which tests and builds the release and attaches the archives.
 - `ram doc [file.ram]` — generate Markdown API documentation for a file's own declarations.
 - [VS Code extension notes](editors/README.md) — syntax highlighting for `.ram` files.
 - `RAM_FUTURE_ROADMAP.txt` — the plain-text roadmap kept outside the repository.
