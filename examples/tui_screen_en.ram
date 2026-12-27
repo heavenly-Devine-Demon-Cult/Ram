@@ -1,0 +1,21 @@
+// 0.45 application layer — headless std:tui screen-buffer rendering.
+// This example performs no terminal I/O, so it runs safely in tests and pipes.
+
+import "std:tui" as tui
+
+fn make_view() -> Result<tui.Screen, Str> {
+    let screen = tui.screen_new(28, 7)?
+    tui.screen_box(screen, 0, 0, 28, 7)
+    tui.screen_put(screen, 2, 2, "Namaste, RAM TUI!")
+    tui.screen_hline(screen, 2, 4, 12, "─")
+    return Result<tui.Screen, Str>.Ok(screen)
+}
+
+match make_view() {
+    Result.Ok(screen) => {
+        println(tui.screen_row_trim(screen, 0))
+        println(tui.screen_row_trim(screen, 2))
+        println(tui.screen_row_trim(screen, 4))
+    }
+    Result.Err(message) => { println("error: " + message) }
+}

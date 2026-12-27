@@ -1233,6 +1233,54 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "अणु_तुल्य_परिवर्त्",
         meaning: "atomically compare an atomic Int with expected and, if equal, store desired; returns true on success (aṇu + tulya 'equal' + parivart 'exchange'; ModernCoinage)",
     },
+    Builtin {
+        canonical: "term_is_tty",
+        english: "term_is_tty",
+        sanskrit_ascii: "tty_asti",
+        sanskrit_iast: "tty_asti",
+        sanskrit_devanagari: "टीटीवाई_अस्ति",
+        meaning: "return true when standard input and standard output are both interactive terminals (technical tty + asti 'is'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "term_enter_raw",
+        english: "term_enter_raw",
+        sanskrit_ascii: "tty_raw_pravesh",
+        sanskrit_iast: "tty_raw_praveśa",
+        sanskrit_devanagari: "टीटीवाई_रॉ_प्रवेश",
+        meaning: "put the terminal into raw, no-echo mode for a TUI; returns false without changing anything when not attached to a tty (technical tty + raw + praveśa 'entering'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "term_leave_raw",
+        english: "term_leave_raw",
+        sanskrit_ascii: "tty_raw_nirgam",
+        sanskrit_iast: "tty_raw_nirgama",
+        sanskrit_devanagari: "टीटीवाई_रॉ_निर्गम",
+        meaning: "restore the terminal settings saved by term_enter_raw; idempotent (technical tty + raw + nirgama 'exit'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "term_size",
+        english: "term_size",
+        sanskrit_ascii: "tty_maap",
+        sanskrit_iast: "tty_māp",
+        sanskrit_devanagari: "टीटीवाई_माप",
+        meaning: "return terminal size as the tuple (columns, rows), using ioctl when attached to a tty and COLUMNS/LINES or 80x24 as fallback (tty + māp 'measure'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "term_read_byte",
+        english: "term_read_byte",
+        sanskrit_ascii: "tty_ank_path",
+        sanskrit_iast: "tty_aṅka_paṭh",
+        sanskrit_devanagari: "टीटीवाई_अङ्क_पठ्",
+        meaning: "read one byte from standard input as Option<Int>, waiting up to timeout_ms milliseconds; timeout -1 waits indefinitely and 0 polls immediately (tty + aṅka 'byte' + paṭh 'read'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "term_write",
+        english: "term_write",
+        sanskrit_ascii: "tty_lekha",
+        sanskrit_iast: "tty_lekha",
+        sanskrit_devanagari: "टीटीवाई_लेख",
+        meaning: "write a string to standard output without adding newline formatting and flush immediately, for ANSI/TUI frames (tty + lekha 'writing'; ModernCoinage)",
+    },
 ];
 
 /// Iterator-protocol method aliases. Methods are dispatched on iterator and
@@ -1302,6 +1350,17 @@ mod tests {
         assert_eq!(canonical("सूत्र_मिलन"), Some("thread_join"));
         assert_eq!(canonical("aṇu_paṭh"), Some("atomic_load"));
         assert_eq!(canonical("अर्गल_ग्रह्"), Some("mutex_lock"));
+        assert_eq!(canonical("tty_asti"), Some("term_is_tty"));
+        assert_eq!(canonical("टीटीवाई_अस्ति"), Some("term_is_tty"));
+        assert_eq!(canonical("tty_raw_pravesh"), Some("term_enter_raw"));
+        assert_eq!(canonical("tty_raw_praveśa"), Some("term_enter_raw"));
+        assert_eq!(canonical("tty_raw_nirgam"), Some("term_leave_raw"));
+        assert_eq!(canonical("tty_raw_nirgama"), Some("term_leave_raw"));
+        assert_eq!(canonical("tty_maap"), Some("term_size"));
+        assert_eq!(canonical("tty_māp"), Some("term_size"));
+        assert_eq!(canonical("tty_ank_path"), Some("term_read_byte"));
+        assert_eq!(canonical("tty_aṅka_paṭh"), Some("term_read_byte"));
+        assert_eq!(canonical("tty_lekha"), Some("term_write"));
         assert_eq!(canonical("paṭha_paṅkti"), Some("read_line"));
         assert_eq!(canonical("patha_patra"), Some("read_file"));
         assert_eq!(canonical("likh_patra"), Some("write_file"));

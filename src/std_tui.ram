@@ -1,0 +1,460 @@
+// Standard terminal/TUI module, embedded into the RAM compiler as `std:tui`.
+// Import it with:  agama "std:tui" as tui
+//
+// This is the 0.45 application-layer stage-1 foundation: keyboard decoding,
+// raw-terminal lifecycle, a cell-based Unicode screen buffer (one code point
+// per cell), clipping, boxes/lines, and ANSI full-frame rendering. It performs
+// no terminal I/O unless you call enter_raw/size/read_key/screen_draw.
+// Wide/combining grapheme clusters are not merged into cells yet.
+
+pub enum Key {
+    Char(Str)
+    Enter
+    Tab
+    Backspace
+    Interrupt
+    Ctrl(Int)
+    Escape
+    Up
+    Down
+    Left
+    Right
+    Home
+    End
+    PageUp
+    PageDown
+    Delete
+    Insert
+    Timeout
+    Unknown(Int)
+}
+
+pub fn is_tty() -> Bool {
+    return term_is_tty()
+}
+
+pub fn tty_asti() -> Bool {
+    return term_is_tty()
+}
+
+pub fn enter_raw() -> Bool {
+    return term_enter_raw()
+}
+
+pub fn raw_pravesh() -> Bool {
+    return term_enter_raw()
+}
+
+pub fn leave_raw() -> Unit {
+    term_leave_raw()
+}
+
+pub fn raw_nirgam() -> Unit {
+    term_leave_raw()
+}
+
+pub fn size() -> (Int, Int) {
+    return term_size()
+}
+
+pub fn maap() -> (Int, Int) {
+    return term_size()
+}
+
+pub fn write(text: Str) -> Unit {
+    term_write(text)
+}
+
+pub fn key_name(key: Key) -> Str {
+    return match key {
+        Key.Char(ch) => "char:" + ch,
+        Key.Enter => "enter",
+        Key.Tab => "tab",
+        Key.Backspace => "backspace",
+        Key.Interrupt => "interrupt",
+        Key.Ctrl(n) => "ctrl:" + to_str(n),
+        Key.Escape => "escape",
+        Key.Up => "up",
+        Key.Down => "down",
+        Key.Left => "left",
+        Key.Right => "right",
+        Key.Home => "home",
+        Key.End => "end",
+        Key.PageUp => "pageup",
+        Key.PageDown => "pagedown",
+        Key.Delete => "delete",
+        Key.Insert => "insert",
+        Key.Timeout => "timeout",
+        Key.Unknown(b) => "unknown:" + to_str(b)
+    }
+}
+
+pub fn kunjika_nam(key: Key) -> Str {
+    return key_name(key)
+}
+
+fn next_byte(timeout_ms: Int) -> Int {
+    match term_read_byte(timeout_ms) {
+        Option.Some(b) => { return b }
+        Option.None => { return -1 }
+    }
+    return -1
+}
+
+fn decode_utf8(first: Int) -> Key {
+    if first < 0 {
+        return Key.Timeout
+    }
+    if first < 32 {
+        if first == 3 {
+            return Key.Interrupt
+        }
+        if first == 8 || first == 127 {
+            return Key.Backspace
+        }
+        if first == 9 {
+            return Key.Tab
+        }
+        if first == 10 || first == 13 {
+            return Key.Enter
+        }
+        if first >= 1 && first <= 26 {
+            return Key.Ctrl(first)
+        }
+        return Key.Unknown(first)
+    }
+    if first == 127 {
+        return Key.Backspace
+    }
+    if first < 127 {
+        return Key.Char(from_codepoint(first))
+    }
+    let mut need = 0
+    let mut cp = 0
+    let mut minimum = 0
+    if first >= 194 && first <= 223 {
+        need = 1
+        cp = first - 192
+        minimum = 128
+    } else if first >= 224 && first <= 239 {
+        need = 2
+        cp = first - 224
+        minimum = 2048
+    } else if first >= 240 && first <= 244 {
+        need = 3
+        cp = first - 240
+        minimum = 65536
+    } else {
+        return Key.Unknown(first)
+    }
+    let mut i = 0
+    while i < need {
+        let b = next_byte(100)
+        if b < 128 || b > 191 {
+            return Key.Unknown(first)
+        }
+        cp = cp * 64 + (b - 128)
+        i += 1
+    }
+    if cp < minimum || cp > 1114111 || (cp >= 55296 && cp <= 57343) {
+        return Key.Unknown(first)
+    }
+    return Key.Char(from_codepoint(cp))
+}
+
+fn decode_tilde(params: Str) -> Key {
+    if params == "1" || params == "7" || starts_with(params, "1;") || starts_with(params, "7;") {
+        return Key.Home
+    }
+    if params == "4" || params == "8" || starts_with(params, "4;") || starts_with(params, "8;") {
+        return Key.End
+    }
+    if params == "3" || starts_with(params, "3;") {
+        return Key.Delete
+    }
+    if params == "2" || starts_with(params, "2;") {
+        return Key.Insert
+    }
+    if params == "5" || starts_with(params, "5;") {
+        return Key.PageUp
+    }
+    if params == "6" || starts_with(params, "6;") {
+        return Key.PageDown
+    }
+    return Key.Unknown(27)
+}
+
+fn read_csi() -> Key {
+    let mut params = ""
+    let mut count = 0
+    while count < 12 {
+        let b = next_byte(25)
+        if b < 0 {
+            return Key.Unknown(27)
+        }
+        if (b >= 48 && b <= 57) || b == 59 {
+            params = params + from_codepoint(b)
+            count += 1
+            continue
+        }
+        if b == 65 {
+            return Key.Up
+        }
+        if b == 66 {
+            return Key.Down
+        }
+        if b == 67 {
+            return Key.Right
+        }
+        if b == 68 {
+            return Key.Left
+        }
+        if b == 72 {
+            return Key.Home
+        }
+        if b == 70 {
+            return Key.End
+        }
+        if b == 126 {
+            return decode_tilde(params)
+        }
+        return Key.Unknown(27)
+    }
+    return Key.Unknown(27)
+}
+
+fn read_escape() -> Key {
+    let b = next_byte(25)
+    if b < 0 {
+        return Key.Escape
+    }
+    if b == 91 {
+        return read_csi()
+    }
+    if b == 79 {
+        let c = next_byte(25)
+        if c == 72 {
+            return Key.Home
+        }
+        if c == 70 {
+            return Key.End
+        }
+        if c == 65 {
+            return Key.Up
+        }
+        if c == 66 {
+            return Key.Down
+        }
+        if c == 67 {
+            return Key.Right
+        }
+        if c == 68 {
+            return Key.Left
+        }
+        return Key.Unknown(27)
+    }
+    return Key.Unknown(27)
+}
+
+pub fn read_key(timeout_ms: Int) -> Key {
+    let first = next_byte(timeout_ms)
+    if first < 0 {
+        return Key.Timeout
+    }
+    if first == 27 {
+        return read_escape()
+    }
+    return decode_utf8(first)
+}
+
+pub fn kunjika_grah(timeout_ms: Int) -> Key {
+    return read_key(timeout_ms)
+}
+
+pub struct Screen {
+    width: Int
+    height: Int
+    cells: [Str]
+}
+
+pub fn screen_new(width: Int, height: Int) -> Result<Screen, Str> {
+    if width < 1 || height < 1 {
+        return Result<Screen, Str>.Err("screen dimensions must be positive")
+    }
+    if width > 1000 || height > 1000 || width * height > 1000000 {
+        return Result<Screen, Str>.Err("screen is too large (max 1000x1000 and 1000000 cells)")
+    }
+    let mut cells: [Str] = []
+    let mut i = 0
+    let total = width * height
+    while i < total {
+        push(cells, " ")
+        i += 1
+    }
+    return Result<Screen, Str>.Ok(Screen { width: width, height: height, cells: cells })
+}
+
+pub fn patal_nav(width: Int, height: Int) -> Result<Screen, Str> {
+    return screen_new(width, height)
+}
+
+pub fn screen_width(screen: Screen) -> Int {
+    return screen.width
+}
+
+pub fn patal_vistar(screen: Screen) -> Int {
+    return screen.width
+}
+
+pub fn screen_height(screen: Screen) -> Int {
+    return screen.height
+}
+
+pub fn patal_ucchray(screen: Screen) -> Int {
+    return screen.height
+}
+
+pub fn screen_clear(screen: Screen) -> Unit {
+    let mut cells = screen.cells
+    let mut i = 0
+    let total = screen.width * screen.height
+    while i < total {
+        cells[i] = " "
+        i += 1
+    }
+}
+
+pub fn patal_shodh(screen: Screen) -> Unit {
+    screen_clear(screen)
+}
+
+pub fn screen_put(screen: Screen, x: Int, y: Int, text: Str) -> Unit {
+    if y < 0 || y >= screen.height {
+        return
+    }
+    let mut cells = screen.cells
+    let mut cx = x
+    let mut i = 0
+    let n = len(text)
+    while i < n {
+        if cx >= screen.width {
+            return
+        }
+        if cx >= 0 {
+            cells[y * screen.width + cx] = text[i]
+        }
+        cx += 1
+        i += 1
+    }
+}
+
+pub fn patal_sthap(screen: Screen, x: Int, y: Int, text: Str) -> Unit {
+    screen_put(screen, x, y, text)
+}
+
+pub fn screen_row(screen: Screen, y: Int) -> Str {
+    if y < 0 || y >= screen.height {
+        return ""
+    }
+    let mut out = ""
+    let mut x = 0
+    while x < screen.width {
+        out = out + screen.cells[y * screen.width + x]
+        x += 1
+    }
+    return out
+}
+
+pub fn patal_pankti(screen: Screen, y: Int) -> Str {
+    return screen_row(screen, y)
+}
+
+pub fn screen_row_trim(screen: Screen, y: Int) -> Str {
+    return trim_end(screen_row(screen, y))
+}
+
+pub fn screen_hline(screen: Screen, x: Int, y: Int, width: Int, ch: Str) -> Unit {
+    if width <= 0 {
+        return
+    }
+    let mut cell = ch
+    if cell == "" {
+        cell = "─"
+    }
+    let mut i = 0
+    while i < width {
+        screen_put(screen, x + i, y, cell)
+        i += 1
+    }
+}
+
+pub fn screen_vline(screen: Screen, x: Int, y: Int, height: Int, ch: Str) -> Unit {
+    if height <= 0 {
+        return
+    }
+    let mut cell = ch
+    if cell == "" {
+        cell = "│"
+    }
+    let mut i = 0
+    while i < height {
+        screen_put(screen, x, y + i, cell)
+        i += 1
+    }
+}
+
+pub fn screen_fill(screen: Screen, x: Int, y: Int, width: Int, height: Int, ch: Str) -> Unit {
+    if width <= 0 || height <= 0 {
+        return
+    }
+    let mut row = 0
+    while row < height {
+        screen_hline(screen, x, y + row, width, ch)
+        row += 1
+    }
+}
+
+pub fn screen_box(screen: Screen, x: Int, y: Int, width: Int, height: Int) -> Unit {
+    if width < 2 || height < 2 {
+        return
+    }
+    screen_hline(screen, x + 1, y, width - 2, "─")
+    screen_hline(screen, x + 1, y + height - 1, width - 2, "─")
+    screen_vline(screen, x, y + 1, height - 2, "│")
+    screen_vline(screen, x + width - 1, y + 1, height - 2, "│")
+    screen_put(screen, x, y, "┌")
+    screen_put(screen, x + width - 1, y, "┐")
+    screen_put(screen, x, y + height - 1, "└")
+    screen_put(screen, x + width - 1, y + height - 1, "┘")
+}
+
+pub fn patal_chaturasra(screen: Screen, x: Int, y: Int, width: Int, height: Int) -> Unit {
+    screen_box(screen, x, y, width, height)
+}
+
+pub fn screen_frame(screen: Screen) -> Str {
+    let esc = from_codepoint(27)
+    let mut out = esc + "[?25l" + esc + "[H"
+    let mut y = 0
+    while y < screen.height {
+        out = out + screen_row(screen, y) + esc + "[K"
+        if y + 1 < screen.height {
+            out = out + "\r\n"
+        }
+        y += 1
+    }
+    out = out + esc + "[J" + esc + "[?25h"
+    return out
+}
+
+pub fn patal_chitra(screen: Screen) -> Str {
+    return screen_frame(screen)
+}
+
+pub fn screen_draw(screen: Screen) -> Unit {
+    term_write(screen_frame(screen))
+}
+
+pub fn patal_lekha(screen: Screen) -> Unit {
+    screen_draw(screen)
+}

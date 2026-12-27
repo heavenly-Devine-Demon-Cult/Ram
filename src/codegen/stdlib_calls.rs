@@ -129,6 +129,69 @@ impl Cg {
         line: usize,
     ) -> Result<Option<(String, CType)>, String> {
         let result = match canon {
+            "term_is_tty" => {
+                let label = "`term_is_tty`/`tty_asti`";
+                self.std_check(args, 0, label, line)?;
+                ("ram_term_is_tty()".to_string(), CType::Bool)
+            }
+            "term_enter_raw" => {
+                let label = "`term_enter_raw`/`tty_raw_pravesh`";
+                self.std_check(args, 0, label, line)?;
+                ("ram_term_enter_raw()".to_string(), CType::Bool)
+            }
+            "term_leave_raw" => {
+                let label = "`term_leave_raw`/`tty_raw_nirgam`";
+                self.std_check(args, 0, label, line)?;
+                (
+                    "({{ ram_term_leave_raw(); (void)0; }})".to_string(),
+                    CType::Unit,
+                )
+            }
+            "term_size" => {
+                let label = "`term_size`/`tty_maap`";
+                self.std_check(args, 0, label, line)?;
+                let cols = self.fresh("cols");
+                let rows = self.fresh("rows");
+                let tup = self.fresh("size");
+                let tuple_ct =
+                    CType::Tuple(Box::leak(vec![CType::Int, CType::Int].into_boxed_slice()));
+                (
+                    format!(
+                        "({{ int64_t {cols} = 80; int64_t {rows} = 24; RamTuple* {tup} = ram_tuple_new(2); ram_term_size(&{cols}, &{rows}); {tup}->data[0] = {}; {tup}->data[1] = {}; {tup}; }})",
+                        store_u64(CType::Int, &cols),
+                        store_u64(CType::Int, &rows)
+                    ),
+                    tuple_ct,
+                )
+            }
+            "term_read_byte" => {
+                let label = "`term_read_byte`/`tty_ank_path`";
+                self.std_check(args, 1, label, line)?;
+                let timeout = self.std_int(&args[0], label, "an Int timeout in ms", line)?;
+                let et = self.builtin_enum_ct("Option", &[CType::Int]);
+                let etn = et.c_name();
+                let btmp = self.fresh("tb");
+                let otmp = self.fresh("topt");
+                (
+                    format!(
+                        "({{ int64_t {btmp} = ram_term_read_byte({timeout}); {etn} {otmp} = {{0}}; if ({btmp} >= 0) {{ {otmp}.tag = 0; {otmp}.p0 = {}; }} else {{ {otmp}.tag = 1; }} {otmp}; }})",
+                        store_u64(CType::Int, &btmp)
+                    ),
+                    et,
+                )
+            }
+            "term_write" => {
+                let label = "`term_write`/`tty_lekha`";
+                self.std_check(args, 1, label, line)?;
+                let s = self.std_str(&args[0], label, "a Str", line)?;
+                (
+                    format!(
+                        "({{ const char* __ram_tw = {}; ram_term_write(__ram_tw); (void)0; }})",
+                        s
+                    ),
+                    CType::Unit,
+                )
+            }
             "thread_spawn" => {
                 let label = "`thread_spawn`/`sutra_arambh`";
                 self.std_check(args, 2, label, line)?;

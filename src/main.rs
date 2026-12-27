@@ -1,6 +1,6 @@
 //! RAM command line interface.
 //!
-//!   ram new <dir>                  create a project (ram.toml, src/, tests/, examples/)
+//!   ram new <dir> [--template]     create a project (cli by default, or tui)
 //!   ram init [dir]                 initialize a project in an existing directory
 //!   ram run [file.ram] [-- args]   interpret a file or the project entry point
 //!   ram build [file.ram] [-o exe]  compile natively via C + clang/gcc
@@ -27,6 +27,7 @@ mod netlib;
 mod parser;
 mod project;
 mod stdlib;
+mod term;
 mod test_runner;
 mod token;
 
@@ -42,7 +43,7 @@ fn usage() {
         "RAM {VERSION} - Sanskrit-rooted, English-aliased programming language
 
 USAGE:
-    ram new <dir>                      Create a new RAM project
+    ram new <dir> [--template cli|tui] Create a new RAM project (default: cli)
     ram init [dir]                     Initialize a project in an existing directory
     ram run [file.ram] [-- args...]    Interpret a file, or the project entry
     ram build [file.ram] [options]     Compile to a native binary (via C + clang/gcc)
@@ -201,12 +202,44 @@ fn main() {
         }
         "help" | "--help" | "-h" => usage(),
         "new" => {
-            if args.len() != 3 {
-                die("usage: ram new <dir>");
+            let usage = "usage: ram new <dir> [--template cli|tui]";
+            let mut target: Option<PathBuf> = None;
+            let mut template = "cli".to_string();
+            let mut i = 2;
+            while i < args.len() {
+                let arg = &args[i];
+                if arg == "--template" {
+                    i += 1;
+                    if i >= args.len() {
+                        die(usage);
+                    }
+                    template = args[i].clone();
+                } else if let Some(value) = arg.strip_prefix("--template=") {
+                    template = value.to_string();
+                } else if arg.starts_with('-') {
+                    die(usage);
+                } else if target.is_some() {
+                    die(usage);
+                } else {
+                    target = Some(PathBuf::from(arg));
+                }
+                i += 1;
             }
-            let target = Path::new(&args[2]);
-            project::new_project(target).unwrap_or_else(|e| die(&e));
-            println!("created RAM project at {}", target.display());
+            let Some(target) = target else {
+                die(usage);
+            };
+            if template != "cli" && template != "tui" {
+                die(&format!(
+                    "unknown project template `{}` (available: cli, tui)",
+                    template
+                ));
+            }
+            project::new_project(&target, &template).unwrap_or_else(|e| die(&e));
+            println!(
+                "created RAM project at {} ({} template)",
+                target.display(),
+                template
+            );
         }
         "init" => {
             if args.len() > 3 {

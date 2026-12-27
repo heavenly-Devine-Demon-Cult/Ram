@@ -26,4 +26,5 @@ mod tooling;
 mod traits;
 mod traits_v3;
 mod traits_v4;
+mod tui;
 mod tuples_gc;

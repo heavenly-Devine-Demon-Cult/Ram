@@ -710,12 +710,17 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                         Some(Type::Int)
                     }
                     "channel_send" | "channel_close" | "mutex_lock" | "mutex_unlock"
-                    | "atomic_store" => Some(Type::Unit),
+                    | "atomic_store" | "term_leave_raw" | "term_write" => Some(Type::Unit),
                     "channel_try_send"
                     | "channel_is_closed"
                     | "mutex_try_lock"
-                    | "atomic_compare_exchange" => Some(Type::Bool),
-                    "channel_recv" | "channel_try_recv" => Some(Type::Option(Box::new(Type::Int))),
+                    | "atomic_compare_exchange"
+                    | "term_is_tty"
+                    | "term_enter_raw" => Some(Type::Bool),
+                    "channel_recv" | "channel_try_recv" | "term_read_byte" => {
+                        Some(Type::Option(Box::new(Type::Int)))
+                    }
+                    "term_size" => Some(Type::Tuple(vec![Type::Int, Type::Int])),
                     _ => None,
                 }
             }

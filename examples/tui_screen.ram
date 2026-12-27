@@ -1,0 +1,21 @@
+// 0.45 application layer — headless std:tui screen-buffer rendering.
+// This example performs no terminal I/O, so it runs safely in tests and pipes.
+
+agama "std:tui" as tui
+
+kriya chitra_banao() -> Result<tui.Screen, Str> {
+    dhruva screen = tui.patal_nav(28, 7)?
+    tui.patal_chaturasra(screen, 0, 0, 28, 7)
+    tui.patal_sthap(screen, 2, 2, "Namaste, RAM TUI!")
+    tui.screen_hline(screen, 2, 4, 12, "─")
+    phala Result<tui.Screen, Str>.Ok(screen)
+}
+
+milana chitra_banao() {
+    Result.Ok(screen) => {
+        likh_pankti(anta_shodhay(tui.patal_pankti(screen, 0)))
+        likh_pankti(anta_shodhay(tui.patal_pankti(screen, 2)))
+        likh_pankti(anta_shodhay(tui.patal_pankti(screen, 4)))
+    }
+    Result.Err(message) => { likh_pankti("error: " + message) }
+}

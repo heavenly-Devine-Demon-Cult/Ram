@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::concurrency::{self, ChanRecv};
-use crate::{netlib, stdlib};
+use crate::{netlib, stdlib, term};
 
 fn check_args(args: &[Value], n: usize, label: &str, line: usize) -> Result<(), EvalErr> {
     if args.len() != n {
@@ -173,6 +173,48 @@ pub(crate) fn call_stdlib(
     line: usize,
 ) -> Result<Option<Value>, EvalErr> {
     let out = match canon {
+        "term_is_tty" => {
+            let label = "`term_is_tty`/`tty_asti`";
+            check_args(args, 0, label, line)?;
+            Value::Bool(term::is_tty())
+        }
+        "term_enter_raw" => {
+            let label = "`term_enter_raw`/`tty_raw_pravesh`";
+            check_args(args, 0, label, line)?;
+            let ok = term::enter_raw()
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Bool(ok)
+        }
+        "term_leave_raw" => {
+            let label = "`term_leave_raw`/`tty_raw_nirgam`";
+            check_args(args, 0, label, line)?;
+            term::leave_raw().map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Unit
+        }
+        "term_size" => {
+            let label = "`term_size`/`tty_maap`";
+            check_args(args, 0, label, line)?;
+            let (cols, rows) = term::size();
+            Value::Tuple(vec![Value::Int(cols), Value::Int(rows)])
+        }
+        "term_read_byte" => {
+            let label = "`term_read_byte`/`tty_ank_path`";
+            check_args(args, 1, label, line)?;
+            let timeout = want_int(&args[0], label, "an Int timeout in ms", line)?;
+            match term::read_byte(timeout)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?
+            {
+                Some(b) => some(Type::Int, Value::Int(b)),
+                None => none(Type::Int),
+            }
+        }
+        "term_write" => {
+            let label = "`term_write`/`tty_lekha`";
+            check_args(args, 1, label, line)?;
+            let s = want_str(&args[0], label, "a Str", line)?;
+            term::write(s).map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Unit
+        }
         "thread_join" => {
             let label = "`thread_join`/`sutra_milan`";
             check_args(args, 1, label, line)?;

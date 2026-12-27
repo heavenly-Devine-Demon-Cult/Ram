@@ -1225,24 +1225,152 @@ fn write_new(path: &Path, content: &str) -> Result<(), String> {
     fs::write(path, content).map_err(|e| format!("cannot write `{}`: {}", path.display(), e))
 }
 
-fn template_files(name: &str) -> Vec<(String, String)> {
+fn template_files(name: &str, template: &str) -> Result<Vec<(String, String)>, String> {
     let manifest = format!(
         "[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n[dependencies]\n",
         name
     );
-    let main = "// RAM project entry point. Run with `ram run`, build with `ram build`.\n\nkriya namaskar() -> vakya {\n    phala \"Namaste from RAM!\"\n}\n\nlikh_pankti(namaskar())\n";
-    let test = "// Tests are top-level functions named `test_*` with no parameters.\n// `ram test` discovers them in tests/ and runs both interpreter and native modes.\n\nkriya test_sankhya() {\n    samata_pariksha(2 + 2, 4)\n    pratijna(2 + 2 == 4)\n}\n\nkriya test_vakya() {\n    samata_pariksha(\"ra\" + \"ma\", \"rama\")\n}\n";
-    let example = "kriya udaharan() -> vakya {\n    phala \"Example: \" + namaskar()\n}\n\nkriya namaskar() -> vakya {\n    phala \"Namaste from RAM!\"\n}\n\nlikh_pankti(udaharan())\n";
-    vec![
-        ("ram.toml".to_string(), manifest),
-        ("src/main.ram".to_string(), main.to_string()),
-        ("tests/basic_test.ram".to_string(), test.to_string()),
-        ("examples/hello.ram".to_string(), example.to_string()),
-        (".gitignore".to_string(), "/.ram/\n/target/\n".to_string()),
-    ]
+    let gitignore = "/.ram/\n/target/\n".to_string();
+    if template == "cli" {
+        let main = "// RAM project entry point. Run with `ram run`, build with `ram build`.\n\nkriya namaskar() -> vakya {\n    phala \"Namaste from RAM!\"\n}\n\nlikh_pankti(namaskar())\n";
+        let test = "// Tests are top-level functions named `test_*` with no parameters.\n// `ram test` discovers them in tests/ and runs both interpreter and native modes.\n\nkriya test_sankhya() {\n    samata_pariksha(2 + 2, 4)\n    pratijna(2 + 2 == 4)\n}\n\nkriya test_vakya() {\n    samata_pariksha(\"ra\" + \"ma\", \"rama\")\n}\n";
+        let example = "kriya udaharan() -> vakya {\n    phala \"Example: \" + namaskar()\n}\n\nkriya namaskar() -> vakya {\n    phala \"Namaste from RAM!\"\n}\n\nlikh_pankti(udaharan())\n";
+        return Ok(vec![
+            ("ram.toml".to_string(), manifest),
+            ("src/main.ram".to_string(), main.to_string()),
+            ("tests/basic_test.ram".to_string(), test.to_string()),
+            ("examples/hello.ram".to_string(), example.to_string()),
+            (".gitignore".to_string(), gitignore),
+        ]);
+    }
+    if template == "tui" {
+        let main = r#"// RAM TUI application template. Run with `ram run` in an interactive terminal.
+// Press q or Ctrl-C to quit; any other key updates the screen.
+
+agama "std:tui" as tui
+
+kriya chitra_banao(screen: tui.Screen, count: purnanka, last: tui.Key) -> Unit {
+    tui.patal_shodh(screen)
+    dhruva w = tui.screen_width(screen)
+    dhruva h = tui.screen_height(screen)
+    tui.patal_chaturasra(screen, 0, 0, w, h)
+    tui.patal_sthap(screen, 2, 2, "Namaste — RAM TUI")
+    tui.patal_sthap(screen, 2, 4, "Last key: " + tui.kunjika_nam(last))
+    tui.patal_sthap(screen, 2, 6, "Key count: " + to_str(count))
+    yadi h >= 9 {
+        tui.patal_sthap(screen, 2, h - 2, "q / Ctrl-C: quit   any other key: update")
+    }
 }
 
-pub fn new_project(target: &Path) -> Result<(), String> {
+kriya mukhya() -> Unit {
+    yadi !tui.tty_asti() {
+        likh_pankti("This TUI template needs an interactive terminal.")
+        phala
+    }
+    yadi !tui.raw_pravesh() {
+        likh_pankti("Could not enter raw terminal mode.")
+        phala
+    }
+    dhruva dims = tui.maap()
+    dhruva cols = dims.0
+    dhruva rows = dims.1
+    yadi cols < 20 || rows < 8 {
+        tui.raw_nirgam()
+        likh_pankti("Terminal is too small (need at least 20x8).")
+        phala
+    }
+    dhruva made = tui.patal_nav(min(cols, 1000), min(rows, 1000))
+    milana made {
+        Result.Ok(screen) => {
+            cara running = true
+            cara count = 0
+            cara last: tui.Key = tui.Key.Timeout
+            yavat running {
+                chitra_banao(screen, count, last)
+                tui.patal_lekha(screen)
+                last = tui.kunjika_grah(250)
+                dhruva is_quit = milana last {
+                    tui.Key.Char(ch) => ch == "q" || ch == "Q",
+                    tui.Key.Interrupt => true,
+                    tui.Key.Timeout => false,
+                    _ => false
+                }
+                yadi is_quit {
+                    running = false
+                }
+                yadi !is_quit && tui.kunjika_nam(last) != "timeout" {
+                    count += 1
+                }
+            }
+            dhruva esc = from_codepoint(27)
+            tui.write(esc + "[2J" + esc + "[H")
+            tui.raw_nirgam()
+        }
+        Result.Err(message) => {
+            tui.raw_nirgam()
+            likh_pankti("Could not create screen: " + message)
+        }
+    }
+}
+
+mukhya()
+"#;
+        let test = r#"agama "std:tui" as tui
+
+kriya test_patal() {
+    milana tui.patal_nav(16, 5) {
+        Result.Ok(screen) => {
+            tui.patal_chaturasra(screen, 0, 0, 16, 5)
+            tui.patal_sthap(screen, 2, 1, "नमस्ते")
+            samata_pariksha(tui.patal_pankti(screen, 0), "┌" + repeat("─", 14) + "┐")
+            samata_pariksha(tui.patal_pankti(screen, 1), "│ नमस्ते       │")
+            tui.patal_shodh(screen)
+            samata_pariksha(tui.screen_row_trim(screen, 1), "")
+        }
+        Result.Err(message) => {
+            pratijna(false)
+        }
+    }
+}
+
+kriya test_kunjika() {
+    samata_pariksha(tui.kunjika_nam(tui.Key.Up), "up")
+    samata_pariksha(tui.kunjika_nam(tui.Key.Char("q")), "char:q")
+    samata_pariksha(tui.kunjika_nam(tui.Key.Timeout), "timeout")
+}
+"#;
+        let example = r#"agama "std:tui" as tui
+
+kriya pradarshay() -> Unit {
+    milana tui.patal_nav(24, 5) {
+        Result.Ok(screen) => {
+            tui.patal_chaturasra(screen, 0, 0, 24, 5)
+            tui.patal_sthap(screen, 2, 2, "Namaste from TUI")
+            likh_pankti(tui.screen_row_trim(screen, 0))
+            likh_pankti(tui.screen_row_trim(screen, 2))
+            likh_pankti(tui.screen_row_trim(screen, 4))
+        }
+        Result.Err(message) => { likh_pankti(message) }
+    }
+}
+
+pradarshay()
+"#;
+        return Ok(vec![
+            ("ram.toml".to_string(), manifest),
+            ("src/main.ram".to_string(), main.to_string()),
+            ("tests/tui_test.ram".to_string(), test.to_string()),
+            ("examples/hello.ram".to_string(), example.to_string()),
+            (".gitignore".to_string(), gitignore),
+        ]);
+    }
+    Err(format!(
+        "unknown project template `{}` (available: cli, tui)",
+        template
+    ))
+}
+
+pub fn new_project(target: &Path, template: &str) -> Result<(), String> {
     if target.exists() {
         return Err(format!(
             "destination `{}` already exists (use `ram init` inside an existing directory)",
@@ -1268,9 +1396,10 @@ pub fn new_project(target: &Path) -> Result<(), String> {
             raw_name
         ));
     }
+    let files = template_files(&name, template)?;
     fs::create_dir_all(target)
         .map_err(|e| format!("cannot create `{}`: {}", target.display(), e))?;
-    for (rel, content) in template_files(&name) {
+    for (rel, content) in files {
         write_new(&target.join(rel), &content)?;
     }
     Ok(())
@@ -1304,7 +1433,7 @@ pub fn init_project(target: &Path) -> Result<(), String> {
     if name.is_empty() || !is_valid_package_name(&name) {
         name = "ram_project".to_string();
     }
-    for (rel, content) in template_files(&name) {
+    for (rel, content) in template_files(&name, "cli")? {
         let path = root.join(&rel);
         if path.exists() {
             if rel == ".gitignore" {
