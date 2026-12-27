@@ -28,4 +28,5 @@ mod traits;
 mod traits_v3;
 mod traits_v4;
 mod tui;
+mod tui_v2;
 mod tuples_gc;

@@ -1,0 +1,30 @@
+agama "std:tui" as tui
+
+fn show(text: Str) -> Str {
+    return replace(text, from_codepoint(27), "<ESC>")
+}
+
+match tui.screen_new(28, 8) {
+    Result.Ok(screen) => {
+        let title_style = tui.style(tui.Color.BrightCyan, tui.Color.Default, tui.attr_add(0, tui.attr_bold()))
+        let accent = tui.style(tui.Color.Yellow, tui.Color.Default, tui.attr_add(0, tui.attr_bold()))
+        let selected = tui.style(tui.Color.Black, tui.Color.White, tui.attr_add(0, tui.attr_reverse()))
+        tui.screen_panel(screen, 0, 0, 28, 5, " RAM TUI 0.47 ", title_style)
+        tui.screen_put_styled(screen, 2, 1, "Shaili + widget + diff", accent)
+        tui.screen_progress(screen, 2, 2, 24, 70, 100, accent)
+        let items = ["Namaste", "Sanskrit", "English", "RAM"]
+        let top = tui.screen_list(screen, 0, 5, 28, 3, items, 1, 0, 0, selected)
+        likh_pankti("top=", top, " shaili=", tui.screen_style_at(screen, 0, 0))
+        likh_pankti("selected=", tui.screen_style_at(screen, 0, 6))
+        likh_pankti("ansi=", show(tui.style_ansi(title_style)))
+        let mut y = 0
+        while y < 8 {
+            likh_pankti("[" + tui.screen_row_trim(screen, y) + "]")
+            y += 1
+        }
+        let previous = tui.screen_copy(screen)
+        tui.screen_put(screen, 2, 1, "S")
+        likh_pankti("diff=", show(tui.screen_diff(previous, screen)))
+    }
+    Result.Err(message) => likh_pankti(message)
+}

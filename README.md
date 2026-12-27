@@ -8,7 +8,7 @@ RAM is an independent, general-purpose programming language written in Rust. Its
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
-**Version 0.46.0** — Async runtime foundations. The current release adds `async fn`/`asamakalik kriya` task functions and `await`/`pratiksha`, task handles with timeout, try-await and cooperative cancellation, and an Int-carrying task bridge that keeps RAM's no-shared-GC-object rule. It is a deliberately scalar stage 1: tasks are OS threads with `Int` arguments/results, not a full event-loop scheduler or async networking layer. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
+**Version 0.47.0** — TUI stage 2: styles, diff redraw, events and widgets. The current release extends `std:tui` with color and attribute styles, incremental screen patches, mouse/bracketed-paste/focus event decoding, and higher-level drawing widgets (panels, wrapped text, progress bars and scrollable lists) in both backends. It remains a terminal UI toolkit: there is still no desktop GUI/windowing layer, mobile packaging, grapheme-cluster/wide-cell layout or async event-loop scheduler. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
 
 ## Quick start
 
@@ -78,7 +78,7 @@ while i < 10 {
 - **Projects and tooling:** `ram.toml` manifests with path/git dependencies, deterministic lockfiles, build caching, `ram new`/`init`/`run`/`build`/`test`/`check`/`doc`/`emit-c`, assertion helpers, dual-mode tests and VS Code syntax highlighting.
 - **Native C interop:** call C libraries through a small explicit FFI boundary. FFI programs are built natively; the interpreter rejects extern declarations rather than silently skipping them.
 - **Concurrency and async foundations:** spawn top-level workers or `async fn` tasks, communicate through bounded `Int` channels, and share counters with mutexes and atomics in both backends. Async calls return task handles for `await`, timeout, try-await and cooperative cancellation. Tasks never share GC objects; native threads use private GC heaps.
-- **Terminal/TUI foundation:** raw terminal input/output helpers and the embedded `std:tui` module provide key decoding, a Unicode cell screen buffer, clipping, boxes/lines and ANSI frame rendering in both backends; `ram new --template tui` starts a working interactive project.
+- **Terminal/TUI toolkit:** raw terminal input/output helpers and the embedded `std:tui` module provide key and mouse/paste/focus event decoding, styled Unicode cell buffers, diff redraw, clipping, panels, wrapped text, progress bars and scrollable lists in both backends; `ram new --template tui` starts a working interactive project.
 
 The [language reference](docs/REFERENCE.md) documents the syntax, builtins, stdlib, tooling and limitations in detail. The [FFI guide](docs/FFI.md) covers ABI types, strings, pointers, callbacks, linking and ownership.
 
@@ -120,9 +120,9 @@ milana chitra_banao() {
 }
 ```
 
-The underlying builtins are `term_is_tty`, `term_enter_raw`, `term_leave_raw`, `term_size`, `term_read_byte` and `term_write` (with `tty_*` Sanskrit aliases). `std:tui` adds `read_key`, `key_name`, the `Screen` buffer and drawing helpers, plus aliases such as `patal_nav`, `patal_sthap` and `patal_lekha`. The paired headless examples are [`examples/tui_screen.ram`](examples/tui_screen.ram) and [`examples/tui_screen_en.ram`](examples/tui_screen_en.ram); `ram new --template tui` creates a working raw-terminal app with tests.
+The underlying builtins are `term_is_tty`, `term_enter_raw`, `term_leave_raw`, `term_size`, `term_read_byte` and `term_write` (with `tty_*` Sanskrit aliases). `std:tui` adds `read_key`, `read_event`, `key_name`, event-name and terminal-mode helpers, the `Screen` buffer and drawing helpers, plus aliases such as `patal_nav`, `patal_sthap` and `patal_lekha`. The paired headless examples are [`examples/tui_screen.ram`](examples/tui_screen.ram) / [`examples/tui_screen_en.ram`](examples/tui_screen_en.ram) and [`examples/tui_widgets.ram`](examples/tui_widgets.ram) / [`examples/tui_widgets_en.ram`](examples/tui_widgets_en.ram); `ram new --template tui` creates a working raw-terminal app with tests.
 
-Stage 1 is terminal-only: screens store one Unicode code point per cell and redraw full ANSI frames. Color/style cells, grapheme-cluster widths, mouse/paste/focus events, diff redraws, desktop GUI toolkits, mobile packaging and an event-loop scheduler are not part of 0.45.0 yet. See the [language reference](docs/REFERENCE.md) for the full API and limitations.
+0.47.0 adds styled cells (`style`, `Color`, `attr_*`, `screen_put_styled`, `screen_set_style`), `screen_copy`/`screen_diff`/`screen_draw_diff`, rich events (`read_event` for keys, SGR mouse, bracketed paste and focus, with `enable_events`/`disable_events`) and widgets (`screen_panel`, `screen_wrap`, `screen_progress`, `screen_list`, `screen_center`). Screens still store one Unicode code point per cell; grapheme clusters/wide East Asian columns, terminal resize signal events, high-level forms/tables/dialogs, desktop GUI toolkits, mobile packaging and an async event-loop scheduler are not included yet. See the [language reference](docs/REFERENCE.md) for the full API and limitations.
 
 ## Native FFI in brief
 
@@ -172,7 +172,7 @@ End-to-end tests live in `tests/cli/` and target both the interpreter and native
 
 ## Roadmap
 
-Application layers are underway: 0.45.0 provides the terminal/TUI foundation and 0.46.0 adds scalar async task foundations. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, desktop GUI toolkits and mobile packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling such as a REPL, formatter and language server, compiler performance work and self-hosting experiments are also planned.
+Application layers are underway: 0.45.0 provides the terminal/TUI foundation, 0.46.0 adds scalar async task foundations, and 0.47.0 adds styled cells, diff redraw, rich input events and higher-level TUI widgets. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, desktop GUI toolkits and mobile packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling such as a REPL, formatter and language server, compiler performance work and self-hosting experiments are also planned.
 
 ## License
 

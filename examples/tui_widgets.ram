@@ -1,0 +1,30 @@
+agama "std:tui" as tui
+
+fn dikha(text: Str) -> Str {
+    return parivartay(text, from_codepoint(27), "<ESC>")
+}
+
+milana tui.patal_nav(28, 8) {
+    Result.Ok(screen) => {
+        let shirsh = tui.style(tui.Color.BrightCyan, tui.Color.Default, tui.attr_add(0, tui.attr_bold()))
+        let bala = tui.style(tui.Color.Yellow, tui.Color.Default, tui.attr_add(0, tui.attr_bold()))
+        let chayan = tui.style(tui.Color.Black, tui.Color.White, tui.attr_add(0, tui.attr_reverse()))
+        tui.patal_patti(screen, 0, 0, 28, 5, " RAM TUI 0.47 ", shirsh)
+        tui.patal_sthap_shaili(screen, 2, 1, "Shaili + widget + diff", bala)
+        tui.screen_progress(screen, 2, 2, 24, 70, 100, bala)
+        let suchi = ["Namaste", "Sanskrit", "English", "RAM"]
+        let top = tui.patal_suchi(screen, 0, 5, 28, 3, suchi, 1, 0, 0, chayan)
+        likh_pankti("top=", top, " shaili=", tui.screen_style_at(screen, 0, 0))
+        likh_pankti("selected=", tui.screen_style_at(screen, 0, 6))
+        likh_pankti("ansi=", dikha(tui.style_ansi(shirsh)))
+        let mut y = 0
+        while y < 8 {
+            likh_pankti("[" + trim_end(tui.patal_pankti(screen, y)) + "]")
+            y += 1
+        }
+        let purva = tui.patal_pratilipi(screen)
+        tui.patal_sthap(screen, 2, 1, "S")
+        likh_pankti("diff=", dikha(tui.patal_antara(purva, screen)))
+    }
+    Result.Err(message) => likh_pankti(message)
+}

@@ -1,11 +1,12 @@
 // Standard terminal/TUI module, embedded into the RAM compiler as `std:tui`.
 // Import it with:  agama "std:tui" as tui
 //
-// This is the 0.45 application-layer stage-1 foundation: keyboard decoding,
-// raw-terminal lifecycle, a cell-based Unicode screen buffer (one code point
-// per cell), clipping, boxes/lines, and ANSI full-frame rendering. It performs
-// no terminal I/O unless you call enter_raw/size/read_key/screen_draw.
-// Wide/combining grapheme clusters are not merged into cells yet.
+// 0.45 introduced keyboard decoding, raw-terminal lifecycle and a cell-based
+// Unicode screen buffer. 0.47 adds styled cells, diff redraw, rich input
+// events (mouse, bracketed paste, focus) and higher-level drawing widgets.
+// It performs no terminal I/O unless you call enter_raw/size/read_key/read_event/
+// screen_draw or the mode helpers. Wide/combining grapheme clusters are not
+// merged into cells yet.
 
 pub enum Key {
     Char(Str)
@@ -27,6 +28,143 @@ pub enum Key {
     Insert
     Timeout
     Unknown(Int)
+}
+
+pub enum Color {
+    Default
+    Black
+    Red
+    Green
+    Yellow
+    Blue
+    Magenta
+    Cyan
+    White
+    BrightBlack
+    BrightRed
+    BrightGreen
+    BrightYellow
+    BrightBlue
+    BrightMagenta
+    BrightCyan
+    BrightWhite
+}
+
+fn clamp_attrs(attrs: Int) -> Int {
+    if attrs < 0 {
+        return 0
+    }
+    if attrs > 255 {
+        return 255
+    }
+    return attrs
+}
+
+pub fn color_code(color: Color) -> Int {
+    return match color {
+        Color.Default => 0,
+        Color.Black => 1,
+        Color.Red => 2,
+        Color.Green => 3,
+        Color.Yellow => 4,
+        Color.Blue => 5,
+        Color.Magenta => 6,
+        Color.Cyan => 7,
+        Color.White => 8,
+        Color.BrightBlack => 9,
+        Color.BrightRed => 10,
+        Color.BrightGreen => 11,
+        Color.BrightYellow => 12,
+        Color.BrightBlue => 13,
+        Color.BrightMagenta => 14,
+        Color.BrightCyan => 15,
+        Color.BrightWhite => 16
+    }
+}
+
+pub fn attr_bold() -> Int { return 1 }
+pub fn attr_dim() -> Int { return 2 }
+pub fn attr_italic() -> Int { return 4 }
+pub fn attr_underline() -> Int { return 8 }
+pub fn attr_blink() -> Int { return 16 }
+pub fn attr_reverse() -> Int { return 32 }
+pub fn attr_hidden() -> Int { return 64 }
+pub fn attr_strike() -> Int { return 128 }
+
+pub fn attr_add(attrs: Int, flag: Int) -> Int {
+    let mut value = clamp_attrs(attrs)
+    if flag <= 0 {
+        return value
+    }
+    if (value / flag) % 2 == 0 {
+        value = value + flag
+        if value > 255 {
+            value = 255
+        }
+    }
+    return value
+}
+
+// Packed style: attrs * 1000000 + fg_code * 1000 + bg_code.
+// Color code 0 means terminal default; 1..8 are normal colors and 9..16 bright.
+pub fn style(fg: Color, bg: Color, attrs: Int) -> Int {
+    return clamp_attrs(attrs) * 1000000 + color_code(fg) * 1000 + color_code(bg)
+}
+
+pub fn style_fg(value: Int, fg: Color) -> Int {
+    return (value / 1000000) * 1000000 + color_code(fg) * 1000 + value % 1000
+}
+
+pub fn style_bg(value: Int, bg: Color) -> Int {
+    return (value / 1000) * 1000 + color_code(bg)
+}
+
+pub fn style_attrs(value: Int, attrs: Int) -> Int {
+    return clamp_attrs(attrs) * 1000000 + value % 1000000
+}
+
+pub fn style_add_attr(value: Int, flag: Int) -> Int {
+    return style_attrs(value, attr_add(value / 1000000, flag))
+}
+
+fn attr_enabled(attrs: Int, flag: Int) -> Bool {
+    if flag <= 0 {
+        return false
+    }
+    return (attrs / flag) % 2 == 1
+}
+
+pub fn style_ansi(value: Int) -> Str {
+    let esc = from_codepoint(27)
+    let mut attrs = value / 1000000
+    let mut fg = (value % 1000000) / 1000
+    let mut bg = value % 1000
+    if attrs < 0 { attrs = 0 }
+    if attrs > 255 { attrs = 255 }
+    if fg < 0 { fg = 0 }
+    if fg > 16 { fg = 16 }
+    if bg < 0 { bg = 0 }
+    if bg > 16 { bg = 16 }
+    let mut out = esc + "[0"
+    if attr_enabled(attrs, attr_bold()) { out = out + ";1" }
+    if attr_enabled(attrs, attr_dim()) { out = out + ";2" }
+    if attr_enabled(attrs, attr_italic()) { out = out + ";3" }
+    if attr_enabled(attrs, attr_underline()) { out = out + ";4" }
+    if attr_enabled(attrs, attr_blink()) { out = out + ";5" }
+    if attr_enabled(attrs, attr_reverse()) { out = out + ";7" }
+    if attr_enabled(attrs, attr_hidden()) { out = out + ";8" }
+    if attr_enabled(attrs, attr_strike()) { out = out + ";9" }
+    if fg >= 1 && fg <= 8 {
+        out = out + ";" + to_str(29 + fg)
+    } else if fg >= 9 && fg <= 16 {
+        out = out + ";" + to_str(81 + fg)
+    }
+    if bg >= 1 && bg <= 8 {
+        out = out + ";" + to_str(39 + bg)
+    } else if bg >= 9 && bg <= 16 {
+        out = out + ";" + to_str(91 + bg)
+    }
+    return out + "m"
 }
 
 pub fn is_tty() -> Bool {
@@ -271,10 +409,348 @@ pub fn kunjika_grah(timeout_ms: Int) -> Key {
     return read_key(timeout_ms)
 }
 
+pub enum MouseKind {
+    Press
+    Release
+    Drag
+    Move
+    ScrollUp
+    ScrollDown
+    Unknown
+}
+
+pub struct MouseEvent {
+    x: Int
+    y: Int
+    button: Int
+    kind: MouseKind
+}
+
+pub enum Event {
+    Key(Key)
+    Mouse(MouseEvent)
+    Paste(Str)
+    Focus(Bool)
+    Timeout
+}
+
+pub fn mouse_kind_name(kind: MouseKind) -> Str {
+    return match kind {
+        MouseKind.Press => "press",
+        MouseKind.Release => "release",
+        MouseKind.Drag => "drag",
+        MouseKind.Move => "move",
+        MouseKind.ScrollUp => "scroll-up",
+        MouseKind.ScrollDown => "scroll-down",
+        MouseKind.Unknown => "unknown"
+    }
+}
+
+fn focus_name(gained: Bool) -> Str {
+    return match gained {
+        true => "focus:true",
+        false => "focus:false"
+    }
+}
+
+pub fn event_name(event: Event) -> Str {
+    return match event {
+        Event.Key(key) => "key:" + key_name(key),
+        Event.Mouse(m) => "mouse:" + mouse_kind_name(m.kind) + ":" + to_str(m.button) + ":" + to_str(m.x) + ":" + to_str(m.y),
+        Event.Paste(text) => "paste:" + text,
+        Event.Focus(gained) => focus_name(gained),
+        Event.Timeout => "timeout"
+    }
+}
+
+pub fn enable_mouse() -> Unit {
+    let esc = from_codepoint(27)
+    term_write(esc + "[?1000h" + esc + "[?1002h" + esc + "[?1006h")
+}
+
+pub fn disable_mouse() -> Unit {
+    let esc = from_codepoint(27)
+    term_write(esc + "[?1006l" + esc + "[?1002l" + esc + "[?1000l")
+}
+
+pub fn enable_paste() -> Unit {
+    term_write(from_codepoint(27) + "[?2004h")
+}
+
+pub fn disable_paste() -> Unit {
+    term_write(from_codepoint(27) + "[?2004l")
+}
+
+pub fn enable_focus() -> Unit {
+    term_write(from_codepoint(27) + "[?1004h")
+}
+
+pub fn disable_focus() -> Unit {
+    term_write(from_codepoint(27) + "[?1004l")
+}
+
+pub fn enable_events() -> Unit {
+    enable_mouse()
+    enable_paste()
+    enable_focus()
+}
+
+pub fn disable_events() -> Unit {
+    disable_focus()
+    disable_paste()
+    disable_mouse()
+}
+
+pub fn mushak_yojay() -> Unit {
+    enable_mouse()
+}
+
+pub fn mushak_viyojay() -> Unit {
+    disable_mouse()
+}
+
+pub fn lepan_yojay() -> Unit {
+    enable_paste()
+}
+
+pub fn lepan_viyojay() -> Unit {
+    disable_paste()
+}
+
+fn parse_int_or(text: Str, fallback: Int) -> Int {
+    return match try_to_int(text) {
+        Option.Some(value) => value,
+        Option.None => fallback
+    }
+}
+
+fn parse_mouse(params: Str, pressed: Bool) -> Event {
+    let body = if len(params) > 0 { params[1..len(params)] } else { params }
+    let parts = split(body, ";")
+    if len(parts) < 3 {
+        return Event.Mouse(MouseEvent { x: 0, y: 0, button: 0, kind: MouseKind.Unknown })
+    }
+    let b = parse_int_or(parts[0], -1)
+    if b < 0 {
+        return Event.Mouse(MouseEvent { x: 0, y: 0, button: 0, kind: MouseKind.Unknown })
+    }
+    let x = parse_int_or(parts[1], 1) - 1
+    let y = parse_int_or(parts[2], 1) - 1
+    let button = b % 4
+    let mut kind = MouseKind.Unknown
+    if b >= 64 {
+        let wheel = (b - 64) % 4
+        if wheel == 0 {
+            kind = MouseKind.ScrollUp
+        } else if wheel == 1 {
+            kind = MouseKind.ScrollDown
+        }
+    } else {
+        let motion = (b / 32) % 2 == 1
+        if motion {
+            if button == 3 {
+                kind = MouseKind.Move
+            } else {
+                kind = MouseKind.Drag
+            }
+        } else if pressed {
+            kind = MouseKind.Press
+        } else {
+            kind = MouseKind.Release
+        }
+    }
+    return Event.Mouse(MouseEvent { x: x, y: y, button: button, kind: kind })
+}
+
+fn read_utf8_rest(first: Int) -> Str {
+    if first < 128 {
+        return from_codepoint(first)
+    }
+    let mut need = 0
+    let mut cp = 0
+    let mut minimum = 128
+    if first >= 194 && first <= 223 {
+        need = 1
+        cp = first - 192
+    } else if first >= 224 && first <= 239 {
+        need = 2
+        cp = first - 224
+        minimum = 2048
+    } else if first >= 240 && first <= 244 {
+        need = 3
+        cp = first - 240
+        minimum = 65536
+    } else {
+        return ""
+    }
+    let mut i = 0
+    while i < need {
+        let b = next_byte(100)
+        if b < 128 || b > 191 {
+            return ""
+        }
+        cp = cp * 64 + (b - 128)
+        i += 1
+    }
+    if cp < minimum || cp > 1114111 || (cp >= 55296 && cp <= 57343) {
+        return ""
+    }
+    return from_codepoint(cp)
+}
+
+fn read_paste() -> Event {
+    let mut out = ""
+    while true {
+        let b = next_byte(100)
+        if b < 0 {
+            return Event.Paste(out)
+        }
+        if b == 27 {
+            let b1 = next_byte(25)
+            if b1 < 0 {
+                return Event.Paste(out + from_codepoint(27))
+            }
+            if b1 == 91 {
+                let b2 = next_byte(25)
+                if b2 < 0 {
+                    return Event.Paste(out + from_codepoint(27) + from_codepoint(b1))
+                }
+                if b2 == 50 {
+                    let b3 = next_byte(25)
+                    let b4 = next_byte(25)
+                    let b5 = next_byte(25)
+                    if b3 == 48 && b4 == 49 && b5 == 126 {
+                        return Event.Paste(out)
+                    }
+                    if b3 >= 0 && b4 >= 0 && b5 >= 0 {
+                        out = out + from_codepoint(27) + from_codepoint(b1) + from_codepoint(b2) + from_codepoint(b3) + from_codepoint(b4) + from_codepoint(b5)
+                    } else {
+                        out = out + from_codepoint(27) + from_codepoint(b1) + from_codepoint(b2)
+                    }
+                } else {
+                    out = out + from_codepoint(27) + from_codepoint(b1) + from_codepoint(b2)
+                }
+            } else {
+                out = out + from_codepoint(27) + from_codepoint(b1)
+            }
+            continue
+        }
+        if b >= 128 {
+            out = out + read_utf8_rest(b)
+        } else {
+            out = out + from_codepoint(b)
+        }
+    }
+    return Event.Paste(out)
+}
+
+fn read_ss3_key() -> Key {
+    let c = next_byte(25)
+    if c == 72 {
+        return Key.Home
+    }
+    if c == 70 {
+        return Key.End
+    }
+    if c == 65 {
+        return Key.Up
+    }
+    if c == 66 {
+        return Key.Down
+    }
+    if c == 67 {
+        return Key.Right
+    }
+    if c == 68 {
+        return Key.Left
+    }
+    return Key.Unknown(27)
+}
+
+fn read_csi_event() -> Event {
+    let mut params = ""
+    let mut count = 0
+    while count < 64 {
+        let b = next_byte(25)
+        if b < 0 {
+            return Event.Key(Key.Unknown(27))
+        }
+        if (b >= 48 && b <= 57) || b == 59 || b == 60 {
+            params = params + from_codepoint(b)
+            count += 1
+            continue
+        }
+        if b == 65 {
+            return Event.Key(Key.Up)
+        }
+        if b == 66 {
+            return Event.Key(Key.Down)
+        }
+        if b == 67 {
+            return Event.Key(Key.Right)
+        }
+        if b == 68 {
+            return Event.Key(Key.Left)
+        }
+        if b == 72 {
+            return Event.Key(Key.Home)
+        }
+        if b == 70 {
+            return Event.Key(Key.End)
+        }
+        if b == 73 {
+            return Event.Focus(true)
+        }
+        if b == 79 {
+            return Event.Focus(false)
+        }
+        if b == 126 {
+            if params == "200" {
+                return read_paste()
+            }
+            return Event.Key(decode_tilde(params))
+        }
+        if b == 77 || b == 109 {
+            if starts_with(params, "<") {
+                return parse_mouse(params, b == 77)
+            }
+            return Event.Key(Key.Unknown(27))
+        }
+        return Event.Key(Key.Unknown(27))
+    }
+    return Event.Key(Key.Unknown(27))
+}
+
+pub fn read_event(timeout_ms: Int) -> Event {
+    let first = next_byte(timeout_ms)
+    if first < 0 {
+        return Event.Timeout
+    }
+    if first != 27 {
+        return Event.Key(decode_utf8(first))
+    }
+    let b = next_byte(25)
+    if b < 0 {
+        return Event.Key(Key.Escape)
+    }
+    if b == 91 {
+        return read_csi_event()
+    }
+    if b == 79 {
+        return Event.Key(read_ss3_key())
+    }
+    return Event.Key(Key.Unknown(27))
+}
+
+pub fn ghatana_grah(timeout_ms: Int) -> Event {
+    return read_event(timeout_ms)
+}
+
 pub struct Screen {
     width: Int
     height: Int
     cells: [Str]
+    styles: [Int]
 }
 
 pub fn screen_new(width: Int, height: Int) -> Result<Screen, Str> {
@@ -285,13 +761,15 @@ pub fn screen_new(width: Int, height: Int) -> Result<Screen, Str> {
         return Result<Screen, Str>.Err("screen is too large (max 1000x1000 and 1000000 cells)")
     }
     let mut cells: [Str] = []
+    let mut styles: [Int] = []
     let mut i = 0
     let total = width * height
     while i < total {
         push(cells, " ")
+        push(styles, 0)
         i += 1
     }
-    return Result<Screen, Str>.Ok(Screen { width: width, height: height, cells: cells })
+    return Result<Screen, Str>.Ok(Screen { width: width, height: height, cells: cells, styles: styles })
 }
 
 pub fn patal_nav(width: Int, height: Int) -> Result<Screen, Str> {
@@ -316,10 +794,12 @@ pub fn patal_ucchray(screen: Screen) -> Int {
 
 pub fn screen_clear(screen: Screen) -> Unit {
     let mut cells = screen.cells
+    let mut styles = screen.styles
     let mut i = 0
     let total = screen.width * screen.height
     while i < total {
         cells[i] = " "
+        styles[i] = 0
         i += 1
     }
 }
@@ -333,6 +813,7 @@ pub fn screen_put(screen: Screen, x: Int, y: Int, text: Str) -> Unit {
         return
     }
     let mut cells = screen.cells
+    let mut styles = screen.styles
     let mut cx = x
     let mut i = 0
     let n = len(text)
@@ -341,7 +822,9 @@ pub fn screen_put(screen: Screen, x: Int, y: Int, text: Str) -> Unit {
             return
         }
         if cx >= 0 {
-            cells[y * screen.width + cx] = text[i]
+            let idx = y * screen.width + cx
+            cells[idx] = text[i]
+            styles[idx] = 0
         }
         cx += 1
         i += 1
@@ -350,6 +833,78 @@ pub fn screen_put(screen: Screen, x: Int, y: Int, text: Str) -> Unit {
 
 pub fn patal_sthap(screen: Screen, x: Int, y: Int, text: Str) -> Unit {
     screen_put(screen, x, y, text)
+}
+
+pub fn screen_style_at(screen: Screen, x: Int, y: Int) -> Int {
+    if y < 0 || y >= screen.height || x < 0 || x >= screen.width {
+        return 0
+    }
+    return screen.styles[y * screen.width + x]
+}
+
+pub fn screen_set_style(screen: Screen, x: Int, y: Int, value: Int) -> Unit {
+    if y < 0 || y >= screen.height || x < 0 || x >= screen.width {
+        return
+    }
+    let mut style_value = value
+    if style_value < 0 {
+        style_value = 0
+    }
+    let mut styles = screen.styles
+    styles[y * screen.width + x] = style_value
+    return
+}
+
+pub fn patal_shaili_sthap(screen: Screen, x: Int, y: Int, value: Int) -> Unit {
+    screen_set_style(screen, x, y, value)
+}
+
+pub fn screen_put_styled(screen: Screen, x: Int, y: Int, text: Str, style_value: Int) -> Unit {
+    if y < 0 || y >= screen.height {
+        return
+    }
+    let mut style_v = style_value
+    if style_v < 0 {
+        style_v = 0
+    }
+    let mut cells = screen.cells
+    let mut styles = screen.styles
+    let mut cx = x
+    let mut i = 0
+    let n = len(text)
+    while i < n {
+        if cx >= screen.width {
+            return
+        }
+        if cx >= 0 {
+            let idx = y * screen.width + cx
+            cells[idx] = text[i]
+            styles[idx] = style_v
+        }
+        cx += 1
+        i += 1
+    }
+}
+
+pub fn patal_sthap_shaili(screen: Screen, x: Int, y: Int, text: Str, style_value: Int) -> Unit {
+    screen_put_styled(screen, x, y, text, style_value)
+}
+
+pub fn screen_copy(screen: Screen) -> Screen {
+    let mut cells: [Str] = []
+    let mut styles: [Int] = []
+    let total = screen.width * screen.height
+    let mut i = 0
+    while i < total {
+        push(cells, screen.cells[i])
+        push(styles, screen.styles[i])
+        i += 1
+    }
+    return Screen { width: screen.width, height: screen.height, cells: cells, styles: styles }
+}
+
+pub fn patal_pratilipi(screen: Screen) -> Screen {
+    return screen_copy(screen)
 }
 
 pub fn screen_row(screen: Screen, y: Int) -> Str {
@@ -432,12 +987,90 @@ pub fn patal_chaturasra(screen: Screen, x: Int, y: Int, width: Int, height: Int)
     screen_box(screen, x, y, width, height)
 }
 
+pub fn screen_hline_styled(screen: Screen, x: Int, y: Int, width: Int, ch: Str, style_value: Int) -> Unit {
+    if width <= 0 {
+        return
+    }
+    let mut cell = ch
+    if cell == "" {
+        cell = "─"
+    }
+    let mut i = 0
+    while i < width {
+        screen_put_styled(screen, x + i, y, cell, style_value)
+        i += 1
+    }
+}
+
+pub fn screen_vline_styled(screen: Screen, x: Int, y: Int, height: Int, ch: Str, style_value: Int) -> Unit {
+    if height <= 0 {
+        return
+    }
+    let mut cell = ch
+    if cell == "" {
+        cell = "│"
+    }
+    let mut i = 0
+    while i < height {
+        screen_put_styled(screen, x, y + i, cell, style_value)
+        i += 1
+    }
+}
+
+pub fn screen_fill_styled(screen: Screen, x: Int, y: Int, width: Int, height: Int, ch: Str, style_value: Int) -> Unit {
+    if width <= 0 || height <= 0 {
+        return
+    }
+    let mut cell = ch
+    if cell == "" {
+        cell = " "
+    }
+    let mut row = 0
+    while row < height {
+        let mut col = 0
+        while col < width {
+            screen_put_styled(screen, x + col, y + row, cell, style_value)
+            col += 1
+        }
+        row += 1
+    }
+}
+
+pub fn screen_box_styled(screen: Screen, x: Int, y: Int, width: Int, height: Int, style_value: Int) -> Unit {
+    if width < 2 || height < 2 {
+        return
+    }
+    screen_hline_styled(screen, x + 1, y, width - 2, "─", style_value)
+    screen_hline_styled(screen, x + 1, y + height - 1, width - 2, "─", style_value)
+    screen_vline_styled(screen, x, y + 1, height - 2, "│", style_value)
+    screen_vline_styled(screen, x + width - 1, y + 1, height - 2, "│", style_value)
+    screen_put_styled(screen, x, y, "┌", style_value)
+    screen_put_styled(screen, x + width - 1, y, "┐", style_value)
+    screen_put_styled(screen, x, y + height - 1, "└", style_value)
+    screen_put_styled(screen, x + width - 1, y + height - 1, "┘", style_value)
+}
+
 pub fn screen_frame(screen: Screen) -> Str {
     let esc = from_codepoint(27)
     let mut out = esc + "[?25l" + esc + "[H"
     let mut y = 0
     while y < screen.height {
-        out = out + screen_row(screen, y) + esc + "[K"
+        let mut x = 0
+        let mut current_style = 0
+        while x < screen.width {
+            let idx = y * screen.width + x
+            let st = screen.styles[idx]
+            if st != current_style {
+                out = out + style_ansi(st)
+                current_style = st
+            }
+            out = out + screen.cells[idx]
+            x += 1
+        }
+        if current_style != 0 {
+            out = out + esc + "[0m"
+        }
+        out = out + esc + "[K"
         if y + 1 < screen.height {
             out = out + "\r\n"
         }
@@ -457,4 +1090,206 @@ pub fn screen_draw(screen: Screen) -> Unit {
 
 pub fn patal_lekha(screen: Screen) -> Unit {
     screen_draw(screen)
+}
+
+pub fn screen_diff(prev: Screen, next: Screen) -> Str {
+    if prev.width != next.width || prev.height != next.height {
+        return screen_frame(next)
+    }
+    let esc = from_codepoint(27)
+    let mut body = ""
+    let mut y = 0
+    while y < next.height {
+        let mut x = 0
+        while x < next.width {
+            let idx = y * next.width + x
+            if prev.cells[idx] != next.cells[idx] || prev.styles[idx] != next.styles[idx] {
+                let start = x
+                let mut run = ""
+                let mut current_style = 0
+                let mut j = x
+                while j < next.width {
+                    let idx2 = y * next.width + j
+                    if prev.cells[idx2] == next.cells[idx2] && prev.styles[idx2] == next.styles[idx2] {
+                        break
+                    }
+                    let st = next.styles[idx2]
+                    if st != current_style {
+                        run = run + style_ansi(st)
+                        current_style = st
+                    }
+                    run = run + next.cells[idx2]
+                    j += 1
+                }
+                if current_style != 0 {
+                    run = run + esc + "[0m"
+                }
+                body = body + esc + "[" + to_str(y + 1) + ";" + to_str(start + 1) + "H" + run
+                x = j
+            } else {
+                x += 1
+            }
+        }
+        y += 1
+    }
+    if body == "" {
+        return ""
+    }
+    return esc + "[?25l" + body + esc + "[?25h"
+}
+
+pub fn patal_antara(prev: Screen, next: Screen) -> Str {
+    return screen_diff(prev, next)
+}
+
+pub fn screen_draw_diff(prev: Screen, next: Screen) -> Unit {
+    let patch = screen_diff(prev, next)
+    if patch != "" {
+        term_write(patch)
+    }
+}
+
+pub fn patal_lekha_antara(prev: Screen, next: Screen) -> Unit {
+    screen_draw_diff(prev, next)
+}
+
+pub fn screen_center(screen: Screen, y: Int, text: Str) -> Unit {
+    screen_center_styled(screen, y, text, 0)
+}
+
+pub fn screen_center_styled(screen: Screen, y: Int, text: Str, style_value: Int) -> Unit {
+    let x = (screen.width - len(text)) / 2
+    screen_put_styled(screen, x, y, text, style_value)
+}
+
+pub fn screen_wrap(screen: Screen, x: Int, y: Int, width: Int, height: Int, text: Str, style_value: Int) -> Int {
+    if width <= 0 || height <= 0 {
+        return 0
+    }
+    let mut cx = 0
+    let mut cy = 0
+    let mut i = 0
+    let mut wrote = false
+    let n = len(text)
+    while i < n && cy < height {
+        let ch = text[i]
+        if ch == "\n" {
+            cx = 0
+            cy += 1
+            i += 1
+            continue
+        }
+        if cx >= width {
+            cx = 0
+            cy += 1
+            if cy >= height {
+                break
+            }
+        }
+        screen_put_styled(screen, x + cx, y + cy, ch, style_value)
+        wrote = true
+        cx += 1
+        i += 1
+    }
+    if !wrote {
+        return 0
+    }
+    return cy + 1
+}
+
+pub fn screen_panel(screen: Screen, x: Int, y: Int, width: Int, height: Int, title: Str, style_value: Int) -> Unit {
+    if width < 2 || height < 2 {
+        return
+    }
+    screen_box_styled(screen, x, y, width, height, style_value)
+    if width >= 5 && height >= 1 {
+        let max = width - 4
+        let mut shown = title
+        if len(shown) > max {
+            shown = shown[0..max]
+        }
+        screen_put_styled(screen, x + 2, y, shown, style_value)
+    }
+}
+
+pub fn patal_patti(screen: Screen, x: Int, y: Int, width: Int, height: Int, title: Str, style_value: Int) -> Unit {
+    screen_panel(screen, x, y, width, height, title, style_value)
+}
+
+pub fn screen_progress(screen: Screen, x: Int, y: Int, width: Int, value: Int, maximum: Int, style_value: Int) -> Unit {
+    if width < 2 {
+        return
+    }
+    screen_put(screen, x, y, "[")
+    let track = width - 2
+    let mut filled = 0
+    if maximum > 0 {
+        let mut v = value
+        if v < 0 {
+            v = 0
+        }
+        if v > maximum {
+            v = maximum
+        }
+        filled = (v * track) / maximum
+    }
+    let mut i = 0
+    while i < track {
+        if i < filled {
+            screen_put_styled(screen, x + 1 + i, y, "█", style_value)
+        } else {
+            screen_put(screen, x + 1 + i, y, "░")
+        }
+        i += 1
+    }
+    screen_put(screen, x + width - 1, y, "]")
+}
+
+pub fn screen_list(screen: Screen, x: Int, y: Int, width: Int, height: Int, items: [Str], selected: Int, scroll: Int, normal_style: Int, selected_style: Int) -> Int {
+    if width <= 0 || height <= 0 {
+        return scroll
+    }
+    let count = len(items)
+    if count == 0 {
+        screen_fill_styled(screen, x, y, width, height, " ", normal_style)
+        return 0
+    }
+    let mut sel = selected
+    if sel < 0 {
+        sel = 0
+    }
+    if sel >= count {
+        sel = count - 1
+    }
+    let mut top = scroll
+    if top < 0 {
+        top = 0
+    }
+    if sel < top {
+        top = sel
+    }
+    if sel >= top + height {
+        top = sel - height + 1
+    }
+    let mut row = 0
+    while row < height {
+        let idx = top + row
+        if idx < count {
+            let st = if idx == sel { selected_style } else { normal_style }
+            screen_fill_styled(screen, x, y + row, width, 1, " ", st)
+            let mut shown = items[idx]
+            if len(shown) > width {
+                shown = shown[0..width]
+            }
+            screen_put_styled(screen, x, y + row, shown, st)
+        } else {
+            screen_fill_styled(screen, x, y + row, width, 1, " ", normal_style)
+        }
+        row += 1
+    }
+    return top
+}
+
+pub fn patal_suchi(screen: Screen, x: Int, y: Int, width: Int, height: Int, items: [Str], selected: Int, scroll: Int, normal_style: Int, selected_style: Int) -> Int {
+    return screen_list(screen, x, y, width, height, items, selected, scroll, normal_style, selected_style)
 }
