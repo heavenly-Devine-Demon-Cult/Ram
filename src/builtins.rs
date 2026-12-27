@@ -1073,6 +1073,166 @@ pub const BUILTINS: &[Builtin] = &[
         sanskrit_devanagari: "यूडीपी_बन्ध",
         meaning: "close and release a UDP socket handle (UDP + bandha 'closing'; ModernCoinage)",
     },
+    Builtin {
+        canonical: "thread_spawn",
+        english: "thread_spawn",
+        sanskrit_ascii: "sutra_arambh",
+        sanskrit_iast: "sūtra_ārambh",
+        sanskrit_devanagari: "सूत्र_आरम्भ",
+        meaning: "start a worker thread running a top-level fn(Int) -> Unit|Int with one Int argument; returns a thread handle (sūtra 'thread' + ārambha 'beginning'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "thread_join",
+        english: "thread_join",
+        sanskrit_ascii: "sutra_milan",
+        sanskrit_iast: "sūtra_milana",
+        sanskrit_devanagari: "सूत्र_मिलन",
+        meaning: "wait for a thread handle to finish and return its result as Int (Unit workers return 0); each handle can be joined once (sūtra 'thread' + milana 'joining'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "channel_new",
+        english: "channel_new",
+        sanskrit_ascii: "vahini_nava",
+        sanskrit_iast: "vāhinī_nava",
+        sanskrit_devanagari: "वाहिनी_नव",
+        meaning: "create a bounded queue for Int messages with capacity 1..1000000; returns a channel handle (vāhinī 'channel/conduit' + nava 'new'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "channel_send",
+        english: "channel_send",
+        sanskrit_ascii: "vahini_presh",
+        sanskrit_iast: "vāhinī_preṣ",
+        sanskrit_devanagari: "वाहिनी_प्रेष्",
+        meaning: "send an Int through a channel, blocking while full; fails on a closed channel (vāhinī + preṣ 'send'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "channel_try_send",
+        english: "channel_try_send",
+        sanskrit_ascii: "vahini_prayatna_presh",
+        sanskrit_iast: "vāhinī_prayatna_preṣ",
+        sanskrit_devanagari: "वाहिनी_प्रयत्न_प्रेष्",
+        meaning: "try to send an Int without blocking; returns false when full and fails on a closed channel (vāhinī + prayatna 'attempt' + preṣ 'send'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "channel_recv",
+        english: "channel_recv",
+        sanskrit_ascii: "vahini_grah",
+        sanskrit_iast: "vāhinī_grah",
+        sanskrit_devanagari: "वाहिनी_ग्रह्",
+        meaning: "receive an Int from a channel, blocking until a value arrives or the channel closes; returns Option<Int> (None when closed and empty) (vāhinī + grah 'take'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "channel_try_recv",
+        english: "channel_try_recv",
+        sanskrit_ascii: "vahini_prayatna_grah",
+        sanskrit_iast: "vāhinī_prayatna_grah",
+        sanskrit_devanagari: "वाहिनी_प्रयत्न_ग्रह्",
+        meaning: "try to receive an Int without blocking; returns Option<Int>, None when empty or closed (vāhinī + prayatna 'attempt' + grah 'take'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "channel_close",
+        english: "channel_close",
+        sanskrit_ascii: "vahini_bandh",
+        sanskrit_iast: "vāhinī_bandh",
+        sanskrit_devanagari: "वाहिनी_बन्ध्",
+        meaning: "close a channel and wake blocked senders/receivers; idempotent, and buffered values remain readable (vāhinī + bandh 'close'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "channel_is_closed",
+        english: "channel_is_closed",
+        sanskrit_ascii: "vahini_baddha",
+        sanskrit_iast: "vāhinī_baddha",
+        sanskrit_devanagari: "वाहिनी_बद्ध",
+        meaning: "return true if a channel has been closed (vāhinī + baddha 'closed'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "mutex_new",
+        english: "mutex_new",
+        sanskrit_ascii: "argala_nava",
+        sanskrit_iast: "argala_nava",
+        sanskrit_devanagari: "अर्गल_नव",
+        meaning: "create a non-reentrant mutual-exclusion lock; returns a mutex handle (argala 'bolt/lock' + nava 'new'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "mutex_lock",
+        english: "mutex_lock",
+        sanskrit_ascii: "argala_grah",
+        sanskrit_iast: "argala_grah",
+        sanskrit_devanagari: "अर्गल_ग्रह्",
+        meaning: "lock a mutex, blocking until it is available; locking it twice on the same thread is a runtime error (argala 'lock' + grah 'take'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "mutex_try_lock",
+        english: "mutex_try_lock",
+        sanskrit_ascii: "argala_prayatna_grah",
+        sanskrit_iast: "argala_prayatna_grah",
+        sanskrit_devanagari: "अर्गल_प्रयत्न_ग्रह्",
+        meaning: "try to lock a mutex without blocking; returns true on success (argala + prayatna 'attempt' + grah 'take'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "mutex_unlock",
+        english: "mutex_unlock",
+        sanskrit_ascii: "argala_mukt",
+        sanskrit_iast: "argala_mukta",
+        sanskrit_devanagari: "अर्गल_मुक्त",
+        meaning: "unlock a mutex owned by the current thread; unlocking an unowned mutex is a runtime error (argala 'lock' + mukta 'released'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "atomic_new",
+        english: "atomic_new",
+        sanskrit_ascii: "anu_nirman",
+        sanskrit_iast: "aṇu_nirmāṇ",
+        sanskrit_devanagari: "अणु_निर्माण",
+        meaning: "create a sequentially consistent 64-bit atomic Int with an initial value; returns a handle (aṇu 'atom' + nirmāṇa 'creation'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "atomic_load",
+        english: "atomic_load",
+        sanskrit_ascii: "anu_path",
+        sanskrit_iast: "aṇu_paṭh",
+        sanskrit_devanagari: "अणु_पठ्",
+        meaning: "atomically read an atomic Int (aṇu 'atom' + paṭh 'read'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "atomic_store",
+        english: "atomic_store",
+        sanskrit_ascii: "anu_sthap",
+        sanskrit_iast: "aṇu_sthāp",
+        sanskrit_devanagari: "अणु_स्थाप्",
+        meaning: "atomically replace an atomic Int and return Unit (aṇu + sthāp 'place'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "atomic_add",
+        english: "atomic_add",
+        sanskrit_ascii: "anu_vardh",
+        sanskrit_iast: "aṇu_vardh",
+        sanskrit_devanagari: "अणु_वर्ध्",
+        meaning: "atomically add a delta to an atomic Int and return the previous value (aṇu + vardh 'increase'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "atomic_sub",
+        english: "atomic_sub",
+        sanskrit_ascii: "anu_hras",
+        sanskrit_iast: "aṇu_hras",
+        sanskrit_devanagari: "अणु_ह्रस्",
+        meaning: "atomically subtract a delta from an atomic Int and return the previous value (aṇu + hras 'decrease'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "atomic_exchange",
+        english: "atomic_exchange",
+        sanskrit_ascii: "anu_parivart",
+        sanskrit_iast: "aṇu_parivart",
+        sanskrit_devanagari: "अणु_परिवर्त्",
+        meaning: "atomically replace an atomic Int and return its previous value (aṇu + parivart 'exchange'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "atomic_compare_exchange",
+        english: "atomic_compare_exchange",
+        sanskrit_ascii: "anu_tulya_parivart",
+        sanskrit_iast: "aṇu_tulya_parivart",
+        sanskrit_devanagari: "अणु_तुल्य_परिवर्त्",
+        meaning: "atomically compare an atomic Int with expected and, if equal, store desired; returns true on success (aṇu + tulya 'equal' + parivart 'exchange'; ModernCoinage)",
+    },
 ];
 
 /// Iterator-protocol method aliases. Methods are dispatched on iterator and
@@ -1137,6 +1297,11 @@ mod tests {
         assert_eq!(canonical("apanay"), Some("pop"));
         assert_eq!(canonical("yukti"), Some("args"));
         assert_eq!(canonical("patha_pankti"), Some("read_line"));
+        assert_eq!(canonical("sutra_arambh"), Some("thread_spawn"));
+        assert_eq!(canonical("sūtra_ārambh"), Some("thread_spawn"));
+        assert_eq!(canonical("सूत्र_मिलन"), Some("thread_join"));
+        assert_eq!(canonical("aṇu_paṭh"), Some("atomic_load"));
+        assert_eq!(canonical("अर्गल_ग्रह्"), Some("mutex_lock"));
         assert_eq!(canonical("paṭha_paṅkti"), Some("read_line"));
         assert_eq!(canonical("patha_patra"), Some("read_file"));
         assert_eq!(canonical("likh_patra"), Some("write_file"));

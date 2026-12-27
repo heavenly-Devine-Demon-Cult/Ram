@@ -1,0 +1,55 @@
+// 0.44 concurrency foundations — English style.
+// Threads are native OS threads; channels carry Int messages; atomics and
+// mutexes coordinate shared counters. The same program runs in the
+// interpreter and the native backend.
+
+fn unwrap_or(o: Option<Int>) -> Int {
+    match o {
+        Option.Some(v) => v,
+        Option.None => -1,
+    }
+}
+
+fn producer(ch: Int) -> Int {
+    channel_send(ch, 10);
+    channel_send(ch, 20);
+    return 7;
+}
+
+fn guarded(ch: Int) -> Int {
+    let m = unwrap_or(channel_recv(ch));
+    let a = unwrap_or(channel_recv(ch));
+    let mut i = 0;
+    while i < 1000 {
+        mutex_lock(m);
+        let v = atomic_load(a);
+        atomic_store(a, v + 1);
+        mutex_unlock(m);
+        i = i + 1;
+    }
+    return i;
+}
+
+let ch = channel_new(2)
+let t = thread_spawn(producer, ch)
+println("channel = ", unwrap_or(channel_recv(ch)), " ", unwrap_or(channel_recv(ch)), " ", thread_join(t))
+channel_close(ch)
+println("closed = ", unwrap_or(channel_recv(ch)))
+
+let a = atomic_new(0)
+let m = mutex_new()
+let work1 = channel_new(2)
+channel_send(work1, m)
+channel_send(work1, a)
+let work2 = channel_new(2)
+channel_send(work2, m)
+channel_send(work2, a)
+let w1 = thread_spawn(guarded, work1)
+let w2 = thread_spawn(guarded, work2)
+println("workers = ", thread_join(w1) + thread_join(w2), " atomic = ", atomic_load(a))
+
+mutex_lock(m)
+println("locked_try = ", mutex_try_lock(m))
+mutex_unlock(m)
+println("free_try = ", mutex_try_lock(m))
+mutex_unlock(m)

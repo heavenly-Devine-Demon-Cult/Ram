@@ -705,6 +705,17 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                             _ => None,
                         }
                     }
+                    "thread_spawn" | "thread_join" | "channel_new" | "mutex_new" | "atomic_new"
+                    | "atomic_load" | "atomic_add" | "atomic_sub" | "atomic_exchange" => {
+                        Some(Type::Int)
+                    }
+                    "channel_send" | "channel_close" | "mutex_lock" | "mutex_unlock"
+                    | "atomic_store" => Some(Type::Unit),
+                    "channel_try_send"
+                    | "channel_is_closed"
+                    | "mutex_try_lock"
+                    | "atomic_compare_exchange" => Some(Type::Bool),
+                    "channel_recv" | "channel_try_recv" => Some(Type::Option(Box::new(Type::Int))),
                     _ => None,
                 }
             }

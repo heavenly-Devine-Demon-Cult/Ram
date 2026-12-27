@@ -1,0 +1,55 @@
+// 0.44 concurrency foundations — Romanized Sanskrit style.
+// Threads are native OS threads; channels carry Int messages; atomics and
+// mutexes coordinate shared counters. The same program runs in the
+// interpreter and the native backend.
+
+kriya nikal(o: Option<Int>) -> Int {
+    milana o {
+        Option.Some(v) => v,
+        Option.None => -1,
+    }
+}
+
+kriya utpadak(ch: Int) -> Int {
+    vahini_presh(ch, 10);
+    vahini_presh(ch, 20);
+    phala 7;
+}
+
+kriya surakshit(ch: Int) -> Int {
+    dhruva m = nikal(vahini_grah(ch));
+    dhruva a = nikal(vahini_grah(ch));
+    cara i = 0;
+    yavat i < 1000 {
+        argala_grah(m);
+        dhruva v = anu_path(a);
+        anu_sthap(a, v + 1);
+        argala_mukt(m);
+        i = i + 1;
+    }
+    phala i;
+}
+
+dhruva ch = vahini_nava(2)
+dhruva t = sutra_arambh(utpadak, ch)
+likh_pankti("channel = ", nikal(vahini_grah(ch)), " ", nikal(vahini_grah(ch)), " ", sutra_milan(t))
+vahini_bandh(ch)
+likh_pankti("closed = ", nikal(vahini_grah(ch)))
+
+dhruva a = anu_nirman(0)
+dhruva m = argala_nava()
+dhruva kaam1 = vahini_nava(2)
+vahini_presh(kaam1, m)
+vahini_presh(kaam1, a)
+dhruva kaam2 = vahini_nava(2)
+vahini_presh(kaam2, m)
+vahini_presh(kaam2, a)
+dhruva w1 = sutra_arambh(surakshit, kaam1)
+dhruva w2 = sutra_arambh(surakshit, kaam2)
+likh_pankti("workers = ", sutra_milan(w1) + sutra_milan(w2), " atomic = ", anu_path(a))
+
+argala_grah(m)
+likh_pankti("locked_try = ", argala_prayatna_grah(m))
+argala_mukt(m)
+likh_pankti("free_try = ", argala_prayatna_grah(m))
+argala_mukt(m)

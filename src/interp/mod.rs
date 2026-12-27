@@ -443,4 +443,7 @@ pub struct Interp<'a> {
     pub(crate) ret_stack: Vec<Type>,
     /// Command-line arguments after the program name (`args()` / `yukti()`).
     pub(crate) cli_args: Vec<String>,
+    /// Declaration snapshot used to start fresh interpreter instances for
+    /// `thread_spawn` workers.
+    pub(crate) program: Vec<Stmt>,
 }

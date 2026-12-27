@@ -774,6 +774,7 @@ fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
         fns,
         extern_fns,
         extern_callbacks: std::collections::HashSet::new(),
+        thread_wrappers: std::collections::HashSet::new(),
         generic_fns,
         traits,
         impls,
@@ -807,6 +808,8 @@ pub(crate) struct Cg {
     pub(crate) extern_fns: HashMap<String, ExternFnInfo>,
     /// RAM function names for which a native C callback thunk was emitted.
     pub(crate) extern_callbacks: std::collections::HashSet<String>,
+    /// Unit-returning worker functions already wrapped for `thread_spawn`.
+    pub(crate) thread_wrappers: std::collections::HashSet<String>,
     pub(crate) generic_fns: HashMap<String, FnDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
     pub(crate) impls: Vec<ImplDef>,

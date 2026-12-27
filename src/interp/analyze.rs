@@ -227,6 +227,7 @@ pub fn run(prog: &[Stmt], cli_args: &[String]) -> Result<(), String> {
         depth: 0,
         ret_stack: Vec::new(),
         cli_args: cli_args.to_vec(),
+        program: prog.to_vec(),
     };
     for s in prog {
         if matches!(
@@ -288,6 +289,7 @@ pub fn run_test(prog: &[Stmt], test_name: &str) -> Result<(), String> {
         depth: 0,
         ret_stack: Vec::new(),
         cli_args: Vec::new(),
+        program: prog.to_vec(),
     };
     for s in prog {
         if matches!(
@@ -336,6 +338,60 @@ pub fn run_test(prog: &[Stmt], test_name: &str) -> Result<(), String> {
         other => Err(format!(
             "test function `{}` must return Unit or Result<_, Str>, found {}",
             test_name,
+            other.ty_name()
+        )),
+    }
+}
+
+/// Execute one top-level function as a fresh interpreter worker thread. The
+/// worker sees only the program's functions and its single Int argument, never
+/// the caller's local scopes, which matches the native thread boundary.
+pub(crate) fn run_worker(
+    prog: Vec<Stmt>,
+    fn_name: &str,
+    arg: i64,
+    line: usize,
+) -> Result<i64, String> {
+    let info = analyze(&prog)?;
+    let concrete_structs: HashMap<String, Rc<StructDef>> = info
+        .structs
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let concrete_enums: HashMap<String, Rc<EnumDef>> = info
+        .enums
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let mut it = Interp {
+        fns: info.fns,
+        traits: info.traits,
+        impls: info.impls,
+        structs: concrete_structs,
+        enums: concrete_enums,
+        generic_structs: info.generic_structs,
+        generic_enums: info.generic_enums,
+        mono_structs: RefCell::new(HashMap::new()),
+        mono_enums: RefCell::new(HashMap::new()),
+        scopes: vec![Scope::new()],
+        depth: 0,
+        ret_stack: Vec::new(),
+        cli_args: Vec::new(),
+        program: prog.clone(),
+    };
+    let value = it
+        .call(fn_name, &[], vec![Value::Int(arg)], line)
+        .map_err(|e| match e {
+            EvalErr::Error(msg) => msg,
+            EvalErr::Return(_) => "worker returned from an unexpected place".to_string(),
+            EvalErr::Break(lbl) => loop_control_error("break", &lbl),
+            EvalErr::Continue(lbl) => loop_control_error("continue", &lbl),
+        })?;
+    match value {
+        Value::Unit => Ok(0),
+        Value::Int(v) => Ok(v),
+        other => Err(format!(
+            "thread worker must return Unit or Int, found {}",
             other.ty_name()
         )),
     }

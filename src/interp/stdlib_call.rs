@@ -1,6 +1,7 @@
 //! Interpreter bridge for the 0.41 system/data standard-library builtins.
 
 use super::*;
+use crate::concurrency::{self, ChanRecv};
 use crate::{netlib, stdlib};
 
 fn check_args(args: &[Value], n: usize, label: &str, line: usize) -> Result<(), EvalErr> {
@@ -172,6 +173,167 @@ pub(crate) fn call_stdlib(
     line: usize,
 ) -> Result<Option<Value>, EvalErr> {
     let out = match canon {
+        "thread_join" => {
+            let label = "`thread_join`/`sutra_milan`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int thread handle", line)?;
+            let value = concurrency::thread_join(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Int(value)
+        }
+        "channel_new" => {
+            let label = "`channel_new`/`vahini_nava`";
+            check_args(args, 1, label, line)?;
+            let cap = want_int(&args[0], label, "an Int capacity", line)?;
+            let h = concurrency::channel_new(cap)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Int(h)
+        }
+        "channel_send" => {
+            let label = "`channel_send`/`vahini_presh`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int channel handle", line)?;
+            let v = want_int(&args[1], label, "an Int payload", line)?;
+            concurrency::channel_send(h, v)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Unit
+        }
+        "channel_try_send" => {
+            let label = "`channel_try_send`/`vahini_prayatna_presh`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int channel handle", line)?;
+            let v = want_int(&args[1], label, "an Int payload", line)?;
+            let ok = concurrency::channel_try_send(h, v)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Bool(ok)
+        }
+        "channel_recv" => {
+            let label = "`channel_recv`/`vahini_grah`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int channel handle", line)?;
+            match concurrency::channel_recv(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?
+            {
+                ChanRecv::Value(v) => some(Type::Int, Value::Int(v)),
+                ChanRecv::Closed => none(Type::Int),
+            }
+        }
+        "channel_try_recv" => {
+            let label = "`channel_try_recv`/`vahini_prayatna_grah`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int channel handle", line)?;
+            match concurrency::channel_try_recv(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?
+            {
+                Some(v) => some(Type::Int, Value::Int(v)),
+                None => none(Type::Int),
+            }
+        }
+        "channel_close" => {
+            let label = "`channel_close`/`vahini_bandh`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int channel handle", line)?;
+            concurrency::channel_close(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Unit
+        }
+        "channel_is_closed" => {
+            let label = "`channel_is_closed`/`vahini_baddha`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int channel handle", line)?;
+            let closed = concurrency::channel_is_closed(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Bool(closed)
+        }
+        "mutex_new" => {
+            let label = "`mutex_new`/`argala_nava`";
+            check_args(args, 0, label, line)?;
+            Value::Int(concurrency::mutex_new())
+        }
+        "mutex_lock" => {
+            let label = "`mutex_lock`/`argala_grah`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int mutex handle", line)?;
+            concurrency::mutex_lock(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Unit
+        }
+        "mutex_try_lock" => {
+            let label = "`mutex_try_lock`/`argala_prayatna_grah`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int mutex handle", line)?;
+            let ok = concurrency::mutex_try_lock(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Bool(ok)
+        }
+        "mutex_unlock" => {
+            let label = "`mutex_unlock`/`argala_mukt`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int mutex handle", line)?;
+            concurrency::mutex_unlock(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Unit
+        }
+        "atomic_new" => {
+            let label = "`atomic_new`/`anu_nirman`";
+            check_args(args, 1, label, line)?;
+            let initial = want_int(&args[0], label, "an Int initial value", line)?;
+            Value::Int(concurrency::atomic_new(initial))
+        }
+        "atomic_load" => {
+            let label = "`atomic_load`/`anu_path`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int atomic handle", line)?;
+            let v = concurrency::atomic_load(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Int(v)
+        }
+        "atomic_store" => {
+            let label = "`atomic_store`/`anu_sthap`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int atomic handle", line)?;
+            let v = want_int(&args[1], label, "an Int value", line)?;
+            concurrency::atomic_store(h, v)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Unit
+        }
+        "atomic_add" => {
+            let label = "`atomic_add`/`anu_vardh`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int atomic handle", line)?;
+            let d = want_int(&args[1], label, "an Int delta", line)?;
+            let old = concurrency::atomic_add(h, d)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Int(old)
+        }
+        "atomic_sub" => {
+            let label = "`atomic_sub`/`anu_hras`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int atomic handle", line)?;
+            let d = want_int(&args[1], label, "an Int delta", line)?;
+            let old = concurrency::atomic_sub(h, d)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Int(old)
+        }
+        "atomic_exchange" => {
+            let label = "`atomic_exchange`/`anu_parivart`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int atomic handle", line)?;
+            let v = want_int(&args[1], label, "an Int value", line)?;
+            let old = concurrency::atomic_exchange(h, v)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Int(old)
+        }
+        "atomic_compare_exchange" => {
+            let label = "`atomic_compare_exchange`/`anu_tulya_parivart`";
+            check_args(args, 3, label, line)?;
+            let h = want_int(&args[0], label, "an Int atomic handle", line)?;
+            let expected = want_int(&args[1], label, "an Int expected value", line)?;
+            let desired = want_int(&args[2], label, "an Int desired value", line)?;
+            let ok = concurrency::atomic_compare_exchange(h, expected, desired)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Bool(ok)
+        }
         "ptr_null" => {
             check_args(args, 0, "`ptr_null`/`shunya_suchak`", line)?;
             Value::RawPtr(0)

@@ -129,6 +129,240 @@ impl Cg {
         line: usize,
     ) -> Result<Option<(String, CType)>, String> {
         let result = match canon {
+            "thread_spawn" => {
+                let label = "`thread_spawn`/`sutra_arambh`";
+                self.std_check(args, 2, label, line)?;
+                let fn_name = match &args[0] {
+                    Expr::Ident { name, .. } => name.clone(),
+                    _ => {
+                        return Err(format!(
+                            "{}: {} callback must be a top-level function name",
+                            line, label
+                        ))
+                    }
+                };
+                if self.generic_fns.contains_key(&fn_name) {
+                    return Err(format!(
+                        "{}: {} callback `{}` cannot be generic",
+                        line,
+                        label,
+                        display_source_name(&fn_name)
+                    ));
+                }
+                let info = self.fns.get(&fn_name).cloned().ok_or_else(|| {
+                    format!(
+                        "{}: {} callback `{}` must name a top-level non-extern function",
+                        line,
+                        label,
+                        display_source_name(&fn_name)
+                    )
+                })?;
+                if info.params.len() != 1 || info.params[0].1 != CType::Int {
+                    return Err(format!(
+                        "{}: {} callback `{}` must have type fn(Int) -> Unit|Int",
+                        line,
+                        label,
+                        display_source_name(&fn_name)
+                    ));
+                }
+                if info.ret != CType::Unit && info.ret != CType::Int {
+                    return Err(format!(
+                        "{}: {} callback `{}` must return Unit or Int, found {}",
+                        line,
+                        label,
+                        display_source_name(&fn_name),
+                        info.ret.name()
+                    ));
+                }
+                let arg = self.std_int(&args[1], label, "an Int argument", line)?;
+                let entry = if info.ret == CType::Int {
+                    c_fn(&fn_name)
+                } else {
+                    let entry = format!("ram_thread_entry_{}", mangle(&fn_name));
+                    if self.thread_wrappers.insert(fn_name.clone()) {
+                        self.pending_wrappers.push(format!(
+                            "static int64_t {}(int64_t a0) {{ {}(a0); return 0; }}\n",
+                            entry,
+                            c_fn(&fn_name)
+                        ));
+                    }
+                    entry
+                };
+                (format!("ram_thread_spawn({}, {})", entry, arg), CType::Int)
+            }
+            "thread_join" => {
+                let label = "`thread_join`/`sutra_milan`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int thread handle", line)?;
+                (format!("ram_thread_join({})", h), CType::Int)
+            }
+            "channel_new" => {
+                let label = "`channel_new`/`vahini_nava`";
+                self.std_check(args, 1, label, line)?;
+                let cap = self.std_int(&args[0], label, "an Int capacity", line)?;
+                (format!("ram_chan_new({})", cap), CType::Int)
+            }
+            "channel_send" => {
+                let label = "`channel_send`/`vahini_presh`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int channel handle", line)?;
+                let v = self.std_int(&args[1], label, "an Int payload", line)?;
+                (
+                    format!(
+                        "({{ int64_t __ram_ch = {}; ram_chan_send(__ram_ch, {}); (void)0; }})",
+                        h, v
+                    ),
+                    CType::Unit,
+                )
+            }
+            "channel_try_send" => {
+                let label = "`channel_try_send`/`vahini_prayatna_presh`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int channel handle", line)?;
+                let v = self.std_int(&args[1], label, "an Int payload", line)?;
+                (format!("ram_chan_try_send({}, {})", h, v), CType::Bool)
+            }
+            "channel_recv" => {
+                let label = "`channel_recv`/`vahini_grah`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int channel handle", line)?;
+                let et = self.builtin_enum_ct("Option", &[CType::Int]);
+                let etn = et.c_name();
+                let ht = self.fresh("ch");
+                let vt = self.fresh("cv");
+                let ot = self.fresh("opt");
+                (
+                    format!(
+                        "({{ int64_t {ht} = {h}; int64_t {vt} = 0; {etn} {ot} = {{0}}; if (ram_chan_recv({ht}, &{vt})) {{ {ot}.tag = 0; {ot}.p0 = {}; }} else {{ {ot}.tag = 1; }} {ot}; }})",
+                        store_u64(CType::Int, &vt)
+                    ),
+                    et,
+                )
+            }
+            "channel_try_recv" => {
+                let label = "`channel_try_recv`/`vahini_prayatna_grah`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int channel handle", line)?;
+                let et = self.builtin_enum_ct("Option", &[CType::Int]);
+                let etn = et.c_name();
+                let ht = self.fresh("ch");
+                let vt = self.fresh("cv");
+                let ot = self.fresh("opt");
+                (
+                    format!(
+                        "({{ int64_t {ht} = {h}; int64_t {vt} = 0; {etn} {ot} = {{0}}; if (ram_chan_try_recv({ht}, &{vt})) {{ {ot}.tag = 0; {ot}.p0 = {}; }} else {{ {ot}.tag = 1; }} {ot}; }})",
+                        store_u64(CType::Int, &vt)
+                    ),
+                    et,
+                )
+            }
+            "channel_close" => {
+                let label = "`channel_close`/`vahini_bandh`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int channel handle", line)?;
+                (
+                    format!(
+                        "({{ int64_t __ram_ch = {}; ram_chan_close(__ram_ch); (void)0; }})",
+                        h
+                    ),
+                    CType::Unit,
+                )
+            }
+            "channel_is_closed" => {
+                let label = "`channel_is_closed`/`vahini_baddha`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int channel handle", line)?;
+                (format!("ram_chan_closed({})", h), CType::Bool)
+            }
+            "mutex_new" => {
+                let label = "`mutex_new`/`argala_nava`";
+                self.std_check(args, 0, label, line)?;
+                ("ram_mutex_new()".to_string(), CType::Int)
+            }
+            "mutex_lock" => {
+                let label = "`mutex_lock`/`argala_grah`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int mutex handle", line)?;
+                (
+                    format!(
+                        "({{ int64_t __ram_m = {}; ram_mutex_lock(__ram_m); (void)0; }})",
+                        h
+                    ),
+                    CType::Unit,
+                )
+            }
+            "mutex_try_lock" => {
+                let label = "`mutex_try_lock`/`argala_prayatna_grah`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int mutex handle", line)?;
+                (format!("ram_mutex_try_lock({})", h), CType::Bool)
+            }
+            "mutex_unlock" => {
+                let label = "`mutex_unlock`/`argala_mukt`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int mutex handle", line)?;
+                (
+                    format!(
+                        "({{ int64_t __ram_m = {}; ram_mutex_unlock(__ram_m); (void)0; }})",
+                        h
+                    ),
+                    CType::Unit,
+                )
+            }
+            "atomic_new" => {
+                let label = "`atomic_new`/`anu_nirman`";
+                self.std_check(args, 1, label, line)?;
+                let v = self.std_int(&args[0], label, "an Int initial value", line)?;
+                (format!("ram_atomic_new({})", v), CType::Int)
+            }
+            "atomic_load" => {
+                let label = "`atomic_load`/`anu_path`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int atomic handle", line)?;
+                (format!("ram_atomic_load({})", h), CType::Int)
+            }
+            "atomic_store" => {
+                let label = "`atomic_store`/`anu_sthap`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int atomic handle", line)?;
+                let v = self.std_int(&args[1], label, "an Int value", line)?;
+                (
+                    format!(
+                        "({{ int64_t __ram_a = {}; ram_atomic_store(__ram_a, {}); (void)0; }})",
+                        h, v
+                    ),
+                    CType::Unit,
+                )
+            }
+            "atomic_add" => {
+                let label = "`atomic_add`/`anu_vardh`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int atomic handle", line)?;
+                let d = self.std_int(&args[1], label, "an Int delta", line)?;
+                (format!("ram_atomic_add({}, {})", h, d), CType::Int)
+            }
+            "atomic_sub" => {
+                let label = "`atomic_sub`/`anu_hras`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int atomic handle", line)?;
+                let d = self.std_int(&args[1], label, "an Int delta", line)?;
+                (format!("ram_atomic_sub({}, {})", h, d), CType::Int)
+            }
+            "atomic_exchange" => {
+                let label = "`atomic_exchange`/`anu_parivart`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int atomic handle", line)?;
+                let v = self.std_int(&args[1], label, "an Int value", line)?;
+                (format!("ram_atomic_exchange({}, {})", h, v), CType::Int)
+            }
+            "atomic_compare_exchange" => {
+                let label = "`atomic_compare_exchange`/`anu_tulya_parivart`";
+                self.std_check(args, 3, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int atomic handle", line)?;
+                let e = self.std_int(&args[1], label, "an Int expected value", line)?;
+                let d = self.std_int(&args[2], label, "an Int desired value", line)?;
+                (format!("ram_atomic_cas({}, {}, {})", h, e, d), CType::Bool)
+            }
             "ptr_null" => {
                 self.std_check(args, 0, "`ptr_null`/`shunya_suchak`", line)?;
                 ("((void*)0)".to_string(), CType::RawPtr)

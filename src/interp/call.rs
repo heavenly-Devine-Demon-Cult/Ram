@@ -29,6 +29,72 @@ impl<'a> Interp<'a> {
             builtins::canonical(name)
         };
         if let Some(canon) = canon {
+            if canon == "thread_spawn" {
+                if args.len() != 2 {
+                    return err(format!(
+                        "{}: `thread_spawn`/`sutra_arambh` expects 2 arguments (fn(Int) -> Unit|Int, Int), got {}",
+                        line,
+                        args.len()
+                    ));
+                }
+                let clo = match &args[0] {
+                    Value::Closure(c) => c.clone(),
+                    other => {
+                        return err(format!(
+                            "{}: `thread_spawn`/`sutra_arambh` expects a top-level function value, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                if clo.func.name == "<lambda>" || !clo.captures.is_empty() {
+                    return err(format!(
+                        "{}: `thread_spawn`/`sutra_arambh` callback must name a top-level non-capturing function",
+                        line
+                    ));
+                }
+                if clo.func.params.len() != 1 || clo.func.params[0].ty.as_ref() != Some(&Type::Int)
+                {
+                    return err(format!(
+                        "{}: `thread_spawn`/`sutra_arambh` callback must have type fn(Int) -> Unit|Int",
+                        line
+                    ));
+                }
+                let ret = clo.func.ret.clone().unwrap_or(Type::Unit);
+                if ret != Type::Unit && ret != Type::Int {
+                    return err(format!(
+                        "{}: `thread_spawn`/`sutra_arambh` callback must return Unit or Int, found {}",
+                        line,
+                        type_name(&ret)
+                    ));
+                }
+                let arg = match &args[1] {
+                    Value::Int(v) => *v,
+                    other => {
+                        return err(format!(
+                            "{}: `thread_spawn`/`sutra_arambh` argument must be Int, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let fname = clo.func.name.clone();
+                if !self.fns.contains_key(fname.as_str()) {
+                    return err(format!(
+                        "{}: `thread_spawn`/`sutra_arambh` callback `{}` is not a top-level function",
+                        line,
+                        display_source_name(&fname)
+                    ));
+                }
+                let prog = self.program.clone();
+                let worker_line = clo.func.line;
+                return match crate::concurrency::thread_spawn(move || {
+                    super::analyze::run_worker(prog, &fname, arg, worker_line)
+                }) {
+                    Ok(handle) => Ok(Value::Int(handle)),
+                    Err(e) => err(format!("{}: {}", line, e)),
+                };
+            }
             if let Some(value) = super::stdlib_call::call_stdlib(canon, &args, line)? {
                 return Ok(value);
             }

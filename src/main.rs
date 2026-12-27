@@ -16,6 +16,7 @@
 mod ast;
 mod builtins;
 mod codegen;
+mod concurrency;
 mod doc;
 mod interp;
 mod lexer;

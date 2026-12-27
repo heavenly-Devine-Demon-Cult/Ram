@@ -8,7 +8,7 @@ RAM is an independent, general-purpose programming language written in Rust. Its
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
-**Version 0.43.0** — FFI and native interop. The current release adds `extern "C"`/`bahya` declarations, opaque `RawPtr` handles, scalar/string/pointer/callback calls into C, explicit linker metadata, and native-only FFI with clear interpreter diagnostics. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
+**Version 0.44.0** — Concurrency foundations. The current release adds native OS worker threads, bounded `Int` channels, non-reentrant mutexes, sequentially consistent atomic `Int`s and per-thread native GC heaps with message passing. Async/await, an event-loop scheduler and async networking remain future work. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
 
 ## Quick start
 
@@ -73,8 +73,25 @@ while i < 10 {
 - **Two backends with one behavior:** the interpreter and the native C backend share the same programs; native builds include conservative garbage collection. Every example and error case is tested in both modes.
 - **Projects and tooling:** `ram.toml` manifests with path/git dependencies, deterministic lockfiles, build caching, `ram new`/`init`/`run`/`build`/`test`/`check`/`doc`/`emit-c`, assertion helpers, dual-mode tests and VS Code syntax highlighting.
 - **Native C interop:** call C libraries through a small explicit FFI boundary. FFI programs are built natively; the interpreter rejects extern declarations rather than silently skipping them.
+- **Concurrency foundations:** spawn top-level workers with one `Int` argument, communicate through bounded `Int` channels, and share counters with mutexes and atomics in both backends. Workers never share GC objects; native threads use private GC heaps.
 
 The [language reference](docs/REFERENCE.md) documents the syntax, builtins, stdlib, tooling and limitations in detail. The [FFI guide](docs/FFI.md) covers ABI types, strings, pointers, callbacks, linking and ownership.
+
+## Concurrency in brief
+
+```ram
+kriya utpadak(ch: Int) -> Int {
+    vahini_presh(ch, 42);
+    phala 0;
+}
+
+dhruva ch = vahini_nava(1)
+dhruva t = sutra_arambh(utpadak, ch)
+likh_pankti(vahini_grah(ch))   // Option.Some(42)
+likh_pankti(sutra_milan(t))    // 0
+```
+
+The paired examples are [`examples/concurrency.ram`](examples/concurrency.ram) and [`examples/concurrency_en.ram`](examples/concurrency_en.ram). Threads, channels, mutexes and atomics are also available with English names (`thread_spawn`, `channel_new`, `mutex_new`, `atomic_new`, ...) and IAST/Devanagari aliases. Stage 1 is deliberately small: channels carry `Int` values only, worker callbacks must name a top-level non-capturing function, and async/await, timeouts, cancellation and async sockets/HTTP are not part of 0.44.0 yet.
 
 ## Native FFI in brief
 
@@ -124,7 +141,7 @@ End-to-end tests live in `tests/cli/` and target both the interpreter and native
 
 ## Roadmap
 
-The next phases are richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, authenticated crypto and real TLS integration, then concurrency/async and application layers (TUI, desktop GUI and mobile packaging). Developer tooling such as a REPL, formatter and language server, compiler performance work and self-hosting experiments are also planned.
+The next phases are async/await and an event-loop scheduler with timed/cancellable tasks and async sockets/HTTP, richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, authenticated crypto and real TLS integration, then application layers (TUI, desktop GUI and mobile packaging). Developer tooling such as a REPL, formatter and language server, compiler performance work and self-hosting experiments are also planned.
 
 ## License
 

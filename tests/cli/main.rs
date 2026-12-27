@@ -3,6 +3,7 @@
 mod arrays_structs;
 mod basics;
 mod common;
+mod concurrency;
 mod enums_patterns;
 mod ffi;
 mod functions;

@@ -1186,6 +1186,7 @@ pub fn compile_c_code(
     let mut cmd = Command::new(&compiler);
     cmd.arg(format!("-{}", opt))
         .arg("-std=gnu11")
+        .arg("-pthread")
         .arg("-w")
         .arg(c_path)
         .arg("-o")
