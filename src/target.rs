@@ -235,6 +235,21 @@ pub struct Toolchain {
     pub description: String,
 }
 
+/// Strip Windows extended-length (`\\?\`) prefixes before passing paths to
+/// C compilers/linkers. Rust's `canonicalize` can produce those paths, but
+/// MinGW GCC's `cc1`/binutils do not reliably accept them. UNC extended paths
+/// (`\\?\UNC\server\share`) become normal UNC paths.
+fn compiler_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if let Some(unc) = rest.strip_prefix(r"UNC\") {
+            return PathBuf::from(format!(r"\\{}", unc));
+        }
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
 impl Toolchain {
     pub fn command(
         &self,
@@ -249,14 +264,14 @@ impl Toolchain {
         cmd.arg("-std=gnu11");
         cmd.args(&self.compile_flags);
         cmd.arg("-w");
-        cmd.arg(c_path);
+        cmd.arg(compiler_path(c_path));
         cmd.arg("-o");
-        cmd.arg(out_path);
+        cmd.arg(compiler_path(out_path));
         for dir in &links.search {
-            cmd.arg(format!("-L{}", dir));
+            cmd.arg(format!("-L{}", compiler_path(Path::new(dir)).display()));
         }
         for obj in &links.objects {
-            cmd.arg(obj);
+            cmd.arg(compiler_path(Path::new(obj)));
         }
         for lib in &links.libs {
             cmd.arg(format!("-l{}", lib));
@@ -691,6 +706,22 @@ mod tests {
     fn runtime_platform_markers_are_stable() {
         assert_eq!(RuntimePlatform::Posix.marker(), "posix");
         assert_eq!(RuntimePlatform::Windows.marker(), "windows");
+    }
+
+    #[test]
+    fn windows_verbatim_paths_are_simplified_for_c_tools() {
+        assert_eq!(
+            compiler_path(Path::new(r"\\?\C:\work\app.c")),
+            PathBuf::from(r"C:\work\app.c")
+        );
+        assert_eq!(
+            compiler_path(Path::new(r"\\?\UNC\server\share\app.c")),
+            PathBuf::from(r"\\server\share\app.c")
+        );
+        assert_eq!(
+            compiler_path(Path::new("relative/app.c")),
+            PathBuf::from("relative/app.c")
+        );
     }
 
     #[test]
