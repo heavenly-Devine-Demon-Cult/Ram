@@ -8,7 +8,7 @@ RAM is an independent, general-purpose programming language written in Rust. Its
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
-**Version 0.50.0** — Core collections and text foundation. `Map<V>` is now hash-backed while preserving insertion order in both backends, with `map_entries` and method-call conveniences such as `m.set`, `m.get`, `m.keys`, `m.values` and `m.entries`. Unicode code-point helpers (`chars`, `char_len`, `byte_len`, `substr`) and built-in methods on strings, arrays and maps make collection and text code shorter. The paired examples [`examples/collections_text.ram`](examples/collections_text.ram) and [`examples/collections_text_en.ram`](examples/collections_text_en.ram) show the new API. Platform packaging and GUI support are not included yet. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
+**Version 0.51.0** — Cross-target build system and portable platform runtime. `ram build --target <triple>` now selects a target-aware build and platform runtime layer for Linux, Windows (MinGW), Android and iOS simulator/device targets, with `ram targets` to list supported triples and clear diagnostics for missing compilers, NDKs or Xcode SDKs. The generated C runtime is split into a portable core (GC, values, collections, closures, I/O, concurrency) and a selected POSIX or Windows platform layer. Projects can add optional `[app]` metadata (`id`, `display_name`, `icon`, `assets`) and inspect it with `ram metadata`; existing manifests keep working unchanged. CI includes a cross-platform build matrix. GUI APIs, app bundles and store packaging are not included yet. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
 
 ## Quick start
 
@@ -22,9 +22,11 @@ cargo build --release
 ./target/release/ram build examples/fib.ram -o fib
 ./fib
 
-# type-check, inspect generated C, or generate API docs
+# list targets, cross-compile, type-check and inspect generated C
+./target/release/ram targets
+./target/release/ram build examples/tour.ram --target x86_64-pc-windows-gnu -o tour.exe
 ./target/release/ram check examples/tour.ram
-./target/release/ram emit-c examples/tour.ram
+./target/release/ram emit-c examples/tour.ram --target x86_64-pc-windows-gnu
 ./target/release/ram doc examples/traits_default.ram
 
 # create and run a project
@@ -75,8 +77,8 @@ while i < 10 {
 - **A compact language:** types and variables, functions and closures, arrays, tuples, structs, enums, pattern matching, generics, traits with default methods and associated types, operator traits and dynamic trait objects, `Option`/`Result` with `?`, insertion-ordered hash maps, destructuring, labelled loops and modules with visibility.
 - **A practical standard library:** strings with Unicode code-point helpers, formatting, files and stdin/stdout, math, environment and process helpers, lexical paths, bytes/hex/Base64/UTF-8, UTC time, SHA-256/HMAC/random bytes, JSON, URL and HTTP foundations, TCP/UDP sockets, and eager array helpers plus lazy iterator pipelines.
 - **Two backends with one behavior:** the interpreter and the native C backend share the same programs; native builds include conservative garbage collection. Every example and error case is tested in both modes.
-- **Projects and tooling:** `ram.toml` manifests with path/git dependencies, deterministic lockfiles, build caching, `ram new`/`init`/`run`/`build`/`test`/`check`/`fmt`/`lint`/`lsp`/`doc`/`emit-c`, assertion helpers, dual-mode tests and a VS Code extension with highlighting plus optional LSP diagnostics, formatting and completion.
-- **Native C interop:** call C libraries through a small explicit FFI boundary. FFI programs are built natively; the interpreter rejects extern declarations rather than silently skipping them.
+- **Projects and tooling:** `ram.toml` manifests with path/git dependencies, optional `[app]` metadata, deterministic lockfiles, target-aware build caching, `ram new`/`init`/`run`/`build`/`test`/`check`/`fmt`/`lint`/`lsp`/`doc`/`emit-c`/`targets`/`metadata`, assertion helpers, dual-mode tests and a VS Code extension with highlighting plus optional LSP diagnostics, formatting and completion.
+- **Native C interop and targets:** call C libraries through a small explicit FFI boundary. FFI programs are built natively; the interpreter rejects extern declarations rather than silently skipping them. Cross-target builds select the matching platform C runtime, compiler/sysroot and linker flags for Linux, Windows, Android and iOS.
 - **Concurrency and async foundations:** spawn top-level workers or `async fn` tasks, communicate through bounded `Int` channels, and share counters with mutexes and atomics in both backends. Async calls return task handles for `await`, timeout, try-await and cooperative cancellation. Tasks never share GC objects; native threads use private GC heaps.
 - **Terminal/TUI toolkit:** raw terminal input/output helpers and the embedded `std:tui` module provide key and mouse/paste/focus event decoding, styled Unicode cell buffers, diff redraw, clipping, panels, wrapped text, progress bars and scrollable lists in both backends; `ram new --template tui` starts a working interactive project.
 
@@ -168,7 +170,6 @@ End-to-end tests live in `tests/cli/` and target both the interpreter and native
 - [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) — detailed notes for each tagged version plus downloadable assets: a Linux x86_64 binary bundle (`ram-<version>-linux-x86_64.zip`), a tracked-source archive (`ram-<version>-source.zip`) and `SHA256SUMS.txt`. Pushing a `v*` tag runs the release workflow, which tests and builds the release and attaches the archives.
 - `ram doc [file.ram]` — generate Markdown API documentation for a file's own declarations.
 - [VS Code extension notes](editors/README.md) — syntax highlighting plus optional language-server integration for `.ram` files.
-- `RAM_FUTURE_ROADMAP.txt` — the plain-text roadmap kept outside the repository.
 
 ## Developer tools in brief
 
@@ -176,7 +177,7 @@ End-to-end tests live in `tests/cli/` and target both the interpreter and native
 
 ## Roadmap
 
-Application layers and developer tools are underway: 0.45.0 provides the terminal/TUI foundation, 0.46.0 adds scalar async task foundations, 0.47.0 adds styled cells, diff redraw, rich input events and higher-level TUI widgets, 0.48.0 adds the formatter/linter foundation, 0.49.0 adds the language-server foundation, and 0.50.0 adds the hash-backed map and Unicode text foundation. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, desktop GUI toolkits and mobile packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling beyond stage 1 (REPL, debugger/DAP integration, advanced LSP features such as rename/go-to-definition/hover/autofix, package registry/publishing and configurable lint rules) plus compiler performance work and self-hosting experiments are also planned.
+Application layers and developer tools are underway: 0.45.0 provides the terminal/TUI foundation, 0.46.0 adds scalar async task foundations, 0.47.0 adds styled cells, diff redraw, rich input events and higher-level TUI widgets, 0.48.0 adds the formatter/linter foundation, 0.49.0 adds the language-server foundation, 0.50.0 adds the hash-backed map and Unicode text foundation, and 0.51.0 adds cross-target builds with a split portable/platform runtime and optional app metadata. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, native GUI foundations and mobile app packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks and native-resource finalizers), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling beyond stage 1 (REPL, debugger/DAP integration, advanced LSP features such as rename/go-to-definition/hover/autofix, package registry/publishing and configurable lint rules) plus compiler performance work and self-hosting experiments are also planned.
 
 ## License
 

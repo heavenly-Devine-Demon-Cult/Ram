@@ -25,6 +25,7 @@ mod projects;
 mod search_files;
 mod stdlib_sorting;
 mod stdlib_system;
+mod targets;
 mod text_helpers;
 mod tooling;
 mod traits;

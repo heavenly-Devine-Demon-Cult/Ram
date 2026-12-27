@@ -123,7 +123,7 @@ impl Cg {
         }
 
         let mut out = String::new();
-        out.push_str(HEADER);
+        out.push_str(&header_for(self.platform));
         if !self.extern_fns.is_empty() {
             out.push_str("/* ---- extern \"C\" declarations ---- */\n");
             let mut foreign: Vec<String> = self.extern_fns.keys().cloned().collect();

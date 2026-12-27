@@ -125,10 +125,16 @@ fn compile_native_tests(project: &Project, file: &TestFile) -> Result<PathBuf, S
     let names: Vec<String> = file.tests.iter().map(|t| t.name.clone()).collect();
     let c_code = codegen::generate_test_harness(&file.prog, &names)
         .map_err(|e| format!("{}: {}", file.display, e))?;
+    let selected = crate::target::select_target(None)?;
     let cache_dir = project.root.join(".ram").join("cache").join("tests");
-    let key = project::build_cache_key("test", &project.opt, &c_code, &project.link);
-    let suffix = if cfg!(windows) { ".exe" } else { "" };
-    let exe = cache_dir.join(format!("{}{}", key, suffix));
+    let key = project::build_cache_key(
+        "test",
+        selected.spec.triple,
+        &project.opt,
+        &c_code,
+        &project.link,
+    );
+    let exe = cache_dir.join(format!("{}{}", key, selected.spec.exe_suffix));
     if !exe.is_file() {
         let c_path = cache_dir.join(format!("{}.c", key));
         project::compile_c_code(&c_code, &c_path, &exe, &project.opt, &project.link)

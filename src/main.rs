@@ -33,6 +33,7 @@ mod netlib;
 mod parser;
 mod project;
 mod stdlib;
+mod target;
 mod term;
 mod test_runner;
 mod token;
@@ -57,7 +58,9 @@ USAGE:
     ram check [file.ram] [--all]       Parse and statically check a file or project
     ram fmt [file.ram] [--all] [--check] Format source (4-space style; preserves comments)
     ram lint [file.ram] [--all] [--deny-warnings] Report common lint warnings
-    ram emit-c [file.ram]              Print the generated C code
+    ram emit-c [file.ram] [--target <triple>] Print generated C code
+    ram targets                        List supported build targets
+    ram metadata                       Print project/application metadata
     ram doc [file.ram]                 Print Markdown API documentation
     ram lsp                            Start the stdio Language Server Protocol server
     ram version                        Print version
@@ -75,6 +78,7 @@ PROJECT COMMANDS (run inside a directory containing ram.toml):
 
 BUILD OPTIONS:
     -o <out>          Output binary path (default: file without extension, or target/<package>)
+    --target <triple> Build for a target triple (or `host`); default: current host
     --keep-c          Keep the generated .c file next to the output
     --link-lib <name> Link a system/user library (repeatable; passed as -l<name>)
     --link-search <d> Add a library search directory (repeatable; passed as -L<d>)
@@ -83,10 +87,11 @@ BUILD OPTIONS:
 MANIFEST (ram.toml):
     [package]      name, version, optional entry (default src/main.ram) and src (default src)
     [dependencies] name = {{ path = \"../dep\" }} or {{ git = \"URL\", rev = \"...\" }}
+    [app]          optional id, display_name, icon, assets (application metadata)
     [build]        optional opt = \"O0\"..\"O3\"|\"Os\", keep_c = true|false,
                    link_libs = [\"m\"], link_search = [\"native\"], link_objects = [\"native/helper.o\"]
     FFI / C interop: extern \"C\" {{ fn name(arg: Int) -> Int ... }} (native backend only)
-    Compiler selection: set CC to override clang/gcc/cc detection
+    Compiler selection: set CC (host) or CC_<TARGET> (cross); see `ram targets`
     Package imports: import \"pkg:package/file.ram\" as alias
 "
     );
@@ -134,8 +139,15 @@ fn load_path(path: &str) -> Result<(Vec<ast::Stmt>, Option<Project>), String> {
 }
 
 fn check_program(prog: &[ast::Stmt]) -> Result<String, String> {
+    check_program_for(prog, target::RuntimePlatform::host())
+}
+
+fn check_program_for(
+    prog: &[ast::Stmt],
+    platform: target::RuntimePlatform,
+) -> Result<String, String> {
     interp::static_validate(prog)?;
-    codegen::generate(prog)
+    codegen::generate_for_platform(prog, platform)
 }
 
 fn project_source_files(proj: &Project) -> Vec<PathBuf> {
@@ -153,19 +165,21 @@ fn build_project(
     output: Option<PathBuf>,
     keep_c_flag: bool,
     extra_links: &project::LinkOptions,
+    selected: &target::SelectedTarget,
 ) -> Result<(), String> {
     let prog = load_project_entry(proj)?;
-    let c_code = check_program(&prog)?;
-    let out_path = output.unwrap_or_else(|| project::default_binary_path(proj));
+    let target = selected.spec;
+    let c_code = check_program_for(&prog, target.runtime)?;
+    let out_path =
+        output.unwrap_or_else(|| project::default_binary_path(proj, target, selected.explicit));
     let keep_c = keep_c_flag || proj.keep_c;
     let mut links = proj.link.clone();
     links.libs.extend(extra_links.libs.iter().cloned());
     links.search.extend(extra_links.search.iter().cloned());
     links.objects.extend(extra_links.objects.iter().cloned());
     let cache_dir = proj.root.join(".ram").join("cache").join("bin");
-    let key = project::build_cache_key("bin", &proj.opt, &c_code, &links);
-    let suffix = if cfg!(windows) { ".exe" } else { "" };
-    let cache_path = cache_dir.join(format!("{}{}", key, suffix));
+    let key = project::build_cache_key("bin", target.triple, &proj.opt, &c_code, &links);
+    let cache_path = cache_dir.join(format!("{}{}", key, target.exe_suffix));
     let c_path = out_path.with_extension("c");
     let mut cached = false;
     if cache_path.is_file() {
@@ -188,7 +202,7 @@ fn build_project(
                 .map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
         }
     } else {
-        project::compile_c_code(&c_code, &c_path, &out_path, &proj.opt, &links)?;
+        project::compile_c_code_for_target(&c_code, &c_path, &out_path, &proj.opt, &links, target)?;
         fs::create_dir_all(&cache_dir)
             .map_err(|e| format!("cannot create `{}`: {}", cache_dir.display(), e))?;
         fs::copy(&out_path, &cache_path)
@@ -202,13 +216,28 @@ fn build_project(
         .strip_prefix(&proj.root)
         .unwrap_or(&proj.entry)
         .display();
+    let target_note = if selected.explicit || !target.is_host() {
+        format!(" [target {}]", target.triple)
+    } else {
+        String::new()
+    };
     println!(
-        "built {} -> {}{}",
+        "built {} -> {}{}{}",
         input_display,
         out_path.display(),
-        if cached { " (cached)" } else { "" }
+        if cached { " (cached)" } else { "" },
+        target_note
     );
     Ok(())
+}
+
+fn out_path_with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|s| s.to_os_string())
+        .unwrap_or_default();
+    name.push(suffix);
+    path.with_file_name(name)
 }
 
 fn main() {
@@ -552,17 +581,70 @@ fn main() {
             }
         }
         "emit-c" => {
-            let prog = if args.len() == 2 {
-                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
-                load_project_entry(&proj).unwrap_or_else(|e| die(&e))
-            } else if args.len() == 3 {
-                let (prog, _) = load_path(&args[2]).unwrap_or_else(|e| die(&e));
+            let mut input: Option<String> = None;
+            let mut requested_target: Option<String> = None;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--target" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --target");
+                        }
+                        requested_target = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    other if other.starts_with("--target=") => {
+                        requested_target = Some(other["--target=".len()..].to_string());
+                        i += 1;
+                    }
+                    other if other.starts_with('-') => {
+                        die(&format!("unknown emit-c option `{}`", other))
+                    }
+                    other => {
+                        if input.is_some() {
+                            die(&format!("unexpected emit-c argument `{}`", other));
+                        }
+                        input = Some(other.to_string());
+                        i += 1;
+                    }
+                }
+            }
+            let selected =
+                target::select_target(requested_target.as_deref()).unwrap_or_else(|e| die(&e));
+            let prog = if let Some(file) = input {
+                let (prog, _) = load_path(&file).unwrap_or_else(|e| die(&e));
                 prog
             } else {
-                die("usage: ram emit-c [file.ram]");
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                load_project_entry(&proj).unwrap_or_else(|e| die(&e))
             };
-            let c = check_program(&prog).unwrap_or_else(|e| die(&e));
+            let c = check_program_for(&prog, selected.spec.runtime).unwrap_or_else(|e| die(&e));
             print!("{}", c);
+        }
+        "metadata" => {
+            if args.len() != 2 {
+                die("usage: ram metadata");
+            }
+            let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+            println!("name = {}", proj.name);
+            println!("version = {}", proj.version);
+            println!("id = {}", proj.app.id_or(&proj.name));
+            println!("display_name = {}", proj.app.display_name_or(&proj.name));
+            if let Some(icon) = &proj.app.icon {
+                println!("icon = {}", icon);
+            }
+            if !proj.app.assets.is_empty() {
+                println!("assets = {}", proj.app.assets.join(","));
+            }
+        }
+        "targets" => {
+            if args.len() != 2 {
+                die("usage: ram targets");
+            }
+            println!("host: {}", target::host_triple());
+            for spec in target::SUPPORTED_TARGETS {
+                println!("{}", target::target_status_line(*spec));
+            }
         }
         "doc" => {
             let (prog, title) = if args.len() == 2 {
@@ -586,6 +668,7 @@ fn main() {
             let mut input: Option<String> = None;
             let mut output: Option<PathBuf> = None;
             let mut keep_c = false;
+            let mut requested_target: Option<String> = None;
             let mut raw_links = project::LinkOptions::default();
             let mut i = 2;
             while i < args.len() {
@@ -596,6 +679,17 @@ fn main() {
                         }
                         output = Some(PathBuf::from(&args[i + 1]));
                         i += 2;
+                    }
+                    "--target" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --target");
+                        }
+                        requested_target = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    other if other.starts_with("--target=") => {
+                        requested_target = Some(other["--target=".len()..].to_string());
+                        i += 1;
                     }
                     "--keep-c" => {
                         keep_c = true;
@@ -634,16 +728,20 @@ fn main() {
                     }
                 }
             }
+            let selected =
+                target::select_target(requested_target.as_deref()).unwrap_or_else(|e| die(&e));
+            let target = selected.spec;
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             if let Some(input) = input {
                 let (prog, _) = load_path(&input).unwrap_or_else(|e| die(&e));
-                let c_code = check_program(&prog).unwrap_or_else(|e| die(&e));
+                let c_code = check_program_for(&prog, target.runtime).unwrap_or_else(|e| die(&e));
                 let links = raw_links.resolved(&cwd);
                 let in_path = Path::new(&input);
-                let out_path = match output {
+                let explicit_output = output.is_some();
+                let mut out_path = match output {
                     Some(p) => p,
                     None => {
-                        if in_path.extension().is_some() {
+                        let base = if in_path.extension().is_some() {
                             in_path.with_extension("")
                         } else {
                             let stem = in_path
@@ -651,20 +749,39 @@ fn main() {
                                 .map(|s| s.to_string_lossy().to_string())
                                 .unwrap_or_else(|| "ram_out".to_string());
                             in_path.with_file_name(format!("{}.bin", stem))
+                        };
+                        if !target.exe_suffix.is_empty() && base.extension().is_none() {
+                            out_path_with_suffix(&base, target.exe_suffix)
+                        } else {
+                            base
                         }
                     }
                 };
+                if explicit_output
+                    && !target.exe_suffix.is_empty()
+                    && out_path.extension().is_none()
+                {
+                    out_path = out_path_with_suffix(&out_path, target.exe_suffix);
+                }
                 let c_path = out_path.with_extension("c");
-                project::compile_c_code(&c_code, &c_path, &out_path, "O3", &links)
-                    .unwrap_or_else(|e| die(&e));
+                project::compile_c_code_for_target(
+                    &c_code, &c_path, &out_path, "O3", &links, target,
+                )
+                .unwrap_or_else(|e| die(&e));
                 if !keep_c {
                     let _ = fs::remove_file(&c_path);
                 }
-                println!("built {} -> {}", input, out_path.display());
+                let target_note = if selected.explicit || !target.is_host() {
+                    format!(" [target {}]", target.triple)
+                } else {
+                    String::new()
+                };
+                println!("built {} -> {}{}", input, out_path.display(), target_note);
             } else {
                 let extra_links = raw_links.resolved(&cwd);
                 let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
-                build_project(&proj, output, keep_c, &extra_links).unwrap_or_else(|e| die(&e));
+                build_project(&proj, output, keep_c, &extra_links, &selected)
+                    .unwrap_or_else(|e| die(&e));
             }
         }
         other => die(&format!("unknown command `{}` (try `ram help`)", other)),

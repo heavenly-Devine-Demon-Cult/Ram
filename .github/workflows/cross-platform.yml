@@ -1,0 +1,132 @@
+name: Cross-platform targets
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 cross compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+
+      - name: Run full test suite
+        run: cargo test --quiet
+
+      - name: Build release compiler
+        run: cargo build --release
+
+      - name: Native Linux target smoke
+        run: |
+          set -euo pipefail
+          ./target/release/ram targets
+          ./target/release/ram build examples/collections_text_en.ram --target x86_64-unknown-linux-gnu -o /tmp/hello-linux
+          /tmp/hello-linux | head -3
+          test -x /tmp/hello-linux
+
+      - name: Windows cross-target build smoke
+        run: |
+          set -euo pipefail
+          ./target/release/ram emit-c --target x86_64-pc-windows-gnu examples/tour.ram > /tmp/tour-win.c
+          grep -q 'RAM platform runtime: Windows' /tmp/tour-win.c
+          ./target/release/ram build examples/collections_text_en.ram --target x86_64-pc-windows-gnu -o /tmp/hello-win
+          file /tmp/hello-win.exe
+          file /tmp/hello-win.exe | grep -Eq 'PE32\+ executable'
+
+  windows-x86_64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 compiler
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Build and run native Windows smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/msys64/mingw64/bin:$PATH"
+          rustc --version
+          cargo --version
+          gcc --version | head -1
+          cargo build --release
+          ./target/release/ram.exe targets
+          cargo test --quiet --test cli targets:: -- --test-threads=1
+          mkdir -p target/ci-smoke
+          printf 'likh_pankti("windows target ok")\n' > target/ci-smoke/hello.ram
+          ./target/release/ram.exe build target/ci-smoke/hello.ram --target x86_64-pc-windows-gnu -o target/ci-smoke/hello.exe
+          ./target/ci-smoke/hello.exe > target/ci-smoke/out.txt
+          grep -qx 'windows target ok' target/ci-smoke/out.txt
+          cat target/ci-smoke/out.txt
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Find or install Android NDK
+        run: |
+          set -euo pipefail
+          NDK_DIR="${ANDROID_NDK_HOME:-}"
+          if [ -z "$NDK_DIR" ]; then
+            for d in "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/ndk/*; do
+              if [ -d "$d/toolchains" ]; then NDK_DIR="$d"; fi
+            done
+          fi
+          if [ -z "$NDK_DIR" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+            if [ -z "$SDKMANAGER" ]; then
+              SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+            fi
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "ndk;27.0.12077973" >/dev/null
+            NDK_DIR="$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/ndk/* | sort -V | tail -1)"
+          fi
+          test -d "$NDK_DIR/toolchains/llvm/prebuilt"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using NDK: $NDK_DIR"
+
+      - name: Build compiler and Android targets
+        run: |
+          set -euo pipefail
+          cargo build --release
+          ./target/release/ram targets
+          for target in aarch64-linux-android x86_64-linux-android; do
+            out="/tmp/hello-${target}"
+            ./target/release/ram build examples/collections_text_en.ram --target "$target" -o "$out"
+            file "$out"
+            file "$out" | grep -q 'ELF 64-bit'
+          done
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build compiler and iOS targets
+        run: |
+          set -euo pipefail
+          cargo build --release
+          ./target/release/ram targets
+          for target in aarch64-apple-ios-sim aarch64-apple-ios; do
+            out="/tmp/hello-${target}"
+            ./target/release/ram build examples/collections_text_en.ram --target "$target" -o "$out"
+            file "$out"
+            file "$out" | grep -q 'Mach-O 64-bit'
+          done

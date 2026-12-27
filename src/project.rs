@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use crate::loader::{PackageEnv, PackageInfo};
+use crate::target::{self, TargetSpec};
 
 #[derive(Clone, Debug)]
 pub enum DepSource {
@@ -59,6 +60,32 @@ impl LinkOptions {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppMetadata {
+    /// Reverse-DNS application identifier (for example `org.example.hello`).
+    pub id: Option<String>,
+    /// User-facing application name; defaults to the package name.
+    pub display_name: Option<String>,
+    /// Optional icon path relative to the project root.
+    pub icon: Option<String>,
+    /// Optional asset paths relative to the project root.
+    pub assets: Vec<String>,
+}
+
+impl AppMetadata {
+    pub fn display_name_or<'a>(&'a self, package: &'a str) -> &'a str {
+        self.display_name.as_deref().unwrap_or(package)
+    }
+
+    pub fn id_or<'a>(&'a self, package: &'a str) -> std::borrow::Cow<'a, str> {
+        if let Some(id) = &self.id {
+            std::borrow::Cow::Borrowed(id)
+        } else {
+            std::borrow::Cow::Owned(format!("org.ram.{package}"))
+        }
+    }
+}
+
 pub struct Manifest {
     pub dir: PathBuf,
     pub name: String,
@@ -69,6 +96,7 @@ pub struct Manifest {
     pub opt: String,
     pub keep_c: bool,
     pub link: LinkOptions,
+    pub app: AppMetadata,
 }
 
 #[derive(Clone, Debug)]
@@ -93,12 +121,14 @@ pub struct LockEntry {
 pub struct Project {
     pub root: PathBuf,
     pub name: String,
+    pub version: String,
     pub entry: PathBuf,
     pub packages: HashMap<String, Package>,
     pub env: PackageEnv,
     pub opt: String,
     pub keep_c: bool,
     pub link: LinkOptions,
+    pub app: AppMetadata,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +183,16 @@ pub fn is_valid_package_name(name: &str) -> bool {
         return false;
     }
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn is_valid_app_id(id: &str) -> bool {
+    let parts: Vec<&str> = id.split('.').collect();
+    parts.len() >= 2
+        && parts.iter().all(|part| {
+            let mut chars = part.chars();
+            matches!(chars.next(), Some(c) if c.is_ascii_alphabetic())
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -434,6 +474,10 @@ pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
     let mut link_search: Vec<String> = Vec::new();
     let mut link_objects: Vec<String> = Vec::new();
     let mut deps: BTreeMap<String, (usize, Value)> = BTreeMap::new();
+    let mut app_id: Option<String> = None;
+    let mut app_display_name: Option<String> = None;
+    let mut app_icon: Option<String> = None;
+    let mut app_assets: Vec<String> = Vec::new();
 
     for (idx, raw) in text.lines().enumerate() {
         let line_no = idx + 1;
@@ -457,9 +501,9 @@ pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
                 ));
             }
             let sec = line[1..line.len() - 1].trim();
-            if !matches!(sec, "package" | "dependencies" | "build") {
+            if !matches!(sec, "package" | "dependencies" | "build" | "app") {
                 return Err(format!(
-                    "{}:{}: unknown manifest section `[{}]` (supported: [package], [dependencies], [build])",
+                    "{}:{}: unknown manifest section `[{}]` (supported: [package], [dependencies], [build], [app])",
                     manifest_path.display(),
                     line_no,
                     sec
@@ -537,6 +581,22 @@ pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
                     ))
                 }
             },
+            "app" => match key {
+                "id" => app_id = Some(val.as_str("app id", line_no)?.to_string()),
+                "display_name" => {
+                    app_display_name = Some(val.as_str("app display_name", line_no)?.to_string())
+                }
+                "icon" => app_icon = Some(val.as_str("app icon", line_no)?.to_string()),
+                "assets" => app_assets = val.as_string_list("app assets", line_no)?,
+                other => {
+                    return Err(format!(
+                        "{}:{}: unknown [app] key `{}` (supported: id, display_name, icon, assets)",
+                        manifest_path.display(),
+                        line_no,
+                        other
+                    ))
+                }
+            },
             "dependencies" => {
                 if deps.insert(key.to_string(), (line_no, val)).is_some() {
                     return Err(format!(
@@ -601,6 +661,37 @@ pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
         dependencies.push(dep);
     }
 
+    if let Some(id) = &app_id {
+        if !is_valid_app_id(id) {
+            return Err(format!(
+                "{}: invalid [app] id `{}` (use a reverse-DNS identifier such as `org.example.app` with dot-separated ASCII letter-start segments)",
+                manifest_path.display(),
+                id
+            ));
+        }
+    }
+    if let Some(name) = &app_display_name {
+        if name.trim().is_empty() {
+            return Err(format!(
+                "{}: [app] display_name cannot be empty",
+                manifest_path.display()
+            ));
+        }
+    }
+    if let Some(icon) = &app_icon {
+        if icon.trim().is_empty() {
+            return Err(format!(
+                "{}: [app] icon cannot be empty",
+                manifest_path.display()
+            ));
+        }
+    }
+    if app_assets.iter().any(|a| a.trim().is_empty()) {
+        return Err(format!(
+            "{}: [app] assets entries cannot be empty",
+            manifest_path.display()
+        ));
+    }
     Ok(Manifest {
         dir,
         name,
@@ -614,6 +705,12 @@ pub fn parse_manifest(manifest_path: &Path) -> Result<Manifest, String> {
             libs: link_libs,
             search: link_search,
             objects: link_objects,
+        },
+        app: AppMetadata {
+            id: app_id,
+            display_name: app_display_name,
+            icon: app_icon,
+            assets: app_assets,
         },
     })
 }
@@ -1110,12 +1207,14 @@ pub fn resolve_project(root: &Path, write_lock: bool) -> Result<Project, String>
     Ok(Project {
         root: root.clone(),
         name: root_manifest.name,
+        version: root_manifest.version,
         entry,
         packages: packages.into_iter().collect(),
         env,
         opt: root_manifest.opt,
         keep_c: root_manifest.keep_c,
         link: root_manifest.link.resolved(&root),
+        app: root_manifest.app,
     })
 }
 
@@ -1137,33 +1236,26 @@ pub fn package_for_file(project: &Project, file: &Path) -> String {
     best.map(|(_, n)| n).unwrap_or_else(|| project.name.clone())
 }
 
-/// Compile generated C to a native binary with the requested optimization.
-pub fn find_c_compiler() -> Option<String> {
-    let mut candidates: Vec<String> = Vec::new();
-    if let Ok(cc) = std::env::var("CC") {
-        let cc = cc.trim();
-        if !cc.is_empty() {
-            candidates.push(cc.to_string());
-        }
-    }
-    candidates.extend(["clang", "gcc", "cc"].iter().map(|s| s.to_string()));
-    candidates.into_iter().find(|cc| {
-        Command::new(cc)
-            .arg("--version")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    })
-}
-
 pub fn compile_c_code(
     c_code: &str,
     c_path: &Path,
     out_path: &Path,
     opt: &str,
     links: &LinkOptions,
+) -> Result<(), String> {
+    let selected = target::select_target(None)?;
+    compile_c_code_for_target(c_code, c_path, out_path, opt, links, selected.spec)
+}
+
+/// Compile generated C for an explicit target, using that target's platform
+/// runtime, compiler/sysroot discovery and linker configuration.
+pub fn compile_c_code_for_target(
+    c_code: &str,
+    c_path: &Path,
+    out_path: &Path,
+    opt: &str,
+    links: &LinkOptions,
+    target: TargetSpec,
 ) -> Result<(), String> {
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -1178,37 +1270,19 @@ pub fn compile_c_code(
         }
     }
     fs::write(c_path, c_code).map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
-    let compiler = find_c_compiler().ok_or_else(|| {
-        format!(
-            "no C compiler found (set CC or install clang/gcc/cc); generated C kept at `{}`",
-            c_path.display()
-        )
-    })?;
-    let mut cmd = Command::new(&compiler);
-    cmd.arg(format!("-{}", opt))
-        .arg("-std=gnu11")
-        .arg("-pthread")
-        .arg("-w")
-        .arg(c_path)
-        .arg("-o")
-        .arg(out_path);
-    for dir in &links.search {
-        cmd.arg(format!("-L{}", dir));
-    }
-    for obj in &links.objects {
-        cmd.arg(obj);
-    }
-    for lib in &links.libs {
-        cmd.arg(format!("-l{}", lib));
-    }
-    cmd.arg("-lm");
+    let toolchain = target::discover_toolchain(target)
+        .map_err(|e| format!("{}; generated C kept at `{}`", e, c_path.display()))?;
+    let mut cmd = toolchain.command(opt, c_path, out_path, links);
+    let rendered = format!("{:?}", cmd);
     let status = cmd
         .status()
-        .map_err(|e| format!("failed to run `{}`: {}", compiler, e))?;
+        .map_err(|e| format!("failed to run `{}`: {}", toolchain.compiler, e))?;
     if !status.success() {
         return Err(format!(
-            "C compiler/linker `{}` failed; generated C kept at `{}` (check `[build] link_libs`, `link_search` and `link_objects` for FFI libraries)",
-            compiler,
+            "C compiler/linker for target `{}` failed ({}); command: {}; generated C kept at `{}` (check toolchain/SDK discovery, `[build] link_libs`, `link_search` and `link_objects` for FFI libraries)",
+            target.triple,
+            toolchain.description,
+            rendered,
             c_path.display()
         ));
     }
@@ -1450,14 +1524,24 @@ pub fn init_project(target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Build a stable cache key from compiler version, options and generated C.
-pub fn build_cache_key(tag: &str, opt: &str, c_code: &str, links: &LinkOptions) -> String {
+/// Build a stable cache key from target, compiler/runtime version, options,
+/// link metadata and generated C. Target selection is part of the key so cross
+/// builds for different triples never share cached binaries.
+pub fn build_cache_key(
+    tag: &str,
+    target: &str,
+    opt: &str,
+    c_code: &str,
+    links: &LinkOptions,
+) -> String {
     let link_key = links.cache_key();
     let mut h1: u64 = 0xcbf29ce484222325;
     for part in [
         tag.as_bytes(),
         b"|",
         env!("CARGO_PKG_VERSION").as_bytes(),
+        b"|target:",
+        target.as_bytes(),
         b"|",
         opt.as_bytes(),
         b"|",
@@ -1479,12 +1563,22 @@ pub fn build_cache_key(tag: &str, opt: &str, c_code: &str, links: &LinkOptions) 
     format!("{:016x}", h1)
 }
 
-pub fn default_binary_path(project: &Project) -> PathBuf {
-    let suffix = if cfg!(windows) { ".exe" } else { "" };
-    project
-        .root
-        .join("target")
-        .join(format!("{}{}", project.name, suffix))
+/// Default output path for `ram build`: host builds keep the historical
+/// `target/<package>` location, while explicit/cross targets get their own
+/// `target/<triple>/<package><suffix>` directory.
+pub fn default_binary_path(project: &Project, target: TargetSpec, explicit: bool) -> PathBuf {
+    if !explicit && target.is_host() {
+        project
+            .root
+            .join("target")
+            .join(format!("{}{}", project.name, target.exe_suffix))
+    } else {
+        project
+            .root
+            .join("target")
+            .join(target.triple)
+            .join(format!("{}{}", project.name, target.exe_suffix))
+    }
 }
 
 pub fn collect_ram_files(dir: &Path) -> Vec<PathBuf> {

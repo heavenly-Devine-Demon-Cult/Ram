@@ -285,17 +285,29 @@ pub(crate) fn generic_key(base: &str, args: &[Type]) -> String {
 }
 
 pub fn generate(prog: &[Stmt]) -> Result<String, String> {
-    generate_inner(prog, &[])
+    generate_for_platform(prog, crate::target::RuntimePlatform::host())
+}
+
+/// Generate C for a selected target platform runtime layer.
+pub fn generate_for_platform(
+    prog: &[Stmt],
+    platform: crate::target::RuntimePlatform,
+) -> Result<String, String> {
+    generate_inner(prog, &[], platform)
 }
 
 /// Generate C for a test file whose `main` dispatches to one selected test
 /// function named in argv[1]. This lets the test runner isolate failures in
 /// separate native processes while compiling each test file once.
 pub fn generate_test_harness(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
-    generate_inner(prog, tests)
+    generate_inner(prog, tests, crate::target::RuntimePlatform::host())
 }
 
-fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
+fn generate_inner(
+    prog: &[Stmt],
+    tests: &[String],
+    platform: crate::target::RuntimePlatform,
+) -> Result<String, String> {
     // ---- collect top-level declarations ----
     let fn_map: HashMap<&str, &FnDef> = prog
         .iter()
@@ -799,6 +811,7 @@ fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
         fn_ret: None,
         tmp: 0,
         test_harness: tests.to_vec(),
+        platform,
     };
     cg.gen_program(prog)
 }
@@ -846,6 +859,8 @@ pub(crate) struct Cg {
     /// When non-empty, `main` accepts a test name argument and dispatches to
     /// that zero-argument test function for the project test runner.
     pub(crate) test_harness: Vec<String>,
+    /// Platform runtime layer emitted into this translation unit.
+    pub(crate) platform: crate::target::RuntimePlatform,
 }
 
 /// C goto labels and optional RAM label for an enclosing loop.
