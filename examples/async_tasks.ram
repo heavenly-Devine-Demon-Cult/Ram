@@ -1,0 +1,66 @@
+// 0.46 async runtime foundations — Romanized Sanskrit style.
+// Stage 1 async functions are scalar Int tasks. Calling an async function
+// starts a task and returns its Int handle; `pratiksha`/await joins it.
+
+kriya nikal(o: Option<Int>) -> Int {
+    milana o {
+        Option.Some(v) => v,
+        Option.None => -1,
+    }
+}
+
+asamakalik kriya jodi(x: Int, y: Int) -> Int {
+    x + y
+}
+
+asamakalik kriya dvigun(x: Int) -> Int {
+    dhruva t = jodi(x, x);
+    pratiksha t
+}
+
+asamakalik kriya bhej(ch: Int, mulya: Int) -> Int {
+    vahini_presh(ch, mulya);
+    vahini_presh(ch, mulya + 1);
+    mulya
+}
+
+asamakalik kriya grah(ch: Int) -> Int {
+    dhruva p = nikal(vahini_grah(ch));
+    dhruva d = nikal(vahini_grah(ch));
+    p + d
+}
+
+asamakalik kriya dvari(ch: Int) -> Int {
+    nikal(vahini_grah(ch))
+}
+
+asamakalik kriya ann_kar(ready: Int) -> Int {
+    vahini_presh(ready, 1);
+    yavat !karya_nirodhit() {
+        kshan_vilamb(1);
+    }
+    99
+}
+
+dhruva d = dvigun(21)
+likh_pankti("double = ", pratiksha d)
+
+dhruva ch = vahini_nava(1)
+dhruva s = bhej(ch, 5)
+dhruva r = grah(ch)
+likh_pankti("channel = ", pratiksha r, " ", pratiksha s)
+
+dhruva release = vahini_nava(1)
+dhruva g = dvari(release)
+likh_pankti("try = ", task_try_await(g))
+milana karya_pratiksha_avadhi(g, 10) {
+    Option.Some(v) => likh_pankti("released = ", v),
+    Option.None => likh_pankti("timeout"),
+}
+vahini_presh(release, 33)
+likh_pankti("released = ", pratiksha g)
+
+dhruva ready = vahini_nava(1)
+dhruva c = ann_kar(ready)
+vahini_grah(ready)
+likh_pankti("cancelled = ", karya_nirodh(c), " ", pratiksha c)

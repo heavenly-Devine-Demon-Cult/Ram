@@ -173,6 +173,8 @@ pub struct FnDef {
     pub name: String,
     /// Whether this declaration is exported to other modules (`pub`/`prakasha`).
     pub is_pub: bool,
+    /// `async fn` / `asamakalik kriya`: calling this function starts an async task.
+    pub is_async: bool,
     pub type_params: Vec<String>,
     /// Trait bounds on type parameters, e.g. `T: Show + Debug`.
     pub bounds: Vec<(String, Vec<TraitRef>)>,
@@ -219,6 +221,7 @@ pub fn trait_default_fn(sig: &TraitMethodSig, target: &Type) -> FnDef {
     FnDef {
         name: sig.name.clone(),
         is_pub: false,
+        is_async: false,
         type_params: Vec::new(),
         bounds: Vec::new(),
         params,
@@ -422,6 +425,11 @@ pub enum Expr {
     },
     /// `expr?`: unwrap `Option.Some` / `Result.Ok`, or return `Option.None` / `Result.Err` early.
     Try {
+        expr: Box<Expr>,
+        line: usize,
+    },
+    /// `await expr` / `pratiksha expr`: wait for an async task handle and yield its Int result.
+    Await {
         expr: Box<Expr>,
         line: usize,
     },
@@ -1714,6 +1722,7 @@ pub fn subst_fn_def(f: &FnDef, map: &HashMap<String, Type>) -> FnDef {
     FnDef {
         name: f.name.clone(),
         is_pub: f.is_pub,
+        is_async: f.is_async,
         type_params: Vec::new(),
         bounds: Vec::new(),
         params: f

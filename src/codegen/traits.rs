@@ -327,6 +327,7 @@ impl Cg {
                     params,
                     ret,
                     mutable_receiver: receiver_mut,
+                    is_async: false,
                 },
             );
             self.pending_instances.push((key.clone(), concrete));

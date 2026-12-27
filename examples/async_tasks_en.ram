@@ -1,0 +1,66 @@
+// 0.46 async runtime foundations — English style.
+// Stage 1 async functions are scalar Int tasks. Calling an async function
+// starts a task and returns its Int handle; `await` joins it.
+
+fn unwrap_or(o: Option<Int>) -> Int {
+    match o {
+        Option.Some(v) => v,
+        Option.None => -1,
+    }
+}
+
+async fn add(x: Int, y: Int) -> Int {
+    x + y
+}
+
+async fn double_async(x: Int) -> Int {
+    let t = add(x, x);
+    await t
+}
+
+async fn sender(ch: Int, value: Int) -> Int {
+    channel_send(ch, value);
+    channel_send(ch, value + 1);
+    value
+}
+
+async fn receiver(ch: Int) -> Int {
+    let a = unwrap_or(channel_recv(ch));
+    let b = unwrap_or(channel_recv(ch));
+    a + b
+}
+
+async fn gate(ch: Int) -> Int {
+    unwrap_or(channel_recv(ch))
+}
+
+async fn cancel_worker(ready: Int) -> Int {
+    channel_send(ready, 1);
+    while !task_is_cancelled() {
+        sleep_ms(1);
+    }
+    99
+}
+
+let d = double_async(21);
+println("double = ", await d);
+
+let ch = channel_new(1);
+let s = sender(ch, 5);
+let r = receiver(ch);
+println("channel = ", await r, " ", await s);
+
+let release = channel_new(1);
+let g = gate(release);
+println("try = ", task_try_await(g));
+match task_await_timeout(g, 10) {
+    Option.Some(v) => println("released = ", v),
+    Option.None => println("timeout"),
+}
+channel_send(release, 33);
+println("released = ", await g);
+
+let ready = channel_new(1);
+let c = cancel_worker(ready);
+channel_recv(ready);
+println("cancelled = ", task_cancel(c), " ", await c);

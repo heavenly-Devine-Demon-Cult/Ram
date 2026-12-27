@@ -287,7 +287,8 @@ enum {
     RAM_SYNC_THREAD = 1,
     RAM_SYNC_CHANNEL = 2,
     RAM_SYNC_MUTEX = 3,
-    RAM_SYNC_ATOMIC = 4
+    RAM_SYNC_ATOMIC = 4,
+    RAM_SYNC_TASK = 5
 };
 
 typedef struct RamSyncObj {
@@ -396,6 +397,132 @@ static int64_t ram_thread_join(int64_t handle) {
     int64_t result = t->result;
     ram_raw_free(t);
     return result;
+}
+
+/* ---- async tasks (stage 1: thread-backed scalar tasks) ----
+ * An async function call starts a detached OS task and returns an Int handle.
+ * The task body runs on a fresh thread with its own conservative-GC heap and
+ * carries only Int arguments/result, so no GC object crosses threads. `await`
+ * joins the task once; timeout/try-await may poll or consume it without
+ * blocking. Cancellation is a cooperative flag checked by task_is_cancelled. */
+typedef int64_t (*RamTaskCode)(void*);
+
+typedef struct RamTask {
+    pthread_t thread;
+    RamTaskCode code;
+    void* arg;
+    pthread_mutex_t mu;
+    pthread_cond_t done_cv;
+    int64_t result;
+    int done;
+    int cancel;
+} RamTask;
+
+static _Thread_local RamTask* ram_current_task = 0;
+
+static void* ram_task_bootstrap(void* raw) {
+    RamTask* t = (RamTask*)raw;
+    ram_gc_init((char*)__builtin_frame_address(0) + 64);
+    ram_current_task = t;
+    int64_t result = t->code(t->arg);
+    pthread_mutex_lock(&t->mu);
+    t->result = result;
+    t->done = 1;
+    pthread_cond_broadcast(&t->done_cv);
+    pthread_mutex_unlock(&t->mu);
+    ram_current_task = 0;
+    ram_gc_thread_destroy();
+    return 0;
+}
+
+static int64_t ram_task_spawn(RamTaskCode code, void* arg) {
+    RamTask* t = (RamTask*)ram_raw_calloc(1, sizeof(RamTask));
+    pthread_mutex_init(&t->mu, 0);
+    pthread_cond_init(&t->done_cv, 0);
+    t->code = code;
+    t->arg = arg;
+    int rc = pthread_create(&t->thread, 0, ram_task_bootstrap, t);
+    if (rc != 0) {
+        pthread_cond_destroy(&t->done_cv);
+        pthread_mutex_destroy(&t->mu);
+        ram_raw_free(t);
+        ram_fatal("cannot start async task");
+    }
+    return ram_sync_add(RAM_SYNC_TASK, t);
+}
+
+static int64_t ram_task_join(int64_t handle) {
+    RamTask* t = (RamTask*)ram_sync_take(handle, RAM_SYNC_TASK, "task");
+    pthread_mutex_lock(&t->mu);
+    while (!t->done) pthread_cond_wait(&t->done_cv, &t->mu);
+    int64_t result = t->result;
+    pthread_mutex_unlock(&t->mu);
+    pthread_join(t->thread, 0);
+    pthread_cond_destroy(&t->done_cv);
+    pthread_mutex_destroy(&t->mu);
+    ram_raw_free(t);
+    return result;
+}
+
+/* Wait up to timeout_ms (-1 waits forever). Returns true and consumes the
+ * handle when the task is done; returns false and leaves the handle intact on
+ * timeout. */
+static bool ram_task_await_timeout(int64_t handle, int64_t timeout_ms, int64_t* out) {
+    if (timeout_ms < -1) {
+        ram_fatal("task timeout must be -1 (wait forever) or non-negative");
+    }
+    RamTask* t = (RamTask*)ram_sync_get(handle, RAM_SYNC_TASK, "task");
+    pthread_mutex_lock(&t->mu);
+    if (!t->done) {
+        if (timeout_ms < 0) {
+            while (!t->done) pthread_cond_wait(&t->done_cv, &t->mu);
+        } else {
+            struct timespec ts;
+            if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+                ram_fatal("cannot read clock for task timeout");
+            }
+            int64_t nsec = (int64_t)ts.tv_nsec + (timeout_ms % 1000) * 1000000LL;
+            ts.tv_sec += (time_t)(timeout_ms / 1000 + nsec / 1000000000LL);
+            ts.tv_nsec = (long)(nsec % 1000000000LL);
+            while (!t->done) {
+                int rc = pthread_cond_timedwait(&t->done_cv, &t->mu, &ts);
+                if (rc == ETIMEDOUT && !t->done) {
+                    pthread_mutex_unlock(&t->mu);
+                    return false;
+                }
+                if (rc != 0 && rc != ETIMEDOUT) {
+                    ram_fatal("cannot wait for task");
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&t->mu);
+    RamTask* done = (RamTask*)ram_sync_take(handle, RAM_SYNC_TASK, "task");
+    pthread_mutex_lock(&done->mu);
+    int64_t result = done->result;
+    pthread_mutex_unlock(&done->mu);
+    pthread_join(done->thread, 0);
+    pthread_cond_destroy(&done->done_cv);
+    pthread_mutex_destroy(&done->mu);
+    ram_raw_free(done);
+    *out = result;
+    return true;
+}
+
+static bool ram_task_try_join(int64_t handle, int64_t* out) {
+    return ram_task_await_timeout(handle, 0, out);
+}
+
+static bool ram_task_cancel(int64_t handle) {
+    RamTask* t = (RamTask*)ram_sync_get(handle, RAM_SYNC_TASK, "task");
+    __atomic_store_n(&t->cancel, 1, __ATOMIC_SEQ_CST);
+    return true;
+}
+
+static bool ram_task_current_cancelled(void) {
+    RamTask* t = ram_current_task;
+    if (!t) return false;
+    return __atomic_load_n(&t->cancel, __ATOMIC_SEQ_CST) != 0;
 }
 
 /* ---- channels (bounded Int queues) ---- */

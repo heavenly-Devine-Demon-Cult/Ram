@@ -1,6 +1,7 @@
 //! Integration test suite, split by language feature.
 
 mod arrays_structs;
+mod async_runtime;
 mod basics;
 mod common;
 mod concurrency;

@@ -223,6 +223,42 @@ pub(crate) fn call_stdlib(
                 .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
             Value::Int(value)
         }
+        "task_cancel" => {
+            let label = "`task_cancel`/`karya_nirodh`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int task handle", line)?;
+            concurrency::task_cancel(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
+            Value::Bool(true)
+        }
+        "task_is_cancelled" => {
+            let label = "`task_is_cancelled`/`karya_nirodhit`";
+            check_args(args, 0, label, line)?;
+            Value::Bool(concurrency::task_is_cancelled())
+        }
+        "task_await_timeout" => {
+            let label = "`task_await_timeout`/`karya_pratiksha_avadhi`";
+            check_args(args, 2, label, line)?;
+            let h = want_int(&args[0], label, "an Int task handle", line)?;
+            let timeout = want_int(&args[1], label, "an Int timeout in ms", line)?;
+            match concurrency::task_await_timeout(h, timeout)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?
+            {
+                Some(v) => some(Type::Int, Value::Int(v)),
+                None => none(Type::Int),
+            }
+        }
+        "task_try_await" => {
+            let label = "`task_try_await`/`karya_prayatna_pratiksha`";
+            check_args(args, 1, label, line)?;
+            let h = want_int(&args[0], label, "an Int task handle", line)?;
+            match concurrency::task_try_await(h)
+                .map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?
+            {
+                Some(v) => some(Type::Int, Value::Int(v)),
+                None => none(Type::Int),
+            }
+        }
         "channel_new" => {
             let label = "`channel_new`/`vahini_nava`";
             check_args(args, 1, label, line)?;

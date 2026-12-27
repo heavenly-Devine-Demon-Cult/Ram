@@ -10,6 +10,8 @@ pub enum Tok {
 
     // keywords (canonical token kinds; lexed from English or Sanskrit)
     Fn,       // fn / kriya
+    Async,    // async / asamakalik
+    Await,    // await / pratiksha
     Struct,   // struct / rachana
     Enum,     // enum / varga
     Trait,    // trait / lakshana (trait declaration)
@@ -100,6 +102,8 @@ pub fn describe(k: &Tok) -> String {
         Tok::Str(_) => "string literal".to_string(),
         Tok::Ident(s) => format!("identifier `{}`", s),
         Tok::Fn => "`fn`/`kriya`".into(),
+        Tok::Async => "`async`/`asamakalik`".into(),
+        Tok::Await => "`await`/`pratiksha`".into(),
         Tok::Struct => "`struct`/`rachana`".into(),
         Tok::Enum => "`enum`/`varga`".into(),
         Tok::Trait => "`trait`/`lakshana`".into(),

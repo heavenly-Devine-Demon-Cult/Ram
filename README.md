@@ -8,7 +8,7 @@ RAM is an independent, general-purpose programming language written in Rust. Its
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
-**Version 0.45.0** — Application layer stage 1: TUI foundations. The current release adds low-level terminal builtins, raw-mode input, key decoding, a Unicode cell screen buffer and ANSI frame rendering in the embedded `std:tui` module, plus `ram new --template tui`. It is a terminal-only foundation: desktop GUI toolkits, mobile packaging, async/await and an event-loop scheduler remain future work. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
+**Version 0.46.0** — Async runtime foundations. The current release adds `async fn`/`asamakalik kriya` task functions and `await`/`pratiksha`, task handles with timeout, try-await and cooperative cancellation, and an Int-carrying task bridge that keeps RAM's no-shared-GC-object rule. It is a deliberately scalar stage 1: tasks are OS threads with `Int` arguments/results, not a full event-loop scheduler or async networking layer. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
 
 ## Quick start
 
@@ -77,7 +77,7 @@ while i < 10 {
 - **Two backends with one behavior:** the interpreter and the native C backend share the same programs; native builds include conservative garbage collection. Every example and error case is tested in both modes.
 - **Projects and tooling:** `ram.toml` manifests with path/git dependencies, deterministic lockfiles, build caching, `ram new`/`init`/`run`/`build`/`test`/`check`/`doc`/`emit-c`, assertion helpers, dual-mode tests and VS Code syntax highlighting.
 - **Native C interop:** call C libraries through a small explicit FFI boundary. FFI programs are built natively; the interpreter rejects extern declarations rather than silently skipping them.
-- **Concurrency foundations:** spawn top-level workers with one `Int` argument, communicate through bounded `Int` channels, and share counters with mutexes and atomics in both backends. Workers never share GC objects; native threads use private GC heaps.
+- **Concurrency and async foundations:** spawn top-level workers or `async fn` tasks, communicate through bounded `Int` channels, and share counters with mutexes and atomics in both backends. Async calls return task handles for `await`, timeout, try-await and cooperative cancellation. Tasks never share GC objects; native threads use private GC heaps.
 - **Terminal/TUI foundation:** raw terminal input/output helpers and the embedded `std:tui` module provide key decoding, a Unicode cell screen buffer, clipping, boxes/lines and ANSI frame rendering in both backends; `ram new --template tui` starts a working interactive project.
 
 The [language reference](docs/REFERENCE.md) documents the syntax, builtins, stdlib, tooling and limitations in detail. The [FFI guide](docs/FFI.md) covers ABI types, strings, pointers, callbacks, linking and ownership.
@@ -96,7 +96,9 @@ likh_pankti(vahini_grah(ch))   // Option.Some(42)
 likh_pankti(sutra_milan(t))    // 0
 ```
 
-The paired examples are [`examples/concurrency.ram`](examples/concurrency.ram) and [`examples/concurrency_en.ram`](examples/concurrency_en.ram). Threads, channels, mutexes and atomics are also available with English names (`thread_spawn`, `channel_new`, `mutex_new`, `atomic_new`, ...) and IAST/Devanagari aliases. Stage 1 is deliberately small: channels carry `Int` values only, worker callbacks must name a top-level non-capturing function, and async/await, timeouts, cancellation and async sockets/HTTP are not part of 0.44.0 yet.
+The paired examples are [`examples/concurrency.ram`](examples/concurrency.ram) and [`examples/concurrency_en.ram`](examples/concurrency_en.ram). Threads, channels, mutexes and atomics are also available with English names (`thread_spawn`, `channel_new`, `mutex_new`, `atomic_new`, ...) and IAST/Devanagari aliases. Stage 1 is deliberately small: channels carry `Int` values only, worker callbacks must name a top-level non-capturing function, and there is no GC-object sharing across threads.
+
+0.46.0 adds scalar async tasks on the same no-shared-GC rule. A call to an `async fn` starts a task and returns an `Int` handle; `await` consumes the handle and yields the task's `Int` result. `task_await_timeout`, `task_try_await`, `task_cancel` and `task_is_cancelled` cover bounded waiting and cooperative cancellation. The paired examples are [`examples/async_tasks.ram`](examples/async_tasks.ram) and [`examples/async_tasks_en.ram`](examples/async_tasks_en.ram). Async functions are currently non-generic, top-level and use plain `Int` parameters and an `Int` result; there is no event-loop scheduler, task-local storage, async sockets/HTTP or automatic cancellation of blocking work yet.
 
 ## TUI in brief
 
@@ -170,7 +172,7 @@ End-to-end tests live in `tests/cli/` and target both the interpreter and native
 
 ## Roadmap
 
-Application layers are underway: 0.45.0 provides the terminal/TUI foundation, while desktop GUI toolkits and mobile packaging are still ahead. Also planned are async/await and an event-loop scheduler with timed/cancellable tasks and async sockets/HTTP, richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling such as a REPL, formatter and language server, compiler performance work and self-hosting experiments are also planned.
+Application layers are underway: 0.45.0 provides the terminal/TUI foundation and 0.46.0 adds scalar async task foundations. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, desktop GUI toolkits and mobile packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks, native-resource finalizers and cross-compilation presets), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling such as a REPL, formatter and language server, compiler performance work and self-hosting experiments are also planned.
 
 ## License
 

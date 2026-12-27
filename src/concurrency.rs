@@ -7,10 +7,12 @@
 //! threads in a fresh interpreter instance; they receive one `Int` argument
 //! and return `Int` (or `Unit`, which maps to 0).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle, ThreadId};
+use std::time::{Duration, Instant};
 
 pub(crate) enum ChanRecv {
     Value(i64),
@@ -159,9 +161,45 @@ impl RamMutex {
     }
 }
 
+struct TaskState {
+    done: bool,
+    result: Option<Result<i64, String>>,
+}
+
+struct TaskControl {
+    state: Mutex<TaskState>,
+    done_cv: Condvar,
+    cancel: Arc<AtomicBool>,
+}
+
+struct TaskEntry {
+    control: Arc<TaskControl>,
+    join: JoinHandle<()>,
+}
+
+thread_local! {
+    static CURRENT_TASK_CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+struct CurrentTaskGuard;
+
+impl CurrentTaskGuard {
+    fn new(cancel: Arc<AtomicBool>) -> Self {
+        CURRENT_TASK_CANCEL.with(|cell| *cell.borrow_mut() = Some(cancel));
+        Self
+    }
+}
+
+impl Drop for CurrentTaskGuard {
+    fn drop(&mut self) {
+        CURRENT_TASK_CANCEL.with(|cell| *cell.borrow_mut() = None);
+    }
+}
+
 struct Registry {
     next: i64,
     threads: HashMap<i64, JoinHandle<Result<i64, String>>>,
+    tasks: HashMap<i64, TaskEntry>,
     channels: HashMap<i64, Arc<Channel>>,
     mutexes: HashMap<i64, Arc<RamMutex>>,
     atomics: HashMap<i64, Arc<AtomicI64>>,
@@ -173,6 +211,7 @@ fn registry() -> &'static Mutex<Registry> {
         Mutex::new(Registry {
             next: 1,
             threads: HashMap::new(),
+            tasks: HashMap::new(),
             channels: HashMap::new(),
             mutexes: HashMap::new(),
             atomics: HashMap::new(),
@@ -211,6 +250,149 @@ pub(crate) fn thread_join(handle: i64) -> Result<i64, String> {
         Ok(result) => result,
         Err(_) => Err("thread terminated unexpectedly".to_string()),
     }
+}
+
+pub(crate) fn task_spawn<F>(worker: F) -> Result<i64, String>
+where
+    F: FnOnce(Arc<AtomicBool>) -> Result<i64, String> + Send + 'static,
+{
+    let cancel = Arc::new(AtomicBool::new(false));
+    let control = Arc::new(TaskControl {
+        state: Mutex::new(TaskState {
+            done: false,
+            result: None,
+        }),
+        done_cv: Condvar::new(),
+        cancel: cancel.clone(),
+    });
+    let mut reg = registry().lock().unwrap();
+    let id = alloc_id(&mut reg);
+    let ctl = control.clone();
+    let handle = thread::Builder::new()
+        .name(format!("ram-task-{}", id))
+        .spawn(move || {
+            let result = {
+                let _guard = CurrentTaskGuard::new(ctl.cancel.clone());
+                worker(ctl.cancel.clone())
+            };
+            let mut st = ctl.state.lock().unwrap();
+            st.result = Some(result);
+            st.done = true;
+            ctl.done_cv.notify_all();
+        })
+        .map_err(|e| format!("cannot start async task: {}", e))?;
+    reg.tasks.insert(
+        id,
+        TaskEntry {
+            control,
+            join: handle,
+        },
+    );
+    Ok(id)
+}
+
+pub(crate) fn task_join(handle: i64) -> Result<i64, String> {
+    let entry = registry()
+        .lock()
+        .unwrap()
+        .tasks
+        .remove(&handle)
+        .ok_or_else(|| "invalid or already awaited task handle".to_string())?;
+    let mut st = entry.control.state.lock().unwrap();
+    while !st.done {
+        st = entry.control.done_cv.wait(st).unwrap();
+    }
+    let result = st
+        .result
+        .take()
+        .unwrap_or_else(|| Err("task terminated unexpectedly".to_string()));
+    drop(st);
+    match entry.join.join() {
+        Ok(()) => result,
+        Err(_) => Err("task terminated unexpectedly".to_string()),
+    }
+}
+
+fn task_control(handle: i64) -> Result<Arc<TaskControl>, String> {
+    registry()
+        .lock()
+        .unwrap()
+        .tasks
+        .get(&handle)
+        .map(|e| e.control.clone())
+        .ok_or_else(|| "invalid or already awaited task handle".to_string())
+}
+
+pub(crate) fn task_await_timeout(handle: i64, timeout_ms: i64) -> Result<Option<i64>, String> {
+    if timeout_ms < -1 {
+        return Err("task timeout must be -1 (wait forever) or non-negative".to_string());
+    }
+    let control = task_control(handle)?;
+    let deadline = if timeout_ms < 0 {
+        None
+    } else {
+        Some(Instant::now() + Duration::from_millis(timeout_ms as u64))
+    };
+    let mut st = control.state.lock().unwrap();
+    loop {
+        if st.done {
+            break;
+        }
+        match deadline {
+            None => {
+                st = control.done_cv.wait(st).unwrap();
+            }
+            Some(deadline) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Ok(None);
+                }
+                let (guard, wait) = control.done_cv.wait_timeout(st, deadline - now).unwrap();
+                st = guard;
+                if wait.timed_out() && !st.done {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    drop(st);
+    let entry = registry()
+        .lock()
+        .unwrap()
+        .tasks
+        .remove(&handle)
+        .ok_or_else(|| "invalid or already awaited task handle".to_string())?;
+    let result = entry
+        .control
+        .state
+        .lock()
+        .unwrap()
+        .result
+        .take()
+        .unwrap_or_else(|| Err("task terminated unexpectedly".to_string()));
+    match entry.join.join() {
+        Ok(()) => Ok(Some(result?)),
+        Err(_) => Err("task terminated unexpectedly".to_string()),
+    }
+}
+
+pub(crate) fn task_try_await(handle: i64) -> Result<Option<i64>, String> {
+    task_await_timeout(handle, 0)
+}
+
+pub(crate) fn task_cancel(handle: i64) -> Result<(), String> {
+    let control = task_control(handle)?;
+    control.cancel.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+pub(crate) fn task_is_cancelled() -> bool {
+    CURRENT_TASK_CANCEL.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|c| c.load(Ordering::SeqCst))
+            .unwrap_or(false)
+    })
 }
 
 pub(crate) fn channel_new(capacity: i64) -> Result<i64, String> {

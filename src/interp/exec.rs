@@ -1,4 +1,5 @@
 use super::*;
+use crate::concurrency;
 
 impl<'a> Interp<'a> {
     // Executes a statement discarding any value.
@@ -1097,6 +1098,22 @@ impl<'a> Interp<'a> {
                 }
                 err(format!("{}: undefined variable `{}`", line, name))
             }
+            Expr::Await { expr, line } => {
+                let v = self.eval(expr)?;
+                let handle = match v {
+                    Value::Int(h) => h,
+                    other => {
+                        return err(format!(
+                            "{}: `await`/`pratiksha` expects an Int async task handle, found {}",
+                            line,
+                            other.ty_name()
+                        ))
+                    }
+                };
+                let value = concurrency::task_join(handle)
+                    .map_err(|e| EvalErr::Error(format!("{}: `await`/`pratiksha`: {}", line, e)))?;
+                Ok(Value::Int(value))
+            }
             Expr::Unary { op, expr, line } => {
                 let v = self.eval(expr)?;
                 self.apply_unary_op(*op, v, *line)
@@ -1465,6 +1482,7 @@ impl<'a> Interp<'a> {
                 let func = FnDef {
                     name: "<lambda>".to_string(),
                     is_pub: false,
+                    is_async: false,
                     type_params: Vec::new(),
                     bounds: Vec::new(),
                     params: ps,

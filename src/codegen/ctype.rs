@@ -431,6 +431,8 @@ pub(crate) struct FnInfo {
     pub(crate) ret: CType,
     /// True when the first parameter is a `mut self` receiver passed by pointer.
     pub(crate) mutable_receiver: bool,
+    /// True for `async fn`: a direct call spawns a task and returns an Int handle.
+    pub(crate) is_async: bool,
 }
 
 /// A foreign C declaration collected from an `extern "C"` block.

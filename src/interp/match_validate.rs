@@ -315,6 +315,19 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
             }
             Expr::MapNew { .. } => Ok(()),
             Expr::Try { expr, .. } => self.validate_expr(expr, env),
+            Expr::Await { expr, line } => {
+                self.validate_expr(expr, env)?;
+                if let Some(ty) = self.infer_type(expr, env) {
+                    if ty != Type::Int {
+                        return Err(format!(
+                            "{}: `await`/`pratiksha` expects an Int async task handle, found {}",
+                            line,
+                            type_name(&ty)
+                        ));
+                    }
+                }
+                Ok(())
+            }
             Expr::Match {
                 scrutinee,
                 arms,
@@ -511,6 +524,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
             }
             Expr::MapNew { value_ty, .. } => value_ty.clone().map(|t| Type::Map(Box::new(t))),
+            Expr::Await { .. } => Some(Type::Int),
             Expr::Try { expr, .. } => match self.infer_type(expr, env)? {
                 Type::Option(inner) => Some(*inner),
                 Type::Result(ok, _) => Some(*ok),
@@ -716,8 +730,11 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     | "mutex_try_lock"
                     | "atomic_compare_exchange"
                     | "term_is_tty"
-                    | "term_enter_raw" => Some(Type::Bool),
-                    "channel_recv" | "channel_try_recv" | "term_read_byte" => {
+                    | "term_enter_raw"
+                    | "task_cancel"
+                    | "task_is_cancelled" => Some(Type::Bool),
+                    "channel_recv" | "channel_try_recv" | "term_read_byte"
+                    | "task_await_timeout" | "task_try_await" => {
                         Some(Type::Option(Box::new(Type::Int)))
                     }
                     "term_size" => Some(Type::Tuple(vec![Type::Int, Type::Int])),

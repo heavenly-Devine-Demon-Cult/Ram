@@ -55,6 +55,24 @@ pub const KEYWORDS: &[KeywordEntry] = &[
         tier: Tier::ModernExtension,
     },
     KeywordEntry {
+        tok: Tok::Async,
+        english: "async",
+        sanskrit_ascii: "asamakalik",
+        sanskrit_iast: "asamakālika",
+        sanskrit_devanagari: "असमकालिक",
+        gloss: "not simultaneous/contemporaneous (a- 'not' + samakālika 'simultaneous'); a modern coinage for asynchronous task execution",
+        tier: Tier::ModernCoinage,
+    },
+    KeywordEntry {
+        tok: Tok::Await,
+        english: "await",
+        sanskrit_ascii: "pratiksha",
+        sanskrit_iast: "pratīkṣā",
+        sanskrit_devanagari: "प्रतीक्षा",
+        gloss: "waiting, expectation (prati-√īkṣ 'look forward to, wait for'); awaiting an async task is a modern technical extension",
+        tier: Tier::ModernExtension,
+    },
+    KeywordEntry {
         tok: Tok::Struct,
         english: "struct",
         sanskrit_ascii: "rachana",
@@ -348,6 +366,12 @@ mod tests {
     fn english_and_sanskrit_map_to_same_tokens() {
         assert_eq!(lookup("fn"), lookup("kriya"));
         assert_eq!(lookup("kriya"), lookup("क्रिया"));
+        assert_eq!(lookup("async"), lookup("asamakalik"));
+        assert_eq!(lookup("asamakalik"), lookup("asamakālika"));
+        assert_eq!(lookup("asamakālika"), lookup("असमकालिक"));
+        assert_eq!(lookup("await"), lookup("pratiksha"));
+        assert_eq!(lookup("pratiksha"), lookup("pratīkṣā"));
+        assert_eq!(lookup("pratīkṣā"), lookup("प्रतीक्षा"));
         assert_eq!(lookup("return"), lookup("phala"));
         assert_eq!(lookup("phala"), lookup("फल"));
         assert_eq!(lookup("Int"), lookup("purnanka"));

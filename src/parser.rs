@@ -437,7 +437,12 @@ impl Parser {
         }
         let is_pub = self.eat(&Tok::Pub);
         let t = self.peek().clone();
-        if is_pub && !matches!(t.kind, Tok::Fn | Tok::Struct | Tok::Enum | Tok::Trait) {
+        if is_pub
+            && !matches!(
+                t.kind,
+                Tok::Fn | Tok::Async | Tok::Struct | Tok::Enum | Tok::Trait
+            )
+        {
             return Err(format!(
                 "{}:{}: `pub`/`prakasha` can only mark a function, struct or enum declaration (traits are also allowed)",
                 t.line, t.col
@@ -465,7 +470,14 @@ impl Parser {
         match t.kind {
             Tok::Fn => {
                 self.advance();
-                self.parse_fn_def(t.line, is_pub).map(Stmt::Fn)
+                self.parse_fn_def(t.line, is_pub, false).map(Stmt::Fn)
+            }
+            Tok::Async => {
+                self.advance();
+                if !self.eat(&Tok::Fn) {
+                    return self.err("expected `fn`/`kriya` after `async`/`asamakalik`");
+                }
+                self.parse_fn_def(t.line, is_pub, true).map(Stmt::Fn)
             }
             Tok::Struct => {
                 self.advance();
@@ -731,6 +743,7 @@ impl Parser {
             fns.push(FnDef {
                 name: name.clone(),
                 is_pub,
+                is_async: false,
                 type_params: Vec::new(),
                 bounds: Vec::new(),
                 params,
@@ -745,7 +758,7 @@ impl Parser {
         Ok(fns)
     }
 
-    fn parse_fn_def(&mut self, line: usize, is_pub: bool) -> Result<FnDef, String> {
+    fn parse_fn_def(&mut self, line: usize, is_pub: bool, is_async: bool) -> Result<FnDef, String> {
         let name = self.expect_ident("function name")?;
         let (type_params, bounds) = self.parse_bounded_type_params()?;
         let outer = self.type_params.clone();
@@ -777,6 +790,7 @@ impl Parser {
             Ok(FnDef {
                 name,
                 is_pub,
+                is_async,
                 type_params,
                 bounds,
                 params,
@@ -1093,7 +1107,7 @@ impl Parser {
                     ));
                 }
                 let mline = self.peek().line;
-                let method = self.parse_fn_def(mline, false)?;
+                let method = self.parse_fn_def(mline, false, false)?;
                 if !method.type_params.is_empty() {
                     return self.err("generic methods inside impl blocks are not supported yet");
                 }
@@ -1701,6 +1715,14 @@ impl Parser {
     fn parse_unary(&mut self) -> Result<Expr, String> {
         let t = self.peek().clone();
         match t.kind {
+            Tok::Await => {
+                self.advance();
+                let e = self.parse_unary()?;
+                Ok(Expr::Await {
+                    expr: Box::new(e),
+                    line: t.line,
+                })
+            }
             Tok::Minus => {
                 self.advance();
                 let e = self.parse_unary()?;

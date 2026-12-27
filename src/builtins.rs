@@ -1234,6 +1234,38 @@ pub const BUILTINS: &[Builtin] = &[
         meaning: "atomically compare an atomic Int with expected and, if equal, store desired; returns true on success (aṇu + tulya 'equal' + parivart 'exchange'; ModernCoinage)",
     },
     Builtin {
+        canonical: "task_cancel",
+        english: "task_cancel",
+        sanskrit_ascii: "karya_nirodh",
+        sanskrit_iast: "kārya_nirodha",
+        sanskrit_devanagari: "कार्य_निरोध",
+        meaning: "mark an async task handle for cooperative cancellation and return true; the task must check task_is_cancelled at safe points (kārya 'task' + nirodha 'restraint/stopping'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "task_is_cancelled",
+        english: "task_is_cancelled",
+        sanskrit_ascii: "karya_nirodhit",
+        sanskrit_iast: "kārya_nirodhita",
+        sanskrit_devanagari: "कार्य_निरोधित",
+        meaning: "return true when the current async task has been marked by task_cancel; false outside a task (kārya 'task' + nirodhita 'stopped'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "task_await_timeout",
+        english: "task_await_timeout",
+        sanskrit_ascii: "karya_pratiksha_avadhi",
+        sanskrit_iast: "kārya_pratīkṣā_avadhi",
+        sanskrit_devanagari: "कार्य_प्रतीक्षा_अवधि",
+        meaning: "wait up to a non-negative number of milliseconds (or -1 forever) for a task handle; returns Option<Int>, consuming the handle on success and leaving it joinable on timeout (kārya 'task' + pratīkṣā 'waiting' + avadhi 'limit'; ModernCoinage)",
+    },
+    Builtin {
+        canonical: "task_try_await",
+        english: "task_try_await",
+        sanskrit_ascii: "karya_prayatna_pratiksha",
+        sanskrit_iast: "kārya_prayatna_pratīkṣā",
+        sanskrit_devanagari: "कार्य_प्रयत्न_प्रतीक्षा",
+        meaning: "try to consume a finished task handle without blocking; returns Option<Int>, None when the task is still running (kārya 'task' + prayatna 'attempt' + pratīkṣā 'waiting'; ModernCoinage)",
+    },
+    Builtin {
         canonical: "term_is_tty",
         english: "term_is_tty",
         sanskrit_ascii: "tty_asti",
@@ -1350,6 +1382,21 @@ mod tests {
         assert_eq!(canonical("सूत्र_मिलन"), Some("thread_join"));
         assert_eq!(canonical("aṇu_paṭh"), Some("atomic_load"));
         assert_eq!(canonical("अर्गल_ग्रह्"), Some("mutex_lock"));
+        assert_eq!(canonical("task_cancel"), Some("task_cancel"));
+        assert_eq!(canonical("karya_nirodh"), Some("task_cancel"));
+        assert_eq!(canonical("kārya_nirodha"), Some("task_cancel"));
+        assert_eq!(canonical("task_is_cancelled"), Some("task_is_cancelled"));
+        assert_eq!(canonical("karya_nirodhit"), Some("task_is_cancelled"));
+        assert_eq!(canonical("task_await_timeout"), Some("task_await_timeout"));
+        assert_eq!(
+            canonical("karya_pratiksha_avadhi"),
+            Some("task_await_timeout")
+        );
+        assert_eq!(canonical("task_try_await"), Some("task_try_await"));
+        assert_eq!(
+            canonical("karya_prayatna_pratiksha"),
+            Some("task_try_await")
+        );
         assert_eq!(canonical("tty_asti"), Some("term_is_tty"));
         assert_eq!(canonical("टीटीवाई_अस्ति"), Some("term_is_tty"));
         assert_eq!(canonical("tty_raw_pravesh"), Some("term_enter_raw"));

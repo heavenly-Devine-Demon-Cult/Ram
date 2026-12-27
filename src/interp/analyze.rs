@@ -25,6 +25,7 @@ pub(crate) fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
     for s in prog {
         match s {
             Stmt::Fn(f) => {
+                validate_async_signature(f)?;
                 if fns.contains_key(f.name.as_str()) {
                     return Err(format!("{}: duplicate function `{}`", f.line, f.name));
                 }
@@ -187,6 +188,51 @@ pub(crate) fn analyze<'p>(prog: &'p [Stmt]) -> Result<Analysis<'p>, String> {
         generic_structs,
         generic_enums,
     })
+}
+
+/// Stage-1 async functions are scalar tasks: top-level, non-generic and using
+/// only plain `Int` parameters plus an `Int` result. The call returns an Int
+/// task handle and `await` joins it.
+pub(crate) fn validate_async_signature(f: &FnDef) -> Result<(), String> {
+    if !f.is_async {
+        return Ok(());
+    }
+    let display = strip_module_prefixes(&f.name);
+    if f.extern_abi.is_some() {
+        return Err(format!(
+            "{}: extern function `{}` cannot be async",
+            f.line, display
+        ));
+    }
+    if !f.type_params.is_empty() {
+        return Err(format!(
+            "{}: async function `{}` cannot be generic in stage 1",
+            f.line, display
+        ));
+    }
+    for (pi, p) in f.params.iter().enumerate() {
+        if p.pattern.is_some() || p.receiver_mut {
+            return Err(format!(
+                "{}: async function `{}` parameter {} must be a plain named parameter in stage 1",
+                f.line,
+                display,
+                param_label(p, pi)
+            ));
+        }
+        if p.ty != Some(Type::Int) {
+            return Err(format!(
+                "{}: async function `{}` parameter `{}` must have type Int in stage 1",
+                f.line, display, p.name
+            ));
+        }
+    }
+    if f.ret != Some(Type::Int) {
+        return Err(format!(
+            "{}: async function `{}` must declare return type `Int` in stage 1 (for example `async fn {}(...) -> Int`)",
+            f.line, display, display
+        ));
+    }
+    Ok(())
 }
 
 fn reject_ffi_in_interpreter(fns: &HashMap<&str, &FnDef>) -> Result<(), String> {
@@ -392,6 +438,73 @@ pub(crate) fn run_worker(
         Value::Int(v) => Ok(v),
         other => Err(format!(
             "thread worker must return Unit or Int, found {}",
+            other.ty_name()
+        )),
+    }
+}
+
+/// Execute one async task body on its own OS thread in a fresh interpreter.
+/// The task boundary carries only Int arguments and an Int result, so no
+/// interpreter `Rc` value is ever shared between threads.
+pub(crate) fn run_async_task(
+    prog: Vec<Stmt>,
+    fn_name: &str,
+    args: Vec<i64>,
+    line: usize,
+) -> Result<i64, String> {
+    let info = analyze(&prog)?;
+    let f = info
+        .fns
+        .get(fn_name)
+        .copied()
+        .cloned()
+        .ok_or_else(|| format!("{}: undefined async function `{}`", line, fn_name))?;
+    if !f.is_async {
+        return Err(format!(
+            "{}: `{}` is not an async function",
+            line,
+            display_source_name(fn_name)
+        ));
+    }
+    let concrete_structs: HashMap<String, Rc<StructDef>> = info
+        .structs
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let concrete_enums: HashMap<String, Rc<EnumDef>> = info
+        .enums
+        .iter()
+        .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+        .collect();
+    let mut it = Interp {
+        fns: info.fns,
+        traits: info.traits,
+        impls: info.impls,
+        structs: concrete_structs,
+        enums: concrete_enums,
+        generic_structs: info.generic_structs,
+        generic_enums: info.generic_enums,
+        mono_structs: RefCell::new(HashMap::new()),
+        mono_enums: RefCell::new(HashMap::new()),
+        scopes: vec![Scope::new()],
+        depth: 0,
+        ret_stack: Vec::new(),
+        cli_args: Vec::new(),
+        program: prog.clone(),
+    };
+    let values: Vec<Value> = args.into_iter().map(Value::Int).collect();
+    let value = it
+        .invoke_fn_with_captures(&f, fn_name, values, &[], line)
+        .map_err(|e| match e {
+            EvalErr::Error(msg) => msg,
+            EvalErr::Return(_) => "async task returned from an unexpected place".to_string(),
+            EvalErr::Break(lbl) => loop_control_error("break", &lbl),
+            EvalErr::Continue(lbl) => loop_control_error("continue", &lbl),
+        })?;
+    match value {
+        Value::Int(v) => Ok(v),
+        other => Err(format!(
+            "async task must return Int, found {}",
             other.ty_name()
         )),
     }

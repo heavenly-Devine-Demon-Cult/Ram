@@ -622,6 +622,7 @@ fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
         };
         for s in prog {
             if let Stmt::Fn(f) = s {
+                crate::interp::validate_async_signature(f)?;
                 if !seen_fns.insert(f.name.clone()) {
                     return Err(format!(
                         "{}: duplicate function `{}`",
@@ -765,6 +766,7 @@ fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
                         params,
                         ret,
                         mutable_receiver: false,
+                        is_async: f.is_async,
                     },
                 );
             }
@@ -775,6 +777,7 @@ fn generate_inner(prog: &[Stmt], tests: &[String]) -> Result<String, String> {
         extern_fns,
         extern_callbacks: std::collections::HashSet::new(),
         thread_wrappers: std::collections::HashSet::new(),
+        task_wrappers: std::collections::HashSet::new(),
         generic_fns,
         traits,
         impls,
@@ -810,6 +813,8 @@ pub(crate) struct Cg {
     pub(crate) extern_callbacks: std::collections::HashSet<String>,
     /// Unit-returning worker functions already wrapped for `thread_spawn`.
     pub(crate) thread_wrappers: std::collections::HashSet<String>,
+    /// Async functions whose task-entry wrapper and argument struct were emitted.
+    pub(crate) task_wrappers: std::collections::HashSet<String>,
     pub(crate) generic_fns: HashMap<String, FnDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
     pub(crate) impls: Vec<ImplDef>,
@@ -1002,7 +1007,9 @@ pub(crate) fn stmt_has_return(s: &Stmt) -> bool {
 
 pub(crate) fn expr_has_return(e: &Expr) -> bool {
     match e {
-        Expr::Try { expr, .. } | Expr::Unary { expr, .. } => expr_has_return(expr),
+        Expr::Try { expr, .. } | Expr::Await { expr, .. } | Expr::Unary { expr, .. } => {
+            expr_has_return(expr)
+        }
         Expr::Binary { lhs, rhs, .. } => expr_has_return(lhs) || expr_has_return(rhs),
         Expr::Call { args, .. } => args.iter().any(expr_has_return),
         Expr::MethodCall { receiver, args, .. } => {

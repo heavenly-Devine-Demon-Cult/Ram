@@ -652,6 +652,7 @@ impl Loader {
                         let raw = FnDef {
                             name: m.name.clone(),
                             is_pub: false,
+                            is_async: false,
                             type_params: Vec::new(),
                             bounds: Vec::new(),
                             params: m.params.clone(),
@@ -1240,6 +1241,7 @@ impl<'a> Resolver<'a> {
                 f.name.clone()
             },
             is_pub: f.is_pub,
+            is_async: f.is_async,
             type_params: f.type_params.clone(),
             bounds: self.resolve_bounds(&f.bounds, f.line)?,
             params,
@@ -1713,6 +1715,10 @@ impl<'a> Resolver<'a> {
                 line: *line,
             },
             Expr::Try { expr, line } => Expr::Try {
+                expr: Box::new(self.resolve_expr(expr)?),
+                line: *line,
+            },
+            Expr::Await { expr, line } => Expr::Await {
                 expr: Box::new(self.resolve_expr(expr)?),
                 line: *line,
             },
@@ -2288,6 +2294,10 @@ fn shift_expr_lines(e: &mut Expr, base: usize) {
         }
         Expr::MapNew { line, .. } => shift_line(line, base),
         Expr::Try { expr, line } => {
+            shift_line(line, base);
+            shift_expr_lines(expr, base);
+        }
+        Expr::Await { expr, line } => {
             shift_line(line, base);
             shift_expr_lines(expr, base);
         }

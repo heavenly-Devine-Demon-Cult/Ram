@@ -947,6 +947,20 @@ impl Cg {
                 }
                 Err(format!("{}: undefined variable `{}`", line_no, name))
             }
+            Expr::Await {
+                expr,
+                line: line_no,
+            } => {
+                let (c, t) = self.emit_expr(expr)?;
+                if t != CType::Int {
+                    return Err(format!(
+                        "{}: `await`/`pratiksha` expects an Int async task handle, found {}",
+                        line_no,
+                        t.name()
+                    ));
+                }
+                Ok((format!("ram_task_join({})", c), CType::Int))
+            }
             Expr::Unary {
                 op,
                 expr,
@@ -1848,6 +1862,13 @@ impl Cg {
             .get(name)
             .cloned()
             .ok_or_else(|| format!("{}: undefined function `{}`", line_no, name))?;
+        if info.is_async {
+            return Err(format!(
+                "{}: async function `{}` returns a task handle and cannot be used as a function value; call it directly or wrap the call in a lambda",
+                line_no,
+                display_source_name(name)
+            ));
+        }
         let wrap = format!("ram_wrap_{}", mangle(name));
         if self.named_wrappers.insert(name.to_string()) {
             let mut w = String::new();

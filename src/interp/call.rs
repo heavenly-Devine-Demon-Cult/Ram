@@ -1,4 +1,5 @@
 use super::*;
+use crate::concurrency;
 
 impl<'a> Interp<'a> {
     pub(crate) fn call(
@@ -1947,6 +1948,33 @@ impl<'a> Interp<'a> {
                 f.params.len(),
                 args.len()
             ));
+        }
+        if f.is_async {
+            let label = format!("`{}`", display_source_name(name));
+            let mut int_args = Vec::with_capacity(args.len());
+            for (pi, a) in args.iter().enumerate() {
+                match a {
+                    Value::Int(v) => int_args.push(*v),
+                    other => {
+                        return err(format!(
+                            "{}: argument of type {} passed to async function {}, parameter {} expects Int",
+                            line,
+                            other.ty_name(),
+                            label,
+                            pi + 1
+                        ))
+                    }
+                }
+            }
+            let prog = self.program.clone();
+            let fname = f.name.clone();
+            let worker_line = f.line;
+            return match concurrency::task_spawn(move |_cancel| {
+                super::analyze::run_async_task(prog, &fname, int_args, worker_line)
+            }) {
+                Ok(handle) => Ok(Value::Int(handle)),
+                Err(e) => err(format!("{}: {}", line, e)),
+            };
         }
         if !f.type_params.is_empty() {
             // Infer the concrete type arguments from the evaluated arguments,

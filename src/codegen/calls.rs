@@ -221,7 +221,77 @@ impl Cg {
             }
             codes.push(c);
         }
+        if info.is_async {
+            return self.emit_async_spawn(name, &info, &codes, line_no);
+        }
         Ok((format!("{}({})", c_fn(name), codes.join(", ")), info.ret))
+    }
+
+    fn emit_async_spawn(
+        &mut self,
+        name: &str,
+        info: &FnInfo,
+        codes: &[String],
+        line_no: usize,
+    ) -> Result<(String, CType), String> {
+        if info.ret != CType::Int
+            || info.params.iter().any(|(_, t)| *t != CType::Int)
+            || info.mutable_receiver
+        {
+            return Err(format!(
+                "{}: async function `{}` must use only Int parameters and an Int result in stage 1",
+                line_no,
+                display_source_name(name)
+            ));
+        }
+        let tag = mangle(name);
+        let struct_name = format!("RamTaskArgs_{}", tag);
+        let entry = format!("ram_task_entry_{}", tag);
+        if self.task_wrappers.insert(name.to_string()) {
+            let mut w = String::new();
+            line(&mut w, 0, "typedef struct {");
+            if codes.is_empty() {
+                line(&mut w, 1, "int64_t _dummy;");
+            }
+            for i in 0..codes.len() {
+                line(&mut w, 1, &format!("int64_t a{};", i));
+            }
+            line(&mut w, 0, &format!("}} {};", struct_name));
+            line(
+                &mut w,
+                0,
+                &format!("static int64_t {}(void* __raw) {{", entry),
+            );
+            line(
+                &mut w,
+                1,
+                &format!("{}* __a = ({}*)__raw;", struct_name, struct_name),
+            );
+            let mut vars = Vec::new();
+            for i in 0..codes.len() {
+                let v = format!("__a{}", i);
+                line(&mut w, 1, &format!("int64_t {} = __a->a{};", v, i));
+                vars.push(v);
+            }
+            line(&mut w, 1, "ram_raw_free(__a);");
+            line(
+                &mut w,
+                1,
+                &format!("return {}({});", c_fn(name), vars.join(", ")),
+            );
+            line(&mut w, 0, "}");
+            self.pending_wrappers.push(w);
+        }
+        let ptr = self.fresh("targs");
+        let mut code = format!(
+            "({{ {}* {} = ({}*)ram_raw_calloc(1, sizeof({})); ",
+            struct_name, ptr, struct_name, struct_name
+        );
+        for (i, c) in codes.iter().enumerate() {
+            code.push_str(&format!("{}->a{} = {}; ", ptr, i, c));
+        }
+        code.push_str(&format!("ram_task_spawn({}, {}); }})", entry, ptr));
+        Ok((code, CType::Int))
     }
 
     pub(crate) fn emit_generic_call(
@@ -356,6 +426,7 @@ impl Cg {
                     params,
                     ret,
                     mutable_receiver: false,
+                    is_async: false,
                 },
             );
             self.pending_instances.push((key.clone(), concrete));

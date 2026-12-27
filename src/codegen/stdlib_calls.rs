@@ -192,6 +192,58 @@ impl Cg {
                     CType::Unit,
                 )
             }
+            "task_cancel" => {
+                let label = "`task_cancel`/`karya_nirodh`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int task handle", line)?;
+                (
+                    format!(
+                        "({{ int64_t __ram_task = {}; ram_task_cancel(__ram_task); true; }})",
+                        h
+                    ),
+                    CType::Bool,
+                )
+            }
+            "task_is_cancelled" => {
+                let label = "`task_is_cancelled`/`karya_nirodhit`";
+                self.std_check(args, 0, label, line)?;
+                ("ram_task_current_cancelled()".to_string(), CType::Bool)
+            }
+            "task_await_timeout" => {
+                let label = "`task_await_timeout`/`karya_pratiksha_avadhi`";
+                self.std_check(args, 2, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int task handle", line)?;
+                let timeout = self.std_int(&args[1], label, "an Int timeout in ms", line)?;
+                let et = self.builtin_enum_ct("Option", &[CType::Int]);
+                let etn = et.c_name();
+                let ht = self.fresh("taskh");
+                let vt = self.fresh("taskv");
+                let ot = self.fresh("taskopt");
+                (
+                    format!(
+                        "({{ int64_t {ht} = {h}; int64_t {vt} = 0; {etn} {ot} = {{0}}; if (ram_task_await_timeout({ht}, {timeout}, &{vt})) {{ {ot}.tag = 0; {ot}.p0 = {}; }} else {{ {ot}.tag = 1; }} {ot}; }})",
+                        store_u64(CType::Int, &vt)
+                    ),
+                    et,
+                )
+            }
+            "task_try_await" => {
+                let label = "`task_try_await`/`karya_prayatna_pratiksha`";
+                self.std_check(args, 1, label, line)?;
+                let h = self.std_int(&args[0], label, "an Int task handle", line)?;
+                let et = self.builtin_enum_ct("Option", &[CType::Int]);
+                let etn = et.c_name();
+                let ht = self.fresh("taskh");
+                let vt = self.fresh("taskv");
+                let ot = self.fresh("taskopt");
+                (
+                    format!(
+                        "({{ int64_t {ht} = {h}; int64_t {vt} = 0; {etn} {ot} = {{0}}; if (ram_task_try_join({ht}, &{vt})) {{ {ot}.tag = 0; {ot}.p0 = {}; }} else {{ {ot}.tag = 1; }} {ot}; }})",
+                        store_u64(CType::Int, &vt)
+                    ),
+                    et,
+                )
+            }
             "thread_spawn" => {
                 let label = "`thread_spawn`/`sutra_arambh`";
                 self.std_check(args, 2, label, line)?;

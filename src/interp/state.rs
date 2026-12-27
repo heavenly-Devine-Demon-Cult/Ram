@@ -210,6 +210,13 @@ impl<'a> Interp<'a> {
     }
 
     pub(crate) fn named_function_value(&self, f: &FnDef, line: usize) -> EvalResult {
+        if f.is_async {
+            return err(format!(
+                "{}: async function `{}` returns a task handle and cannot be used as a function value; call it directly or wrap the call in a lambda",
+                line,
+                display_source_name(&f.name)
+            ));
+        }
         if !f.type_params.is_empty() {
             return err(format!(
                 "{}: generic function `{}` cannot be used as a value; wrap it in a lambda or call it with explicit type arguments",
@@ -241,6 +248,7 @@ impl<'a> Interp<'a> {
         let func = FnDef {
             name: f.name.clone(),
             is_pub: false,
+            is_async: false,
             type_params: Vec::new(),
             bounds: Vec::new(),
             params,
