@@ -114,6 +114,9 @@ jobs:
           done
 
   ios:
+    # macOS hosted runners are capacity-constrained; keep this job available for
+    # manual verification without blocking push CI.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
     steps:
       - name: Checkout

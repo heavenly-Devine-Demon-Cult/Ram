@@ -89,6 +89,23 @@ fn targets_lists_profiles_and_emit_c_selects_platform_runtime_layer() {
     assert!(win_c.contains("#include <windows.h>"));
     assert!(!win_c.contains("#include <pthread.h>"));
 
+    for ios_triple in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {
+        let ios = Command::new(ram())
+            .args(["emit-c", "--target", ios_triple])
+            .arg(&fib)
+            .output()
+            .unwrap();
+        assert!(
+            ios.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ios.stderr)
+        );
+        let ios_c = String::from_utf8_lossy(&ios.stdout);
+        assert!(ios_c.contains("RAM portable runtime core"));
+        assert!(ios_c.contains("RAM platform runtime: POSIX"));
+        assert!(!ios_c.contains("RAM platform runtime: Windows"));
+    }
+
     let bad = Command::new(ram())
         .args(["emit-c", "--target", "bogus-target"])
         .arg(&fib)
