@@ -242,6 +242,20 @@ fn out_path_with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn main() {
+    // The tree-walking interpreter is recursive. Windows' default main-thread
+    // stack is much smaller than the POSIX default, so run the CLI on a thread
+    // with explicit headroom to keep debug and release behavior consistent.
+    let child = std::thread::Builder::new()
+        .name("ram-main".to_string())
+        .stack_size(32 * 1024 * 1024)
+        .spawn(run_cli)
+        .expect("failed to start RAM CLI thread");
+    if child.join().is_err() {
+        std::process::exit(101);
+    }
+}
+
+fn run_cli() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         usage();
