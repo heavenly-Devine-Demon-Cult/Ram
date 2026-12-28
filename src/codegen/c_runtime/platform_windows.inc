@@ -860,7 +860,7 @@ static bool ram_plat_gui_open(RamGuiWindow* w, const char** err) {
         wc.style = CS_HREDRAW | CS_VREDRAW;
         wc.lpfnWndProc = ram_gui_win_proc;
         wc.hInstance = inst;
-        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512)); /* IDC_ARROW */
         wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
         wc.lpszClassName = L"RamGuiWindow";
         if (!RegisterClassExW(&wc)) {
