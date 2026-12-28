@@ -1,0 +1,36 @@
+// 0.52.0: software RGBA canvas, clipping, alpha blending, shapes and bitmap text.
+// Sanskrit-leading example; gui_render_en.ram is the English counterpart.
+
+agama "std:gui" as gui
+
+let phalak = match gui.canvas_new(120, 48) {
+    Result.Ok(c) => c,
+    Result.Err(e) => {
+        println("canvas error: ", e)
+        gui.Canvas { width: 1, height: 1, pixels: [0] }
+    }
+}
+
+gui.canvas_fill_rect(phalak, 0, 0, 120, 48, gui.rgb(18, 24, 38))
+gui.canvas_frame(phalak, 4, 4, 112, 40, 2, gui.rgb(80, 160, 255))
+gui.canvas_fill_rect(phalak, 12, 28, 48, 8, gui.rgb(46, 160, 90))
+gui.canvas_fill_circle(phalak, 88, 18, 12, gui.rgb(240, 190, 40))
+gui.canvas_circle(phalak, 88, 18, 12, gui.rgb(255, 250, 220))
+gui.canvas_line(phalak, 8, 38, 110, 38, gui.rgb(200, 200, 210))
+gui.canvas_fill_rect(phalak, 60, 10, 28, 10, gui.rgba(255, 80, 80, 128))
+gui.canvas_text(phalak, 10, 12, "RAM 0.52", gui.rgb(255, 255, 255), 1)
+
+let chitra = match gui.canvas_new(8, 8) {
+    Result.Ok(c) => c,
+    Result.Err(e) => {
+        println("sprite error: ", e)
+        gui.Canvas { width: 1, height: 1, pixels: [0] }
+    }
+}
+gui.canvas_fill_rect(chitra, 1, 1, 6, 6, gui.rgba(120, 210, 255, 180))
+gui.canvas_blit(phalak, 100, 30, chitra)
+
+println("phalak=", gui.canvas_width(phalak), "x", gui.canvas_height(phalak))
+println("lekha_maap=", gui.text_width("RAM 0.52", 1), "x", gui.text_height(1))
+println("bindu=", gui.canvas_get(phalak, 0, 0), ",", gui.canvas_get(phalak, 12, 30), ",", gui.canvas_get(phalak, 88, 18))
+println("chitra_anksha=", gui.canvas_checksum(phalak))

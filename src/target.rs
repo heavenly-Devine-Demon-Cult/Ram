@@ -466,11 +466,12 @@ fn discover_android(spec: TargetSpec) -> Result<Toolchain, String> {
         prefix_args.push(format!("--sysroot={}", sysroot.display()));
     }
     compile_flags.push(format!("-D__ANDROID_API__={}", api));
+    compile_flags.push("-DRAM_GUI_ANDROID_NATIVE=1".to_string());
     Ok(Toolchain {
         compiler,
         prefix_args,
         compile_flags,
-        link_args: vec!["-lm".to_string()],
+        link_args: vec!["-landroid".to_string(), "-lm".to_string()],
         description: format!("Android NDK (API {}) for {}", api, spec.triple),
     })
 }
@@ -555,8 +556,22 @@ fn discover_ios(spec: TargetSpec) -> Result<Toolchain, String> {
             sdk.to_string_lossy().to_string(),
             min_flag.to_string(),
         ],
-        compile_flags: vec!["-pthread".to_string()],
-        link_args: vec!["-lm".to_string()],
+        compile_flags: vec![
+            "-pthread".to_string(),
+            "-DRAM_GUI_IOS_UIKIT=1".to_string(),
+            "-fobjc-arc".to_string(),
+            "-x".to_string(),
+            "objective-c".to_string(),
+        ],
+        link_args: vec![
+            "-framework".to_string(),
+            "UIKit".to_string(),
+            "-framework".to_string(),
+            "CoreGraphics".to_string(),
+            "-framework".to_string(),
+            "Foundation".to_string(),
+            "-lm".to_string(),
+        ],
         description: format!(
             "Xcode {} SDK ({}) for {}",
             sdk_kind,
@@ -601,6 +616,8 @@ fn discover_windows(spec: TargetSpec) -> Result<Toolchain, String> {
         link_args: vec![
             "-static".to_string(),
             "-lbcrypt".to_string(),
+            "-luser32".to_string(),
+            "-lgdi32".to_string(),
             "-lm".to_string(),
         ],
         description: format!("MinGW-w64 Windows toolchain for {}", spec.triple),
@@ -642,11 +659,15 @@ fn discover_linux_or_macos(spec: TargetSpec) -> Result<Toolchain, String> {
         prefix_args.push("-arch".to_string());
         prefix_args.push(spec.arch.to_string());
     }
+    let mut link_args = vec!["-lm".to_string()];
+    if spec.family == TargetFamily::Linux {
+        link_args.push("-ldl".to_string());
+    }
     Ok(Toolchain {
         compiler,
         prefix_args,
         compile_flags: vec!["-pthread".to_string()],
-        link_args: vec!["-lm".to_string()],
+        link_args,
         description: format!("{} compiler for {}", spec.family.label(), spec.triple),
     })
 }

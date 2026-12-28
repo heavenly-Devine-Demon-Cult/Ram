@@ -1,0 +1,534 @@
+// Standard GUI module, embedded into the RAM compiler as `std:gui`.
+// Import it with:  agama "std:gui" as gui
+//
+// 0.52 adds a portable RGBA software canvas, a built-in scaled bitmap font,
+// window lifecycle/event wrappers, and a headless backend for deterministic
+// tests. Canvas drawing is implemented in pure RAM; native window presentation
+// and OS event queues are provided by the runtime backends.
+
+pub struct Canvas {
+    width: Int
+    height: Int
+    pixels: [Int]
+}
+
+pub struct Window {
+    id: Int
+}
+
+pub enum Event {
+    Timeout
+    Close
+    Resize(Int, Int)
+    Redraw
+    PointerDown(Int, Int, Int, Int)
+    PointerUp(Int, Int, Int, Int)
+    PointerMove(Int, Int, Int)
+    Wheel(Int, Int, Int, Int)
+    KeyDown(Int, Int, Int)
+    KeyUp(Int, Int)
+    Text(Str)
+    FocusIn
+    FocusOut
+    Pause
+    Resume
+}
+
+pub fn platform() -> Str {
+    return gui_platform()
+}
+
+pub fn key_escape() -> Int { return 1 }
+pub fn key_enter() -> Int { return 2 }
+pub fn key_backspace() -> Int { return 3 }
+pub fn key_tab() -> Int { return 4 }
+pub fn key_delete() -> Int { return 5 }
+pub fn key_insert() -> Int { return 6 }
+pub fn key_left() -> Int { return 7 }
+pub fn key_right() -> Int { return 8 }
+pub fn key_up() -> Int { return 9 }
+pub fn key_down() -> Int { return 10 }
+pub fn key_home() -> Int { return 11 }
+pub fn key_end() -> Int { return 12 }
+pub fn key_page_up() -> Int { return 13 }
+pub fn key_page_down() -> Int { return 14 }
+pub fn key_f1() -> Int { return 20 }
+pub fn key_f2() -> Int { return 21 }
+pub fn key_f3() -> Int { return 22 }
+pub fn key_f4() -> Int { return 23 }
+pub fn key_f5() -> Int { return 24 }
+pub fn key_f6() -> Int { return 25 }
+pub fn key_f7() -> Int { return 26 }
+pub fn key_f8() -> Int { return 27 }
+pub fn key_f9() -> Int { return 28 }
+pub fn key_f10() -> Int { return 29 }
+pub fn key_f11() -> Int { return 30 }
+pub fn key_f12() -> Int { return 31 }
+
+pub fn mod_shift() -> Int { return 1 }
+pub fn mod_ctrl() -> Int { return 2 }
+pub fn mod_alt() -> Int { return 4 }
+pub fn mod_super() -> Int { return 8 }
+
+fn clamp_u8(value: Int) -> Int {
+    if value < 0 { return 0 }
+    if value > 255 { return 255 }
+    return value
+}
+
+// Pack channels into 0xRRGGBBAA (red in the highest byte, alpha in the lowest).
+pub fn rgba(r: Int, g: Int, b: Int, a: Int) -> Int {
+    return clamp_u8(r) * 16777216 + clamp_u8(g) * 65536 + clamp_u8(b) * 256 + clamp_u8(a)
+}
+
+pub fn rgb(r: Int, g: Int, b: Int) -> Int {
+    return rgba(r, g, b, 255)
+}
+
+pub fn color_r(color: Int) -> Int { return (color / 16777216) % 256 }
+pub fn color_g(color: Int) -> Int { return (color / 65536) % 256 }
+pub fn color_b(color: Int) -> Int { return (color / 256) % 256 }
+pub fn color_a(color: Int) -> Int { return color % 256 }
+
+fn normalize_color(color: Int) -> Int {
+    if color < 0 { return 0 }
+    if color > 4294967295 { return 4294967295 }
+    return color
+}
+
+// Straight-alpha source-over blend. Channel math is rounded and clamped to u8.
+fn blend_pixel(dst: Int, raw_src: Int) -> Int {
+    let src = normalize_color(raw_src)
+    let sa = src % 256
+    if sa == 0 { return dst }
+    if sa == 255 { return src }
+    let sr = (src / 16777216) % 256
+    let sg = (src / 65536) % 256
+    let sb = (src / 256) % 256
+    let dr = (dst / 16777216) % 256
+    let dg = (dst / 65536) % 256
+    let db = (dst / 256) % 256
+    let da = dst % 256
+    if da == 0 { return src }
+    let dw = (da * (255 - sa) + 127) / 255
+    let oa = sa + dw
+    let or = (sr * sa + dr * dw + oa / 2) / oa
+    let og = (sg * sa + dg * dw + oa / 2) / oa
+    let ob = (sb * sa + db * dw + oa / 2) / oa
+    return or * 16777216 + og * 65536 + ob * 256 + oa
+}
+
+pub fn canvas_new(width: Int, height: Int) -> Result<Canvas, Str> {
+    if width < 1 || height < 1 || width > 8192 || height > 8192 {
+        return Result<Canvas, Str>.Err("canvas width and height must be in 1..=8192")
+    }
+    if width * height > 16777216 {
+        return Result<Canvas, Str>.Err("canvas area exceeds the 16777216 pixel limit")
+    }
+    let mut pixels: [Int] = []
+    let total = width * height
+    let mut i = 0
+    while i < total {
+        push(pixels, 0)
+        i += 1
+    }
+    return Result<Canvas, Str>.Ok(Canvas { width: width, height: height, pixels: pixels })
+}
+
+pub fn canvas_width(canvas: Canvas) -> Int {
+    return canvas.width
+}
+
+pub fn canvas_height(canvas: Canvas) -> Int {
+    return canvas.height
+}
+
+pub fn canvas_clone(canvas: Canvas) -> Canvas {
+    let mut pixels: [Int] = []
+    let total = canvas.width * canvas.height
+    let mut i = 0
+    while i < total {
+        push(pixels, canvas.pixels[i])
+        i += 1
+    }
+    return Canvas { width: canvas.width, height: canvas.height, pixels: pixels }
+}
+
+pub fn canvas_clear(canvas: Canvas, color: Int) -> Unit {
+    let mut pixels = canvas.pixels
+    let total = canvas.width * canvas.height
+    let c = normalize_color(color)
+    let mut i = 0
+    while i < total {
+        pixels[i] = c
+        i += 1
+    }
+    return
+}
+
+pub fn canvas_get(canvas: Canvas, x: Int, y: Int) -> Int {
+    if x < 0 || y < 0 || x >= canvas.width || y >= canvas.height {
+        return 0
+    }
+    return canvas.pixels[y * canvas.width + x]
+}
+
+pub fn canvas_pixel(canvas: Canvas, x: Int, y: Int, color: Int) -> Unit {
+    if x < 0 || y < 0 || x >= canvas.width || y >= canvas.height {
+        return
+    }
+    let idx = y * canvas.width + x
+    let mut pixels = canvas.pixels
+    pixels[idx] = blend_pixel(pixels[idx], color)
+    return
+}
+
+pub fn canvas_fill_rect(canvas: Canvas, x: Int, y: Int, width: Int, height: Int, color: Int) -> Unit {
+    if width <= 0 || height <= 0 {
+        return
+    }
+    let mut x0 = x
+    let mut y0 = y
+    let mut x1 = x + width
+    let mut y1 = y + height
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > canvas.width { x1 = canvas.width }
+    if y1 > canvas.height { y1 = canvas.height }
+    let mut py = y0
+    while py < y1 {
+        let mut px = x0
+        while px < x1 {
+            canvas_pixel(canvas, px, py, color)
+            px += 1
+        }
+        py += 1
+    }
+}
+
+pub fn canvas_rect(canvas: Canvas, x: Int, y: Int, width: Int, height: Int, color: Int) -> Unit {
+    if width <= 0 || height <= 0 {
+        return
+    }
+    canvas_fill_rect(canvas, x, y, width, 1, color)
+    canvas_fill_rect(canvas, x, y + height - 1, width, 1, color)
+    canvas_fill_rect(canvas, x, y, 1, height, color)
+    canvas_fill_rect(canvas, x + width - 1, y, 1, height, color)
+    return
+}
+
+pub fn canvas_frame(canvas: Canvas, x: Int, y: Int, width: Int, height: Int, thickness: Int, color: Int) -> Unit {
+    if width <= 0 || height <= 0 || thickness <= 0 {
+        return
+    }
+    let mut t = thickness
+    if t * 2 > width { t = (width + 1) / 2 }
+    if t * 2 > height { t = (height + 1) / 2 }
+    canvas_fill_rect(canvas, x, y, width, t, color)
+    canvas_fill_rect(canvas, x, y + height - t, width, t, color)
+    canvas_fill_rect(canvas, x, y, t, height, color)
+    canvas_fill_rect(canvas, x + width - t, y, t, height, color)
+    return
+}
+
+fn abs_int(value: Int) -> Int {
+    if value < 0 { return 0 - value }
+    return value
+}
+
+pub fn canvas_line(canvas: Canvas, x0: Int, y0: Int, x1: Int, y1: Int, color: Int) -> Unit {
+    let mut x = x0
+    let mut y = y0
+    let dx = abs_int(x1 - x0)
+    let dy = abs_int(y1 - y0)
+    let step_x = if x0 < x1 { 1 } else { -1 }
+    let step_y = if y0 < y1 { 1 } else { -1 }
+    let mut err = dx - dy
+    while true {
+        canvas_pixel(canvas, x, y, color)
+        if x == x1 && y == y1 {
+            return
+        }
+        let e2 = err * 2
+        if e2 > 0 - dy {
+            err -= dy
+            x += step_x
+        }
+        if e2 < dx {
+            err += dx
+            y += step_y
+        }
+    }
+}
+
+pub fn canvas_circle(canvas: Canvas, cx: Int, cy: Int, radius: Int, color: Int) -> Unit {
+    if radius < 0 {
+        return
+    }
+    let mut x = radius
+    let mut y = 0
+    let mut err = 1 - radius
+    while x >= y {
+        canvas_pixel(canvas, cx + x, cy + y, color)
+        canvas_pixel(canvas, cx + y, cy + x, color)
+        canvas_pixel(canvas, cx - y, cy + x, color)
+        canvas_pixel(canvas, cx - x, cy + y, color)
+        canvas_pixel(canvas, cx - x, cy - y, color)
+        canvas_pixel(canvas, cx - y, cy - x, color)
+        canvas_pixel(canvas, cx + y, cy - x, color)
+        canvas_pixel(canvas, cx + x, cy - y, color)
+        y += 1
+        if err < 0 {
+            err += 2 * y + 1
+        } else {
+            x -= 1
+            err += 2 * (y - x) + 1
+        }
+    }
+}
+
+pub fn canvas_fill_circle(canvas: Canvas, cx: Int, cy: Int, radius: Int, color: Int) -> Unit {
+    if radius < 0 {
+        return
+    }
+    let rr = radius * radius
+    let mut dy = 0 - radius
+    while dy <= radius {
+        let mut dx = 0
+        while dx <= radius && dx * dx + dy * dy <= rr {
+            dx += 1
+        }
+        dx -= 1
+        if dx >= 0 {
+            canvas_fill_rect(canvas, cx - dx, cy + dy, 2 * dx + 1, 1, color)
+        }
+        dy += 1
+    }
+}
+
+pub fn canvas_blit(canvas: Canvas, dx: Int, dy: Int, source: Canvas) -> Unit {
+    let mut sy = 0
+    while sy < source.height {
+        let mut sx = 0
+        while sx < source.width {
+            let p = source.pixels[sy * source.width + sx]
+            if p % 256 != 0 {
+                canvas_pixel(canvas, dx + sx, dy + sy, p)
+            }
+            sx += 1
+        }
+        sy += 1
+    }
+}
+
+// Deterministic FNV-style checksum over all packed pixels, for snapshot tests.
+pub fn canvas_checksum(canvas: Canvas) -> Int {
+    let mut h = 2166136261
+    let total = canvas.width * canvas.height
+    let mut i = 0
+    while i < total {
+        let p = canvas.pixels[i]
+        let a = p % 65536
+        let b = p / 65536
+        h = (h * 16777619 + a) % 4294967296
+        h = (h * 16777619 + b) % 4294967296
+        i += 1
+    }
+    return h
+}
+
+fn font_data() -> Str {
+    return "000000000004044444000000AAA00AA-A-KK04EKKCAAS00IiK4ADI00kIQKAAE000000444G8444448G2488888420000AAV4400088+8800244000000000U000000440000000244488G00CIIIIIC0088888AC00U488GGE00EGGCGGU008UACC8800EGGE22U00CIIU26S0044888GU00CIICIIU00EOGUIIC004000400024400400000GC2CG00000U0U000002CGC20004048GGE0U1zhhjXU00XXUICCC00EIIEIIU00S22222S00EIIIIIE00U22U22U00222U22U00SIIQ22S00IIIUIII00E44444E00688888800IAA6AAI00U22222200LLRRRHH00IIQMMII00CIIIIIC0022EIIIEG8CIIIIIC00YIAEIIE00EGGC22S00444444V00CIIIIII00CCCIIXX00AALLLHH00XIC4CIX004444AAH00U2448GUS4444444S00G884442E8888888E00000ICC4U0000000000000000800UIUGU0000EIIIE2200S222S0000SIIISGG00S2UIC00004444V4SUY+2UI+0000IIIIE2200+888C08E88888E0800YIEAI2200+88888C00LLLLV0000IIIIU0000CIIIC0022EIIIE00GGSIIIS00002222U0000UGC2U00000S444U400UIIII00004AAAH0000AALLL0000IC4CI00648CCII0000U488U00O8884888O88888888864448444600000O600"
+}
+
+fn font_digit(ch: Str) -> Int {
+    let cp = codepoint(ch, 0)
+    if cp >= 48 && cp <= 57 { return cp - 48 }
+    if cp >= 65 && cp <= 90 { return cp - 65 + 10 }
+    if cp >= 97 && cp <= 122 { return cp - 97 + 36 }
+    if cp == 43 { return 62 }
+    return 63
+}
+
+fn glyph_bits(cp: Int) -> Int {
+    let mut code = cp
+    if code < 32 || code > 126 {
+        code = 63
+    }
+    let glyph = substr(font_data(), (code - 32) * 9, 9)
+    let digits = chars(glyph)
+    let mut bits = 0
+    let mut i = 0
+    while i < 9 {
+        bits = bits * 64 + font_digit(digits[i])
+        i += 1
+    }
+    return bits
+}
+
+// Built-in 6x9 bitmap font. Scale is clamped to 1..=16; advance is 7*scale.
+pub fn canvas_text(canvas: Canvas, x: Int, y: Int, text: Str, color: Int, scale: Int) -> Unit {
+    let mut s = scale
+    if s < 1 { s = 1 }
+    if s > 16 { s = 16 }
+    let glyphs = chars(text)
+    let mut cx = x
+    let mut gi = 0
+    while gi < len(glyphs) {
+        let cp = codepoint(glyphs[gi], 0)
+        let mut bits = glyph_bits(cp)
+        let mut row = 0
+        while row < 9 {
+            let mut col = 0
+            while col < 6 {
+                if bits % 2 == 1 {
+                    canvas_fill_rect(canvas, cx + col * s, y + row * s, s, s, color)
+                }
+                bits = bits / 2
+                col += 1
+            }
+            row += 1
+        }
+        cx += 7 * s
+        gi += 1
+    }
+}
+
+pub fn text_width(text: Str, scale: Int) -> Int {
+    let mut s = scale
+    if s < 1 { s = 1 }
+    if s > 16 { s = 16 }
+    let n = len(text)
+    if n <= 0 { return 0 }
+    return n * 7 * s - s
+}
+
+pub fn text_height(scale: Int) -> Int {
+    let mut s = scale
+    if s < 1 { s = 1 }
+    if s > 16 { s = 16 }
+    return 9 * s
+}
+
+pub fn window_new(title: Str, width: Int, height: Int) -> Result<Window, Str> {
+    return match gui_window_create(title, width, height) {
+        Result.Ok(id) => Result<Window, Str>.Ok(Window { id: id }),
+        Result.Err(message) => Result<Window, Str>.Err(message)
+    }
+}
+
+pub fn window_destroy(window: Window) -> Unit {
+    gui_window_destroy(window.id)
+    return
+}
+
+pub fn window_set_title(window: Window, title: Str) -> Bool {
+    return gui_window_set_title(window.id, title)
+}
+
+pub fn window_resize(window: Window, width: Int, height: Int) -> Result<Bool, Str> {
+    return gui_window_resize(window.id, width, height)
+}
+
+pub fn window_size(window: Window) -> (Int, Int) {
+    return gui_window_size(window.id)
+}
+
+pub fn window_scale(window: Window) -> Float {
+    return gui_window_scale(window.id)
+}
+
+pub fn window_present(window: Window, canvas: Canvas) -> Result<Bool, Str> {
+    return gui_present(window.id, canvas.pixels)
+}
+
+pub fn window_request_redraw(window: Window) -> Bool {
+    return gui_request_redraw(window.id)
+}
+
+fn event_from_tuple(kind: Int, a: Int, b: Int, c: Int, d: Int) -> Event {
+    if kind == 1 { return Event.Close }
+    if kind == 2 { return Event.Resize(a, b) }
+    if kind == 3 { return Event.Redraw }
+    if kind == 4 { return Event.PointerDown(a, b, c, d) }
+    if kind == 5 { return Event.PointerUp(a, b, c, d) }
+    if kind == 6 { return Event.PointerMove(a, b, c) }
+    if kind == 7 { return Event.Wheel(a, b, c, d) }
+    if kind == 8 { return Event.KeyDown(a, b, c) }
+    if kind == 9 { return Event.KeyUp(a, b) }
+    if kind == 10 { return Event.Text(from_codepoint(a)) }
+    if kind == 11 { return Event.FocusIn }
+    if kind == 12 { return Event.FocusOut }
+    if kind == 13 { return Event.Pause }
+    if kind == 14 { return Event.Resume }
+    return Event.Timeout
+}
+
+pub fn window_poll(window: Window, timeout_ms: Int) -> Event {
+    let mut timeout = timeout_ms
+    if timeout < -1 { timeout = -1 }
+    let (kind, a, b, c, d) = gui_poll_event(window.id, timeout)
+    return event_from_tuple(kind, a, b, c, d)
+}
+
+pub fn window_inject_event(window: Window, kind: Int, a: Int, b: Int, c: Int, d: Int) -> Bool {
+    return gui_inject_event(window.id, kind, a, b, c, d)
+}
+
+pub fn window_clipboard_get(window: Window) -> Str {
+    return gui_clipboard_get(window.id)
+}
+
+pub fn window_clipboard_set(window: Window, text: Str) -> Bool {
+    return gui_clipboard_set(window.id, text)
+}
+
+// Sanskrit-rooted aliases for the main window and event operations.
+pub fn gavaksha_nav(title: Str, width: Int, height: Int) -> Result<Window, Str> {
+    return window_new(title, width, height)
+}
+
+pub fn gavaksha_nash(window: Window) -> Unit {
+    window_destroy(window)
+    return
+}
+
+pub fn gavaksha_shirshak(window: Window, title: Str) -> Bool {
+    return window_set_title(window, title)
+}
+
+pub fn gavaksha_maap_parivart(window: Window, width: Int, height: Int) -> Result<Bool, Str> {
+    return window_resize(window, width, height)
+}
+
+pub fn gavaksha_maap(window: Window) -> (Int, Int) {
+    return window_size(window)
+}
+
+pub fn gavaksha_gunak(window: Window) -> Float {
+    return window_scale(window)
+}
+
+pub fn chitra_pradarsh(window: Window, canvas: Canvas) -> Result<Bool, Str> {
+    return window_present(window, canvas)
+}
+
+pub fn punar_lekhan(window: Window) -> Bool {
+    return window_request_redraw(window)
+}
+
+pub fn ghatana_grah(window: Window, timeout_ms: Int) -> Event {
+    return window_poll(window, timeout_ms)
+}
+
+pub fn ghatana_khip(window: Window, kind: Int, a: Int, b: Int, c: Int, d: Int) -> Bool {
+    return window_inject_event(window, kind, a, b, c, d)
+}
+
+pub fn phalak_path(window: Window) -> Str {
+    return window_clipboard_get(window)
+}
+
+pub fn phalak_lekha(window: Window, text: Str) -> Bool {
+    return window_clipboard_set(window, text)
+}

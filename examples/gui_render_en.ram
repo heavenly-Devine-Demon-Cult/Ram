@@ -1,0 +1,36 @@
+// 0.52.0: software RGBA canvas, clipping, alpha blending, shapes and bitmap text.
+// English counterpart of gui_render.ram; output must be identical.
+
+agama "std:gui" as gui
+
+let canvas = match gui.canvas_new(120, 48) {
+    Result.Ok(c) => c,
+    Result.Err(e) => {
+        println("canvas error: ", e)
+        gui.Canvas { width: 1, height: 1, pixels: [0] }
+    }
+}
+
+gui.canvas_fill_rect(canvas, 0, 0, 120, 48, gui.rgb(18, 24, 38))
+gui.canvas_frame(canvas, 4, 4, 112, 40, 2, gui.rgb(80, 160, 255))
+gui.canvas_fill_rect(canvas, 12, 28, 48, 8, gui.rgb(46, 160, 90))
+gui.canvas_fill_circle(canvas, 88, 18, 12, gui.rgb(240, 190, 40))
+gui.canvas_circle(canvas, 88, 18, 12, gui.rgb(255, 250, 220))
+gui.canvas_line(canvas, 8, 38, 110, 38, gui.rgb(200, 200, 210))
+gui.canvas_fill_rect(canvas, 60, 10, 28, 10, gui.rgba(255, 80, 80, 128))
+gui.canvas_text(canvas, 10, 12, "RAM 0.52", gui.rgb(255, 255, 255), 1)
+
+let sprite = match gui.canvas_new(8, 8) {
+    Result.Ok(c) => c,
+    Result.Err(e) => {
+        println("sprite error: ", e)
+        gui.Canvas { width: 1, height: 1, pixels: [0] }
+    }
+}
+gui.canvas_fill_rect(sprite, 1, 1, 6, 6, gui.rgba(120, 210, 255, 180))
+gui.canvas_blit(canvas, 100, 30, sprite)
+
+println("canvas=", gui.canvas_width(canvas), "x", gui.canvas_height(canvas))
+println("text_size=", gui.text_width("RAM 0.52", 1), "x", gui.text_height(1))
+println("pixels=", gui.canvas_get(canvas, 0, 0), ",", gui.canvas_get(canvas, 12, 30), ",", gui.canvas_get(canvas, 88, 18))
+println("checksum=", gui.canvas_checksum(canvas))

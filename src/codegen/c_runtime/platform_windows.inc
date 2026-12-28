@@ -696,3 +696,353 @@ static bool ram_udp_recv_datagram(int64_t handle, int64_t max_bytes, int64_t tim
     (void)handle; (void)max_bytes; (void)timeout_ms; if (out_tuple) *out_tuple = 0;
     return ram_win_net_unavailable("udp_recv_from", out_err);
 }
+
+/* ---- Windows GUI backend (Win32 window + GDI DIB presentation) ---- */
+typedef struct {
+    HWND hwnd;
+    uint32_t* bgrx;
+    int64_t bgrx_pixels;
+} RamWinGui;
+
+static int64_t ram_gui_win_key(WPARAM vk) {
+    switch (vk) {
+        case VK_ESCAPE: return 1;
+        case VK_RETURN: return 2;
+        case VK_BACK: return 3;
+        case VK_TAB: return 4;
+        case VK_DELETE: return 5;
+        case VK_INSERT: return 6;
+        case VK_LEFT: return 7;
+        case VK_RIGHT: return 8;
+        case VK_UP: return 9;
+        case VK_DOWN: return 10;
+        case VK_HOME: return 11;
+        case VK_END: return 12;
+        case VK_PRIOR: return 13;
+        case VK_NEXT: return 14;
+        case VK_F1: return 20;
+        case VK_F2: return 21;
+        case VK_F3: return 22;
+        case VK_F4: return 23;
+        case VK_F5: return 24;
+        case VK_F6: return 25;
+        case VK_F7: return 26;
+        case VK_F8: return 27;
+        case VK_F9: return 28;
+        case VK_F10: return 29;
+        case VK_F11: return 30;
+        case VK_F12: return 31;
+        default: return 0;
+    }
+}
+
+static int64_t ram_gui_win_mods(void) {
+    int64_t m = 0;
+    if (GetKeyState(VK_SHIFT) & 0x8000) m |= 1;
+    if (GetKeyState(VK_CONTROL) & 0x8000) m |= 2;
+    if (GetKeyState(VK_MENU) & 0x8000) m |= 4;
+    if ((GetKeyState(VK_LWIN) & 0x8000) || (GetKeyState(VK_RWIN) & 0x8000)) m |= 8;
+    return m;
+}
+
+static int64_t ram_gui_win_buttons(WPARAM wp) {
+    int64_t b = 0;
+    if (wp & MK_LBUTTON) b |= 1;
+    if (wp & MK_MBUTTON) b |= 2;
+    if (wp & MK_RBUTTON) b |= 4;
+    return b;
+}
+
+static LRESULT CALLBACK ram_gui_win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    RamGuiWindow* w = 0;
+    if (msg == WM_NCCREATE) {
+        CREATESTRUCTW* cs = (CREATESTRUCTW*)lp;
+        w = (RamGuiWindow*)cs->lpCreateParams;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)w);
+        if (w) {
+            RamWinGui* g = (RamWinGui*)w->native;
+            if (g) g->hwnd = hwnd;
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    w = (RamGuiWindow*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!w) return DefWindowProcW(hwnd, msg, wp, lp);
+    switch (msg) {
+        case WM_CLOSE:
+            ram_gui_push_event(w, 1, 0, 0, 0, 0);
+            return 0;
+        case WM_SIZE:
+            if (wp != SIZE_MINIMIZED) {
+                int64_t nw = (int64_t)LOWORD(lp);
+                int64_t nh = (int64_t)HIWORD(lp);
+                if (nw > 0 && nh > 0) {
+                    ram_gui_resize_buffers(w, nw, nh);
+                    ram_gui_push_event(w, 2, nw, nh, 0, 0);
+                }
+            }
+            return 0;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+            ram_gui_push_event(w, 3, 0, 0, 0, 0);
+            return 0;
+        }
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            ram_gui_push_event(w, 8, ram_gui_win_key(wp), ram_gui_win_mods(), (lp & 0x40000000) ? 1 : 0, 0);
+            return 0;
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            ram_gui_push_event(w, 9, ram_gui_win_key(wp), ram_gui_win_mods(), 0, 0);
+            return 0;
+        case WM_CHAR:
+            if (wp >= 32 && wp != 127 && wp < 0x110000) ram_gui_push_event(w, 10, (int64_t)wp, ram_gui_win_mods(), 0, 0);
+            return 0;
+        case WM_LBUTTONDOWN:
+            SetCapture(hwnd);
+            ram_gui_push_event(w, 4, (int)(int16_t)LOWORD(lp), (int)(int16_t)HIWORD(lp), 1, 0);
+            return 0;
+        case WM_MBUTTONDOWN:
+            SetCapture(hwnd);
+            ram_gui_push_event(w, 4, (int)(int16_t)LOWORD(lp), (int)(int16_t)HIWORD(lp), 2, 0);
+            return 0;
+        case WM_RBUTTONDOWN:
+            SetCapture(hwnd);
+            ram_gui_push_event(w, 4, (int)(int16_t)LOWORD(lp), (int)(int16_t)HIWORD(lp), 3, 0);
+            return 0;
+        case WM_LBUTTONUP:
+            ReleaseCapture();
+            ram_gui_push_event(w, 5, (int)(int16_t)LOWORD(lp), (int)(int16_t)HIWORD(lp), 1, 0);
+            return 0;
+        case WM_MBUTTONUP:
+            ReleaseCapture();
+            ram_gui_push_event(w, 5, (int)(int16_t)LOWORD(lp), (int)(int16_t)HIWORD(lp), 2, 0);
+            return 0;
+        case WM_RBUTTONUP:
+            ReleaseCapture();
+            ram_gui_push_event(w, 5, (int)(int16_t)LOWORD(lp), (int)(int16_t)HIWORD(lp), 3, 0);
+            return 0;
+        case WM_MOUSEMOVE:
+            ram_gui_push_event(w, 6, (int)(int16_t)LOWORD(lp), (int)(int16_t)HIWORD(lp), ram_gui_win_buttons(wp), 0);
+            return 0;
+        case WM_MOUSEWHEEL: {
+            POINT pt;
+            pt.x = (int)(int16_t)LOWORD(lp);
+            pt.y = (int)(int16_t)HIWORD(lp);
+            ScreenToClient(hwnd, &pt);
+            int delta = (int)(int16_t)HIWORD(wp);
+            ram_gui_push_event(w, 7, pt.x, pt.y, 0, delta / WHEEL_DELTA);
+            return 0;
+        }
+        case WM_SETFOCUS:
+            w->focused = true;
+            ram_gui_push_event(w, 11, 0, 0, 0, 0);
+            return 0;
+        case WM_KILLFOCUS:
+            w->focused = false;
+            ram_gui_push_event(w, 12, 0, 0, 0, 0);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+static const char* ram_plat_gui_name(void) { return "win32"; }
+
+static bool ram_plat_gui_open(RamGuiWindow* w, const char** err) {
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    if (!registered) {
+        WNDCLASSEXW wc;
+        memset(&wc, 0, sizeof wc);
+        wc.cbSize = sizeof wc;
+        wc.style = CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc = ram_gui_win_proc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        wc.lpszClassName = L"RamGuiWindow";
+        if (!RegisterClassExW(&wc)) {
+            if (err) *err = "win32 GUI: RegisterClassExW failed";
+            return false;
+        }
+        registered = true;
+    }
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, w->title ? w->title : "", -1, NULL, 0);
+    if (wlen <= 0) {
+        if (err) *err = "win32 GUI: invalid UTF-8 window title";
+        return false;
+    }
+    wchar_t* wtitle = (wchar_t*)ram_raw_malloc((size_t)wlen * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, w->title ? w->title : "", -1, wtitle, wlen);
+    RECT rc;
+    rc.left = 0; rc.top = 0; rc.right = (LONG)w->width; rc.bottom = (LONG)w->height;
+    DWORD style = WS_OVERLAPPEDWINDOW;
+    AdjustWindowRectEx(&rc, style, FALSE, 0);
+    RamWinGui* g = (RamWinGui*)ram_raw_calloc(1, sizeof(RamWinGui));
+    w->native = g;
+    HWND hwnd = CreateWindowExW(0, L"RamGuiWindow", wtitle, style | WS_VISIBLE,
+                                CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
+                                NULL, NULL, inst, w);
+    ram_raw_free(wtitle);
+    if (!hwnd) {
+        if (err) *err = "win32 GUI: CreateWindowExW failed";
+        w->native = 0;
+        ram_raw_free(g);
+        return false;
+    }
+    g->hwnd = hwnd;
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+    return true;
+}
+
+static void ram_plat_gui_destroy(RamGuiWindow* w) {
+    RamWinGui* g = (RamWinGui*)w->native;
+    if (g) {
+        if (g->hwnd) DestroyWindow(g->hwnd);
+        ram_raw_free(g->bgrx);
+        ram_raw_free(g);
+        w->native = 0;
+    }
+}
+
+static void ram_plat_gui_set_title(RamGuiWindow* w, const char* title) {
+    RamWinGui* g = (RamWinGui*)w->native;
+    if (!g || !g->hwnd) return;
+    int n = MultiByteToWideChar(CP_UTF8, 0, title ? title : "", -1, NULL, 0);
+    if (n <= 0) return;
+    wchar_t* wt = (wchar_t*)ram_raw_malloc((size_t)n * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, title ? title : "", -1, wt, n);
+    SetWindowTextW(g->hwnd, wt);
+    ram_raw_free(wt);
+}
+
+static void ram_plat_gui_resize(RamGuiWindow* w) {
+    RamWinGui* g = (RamWinGui*)w->native;
+    if (!g || !g->hwnd) return;
+    RECT rc;
+    rc.left = 0; rc.top = 0; rc.right = (LONG)w->width; rc.bottom = (LONG)w->height;
+    AdjustWindowRectEx(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0);
+    SetWindowPos(g->hwnd, NULL, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static double ram_plat_gui_scale(RamGuiWindow* w) {
+    RamWinGui* g = (RamWinGui*)w->native;
+    if (!g || !g->hwnd) return 1.0;
+    HDC dc = GetDC(g->hwnd);
+    int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    if (dc) ReleaseDC(g->hwnd, dc);
+    return dpi > 0 ? (double)dpi / 96.0 : 1.0;
+}
+
+static void ram_plat_gui_present(RamGuiWindow* w) {
+    RamWinGui* g = (RamWinGui*)w->native;
+    if (!g || !g->hwnd || !w->pixels || w->pixel_count == 0) return;
+    if (g->bgrx_pixels != (int64_t)w->pixel_count) {
+        ram_raw_free(g->bgrx);
+        g->bgrx = (uint32_t*)ram_raw_malloc(w->pixel_count * sizeof(uint32_t));
+        g->bgrx_pixels = (int64_t)w->pixel_count;
+    }
+    for (size_t i = 0; i < w->pixel_count; i++) {
+        uint32_t p = w->pixels[i];
+        uint32_t r = (p >> 24) & 0xff;
+        uint32_t gr = (p >> 16) & 0xff;
+        uint32_t b = (p >> 8) & 0xff;
+        g->bgrx[i] = (r << 16) | (gr << 8) | b;
+    }
+    HDC dc = GetDC(g->hwnd);
+    if (!dc) return;
+    RECT rc;
+    GetClientRect(g->hwnd, &rc);
+    int cw = rc.right - rc.left;
+    int ch = rc.bottom - rc.top;
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof bmi);
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = (LONG)w->width;
+    bmi.bmiHeader.biHeight = -(LONG)w->height;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    StretchDIBits(dc, 0, 0, cw, ch, 0, 0, (int)w->width, (int)w->height,
+                  g->bgrx, &bmi, DIB_RGB_COLORS, SRCCOPY);
+    ReleaseDC(g->hwnd, dc);
+}
+
+static void ram_plat_gui_pump(RamGuiWindow* w, int64_t wait_ms) {
+    MSG msg;
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (wait_ms > 0) {
+        DWORD wait = (DWORD)(wait_ms > 50 ? 50 : wait_ms);
+        MsgWaitForMultipleObjects(0, NULL, FALSE, wait, QS_ALLINPUT);
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    (void)w;
+}
+
+static bool ram_plat_gui_clipboard_get(RamGuiWindow* w, char** out) {
+    RamWinGui* g = (RamWinGui*)w->native;
+    if (!g || !out) return false;
+    *out = 0;
+    if (!OpenClipboard(g->hwnd)) return false;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (!h) {
+        CloseClipboard();
+        return false;
+    }
+    wchar_t* ptr = (wchar_t*)GlobalLock(h);
+    if (!ptr) {
+        CloseClipboard();
+        return false;
+    }
+    int n = WideCharToMultiByte(CP_UTF8, 0, ptr, -1, NULL, 0, NULL, NULL);
+    if (n <= 0) {
+        GlobalUnlock(h);
+        CloseClipboard();
+        return false;
+    }
+    char* buf = (char*)ram_raw_malloc((size_t)n);
+    WideCharToMultiByte(CP_UTF8, 0, ptr, -1, buf, n, NULL, NULL);
+    GlobalUnlock(h);
+    CloseClipboard();
+    *out = buf;
+    return true;
+}
+
+static bool ram_plat_gui_clipboard_set(RamGuiWindow* w, const char* text) {
+    RamWinGui* g = (RamWinGui*)w->native;
+    if (!g || !g->hwnd) return false;
+    if (!text) text = "";
+    int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    if (n <= 0) return false;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (size_t)n * sizeof(wchar_t));
+    if (!mem) return false;
+    wchar_t* ptr = (wchar_t*)GlobalLock(mem);
+    if (!ptr) {
+        GlobalFree(mem);
+        return false;
+    }
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, ptr, n);
+    GlobalUnlock(mem);
+    if (!OpenClipboard(g->hwnd)) {
+        GlobalFree(mem);
+        return false;
+    }
+    EmptyClipboard();
+    if (!SetClipboardData(CF_UNICODETEXT, mem)) {
+        GlobalFree(mem);
+        CloseClipboard();
+        return false;
+    }
+    CloseClipboard();
+    return true;
+}

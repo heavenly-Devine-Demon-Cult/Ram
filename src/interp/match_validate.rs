@@ -724,7 +724,9 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                         Some(Type::Int)
                     }
                     "channel_send" | "channel_close" | "mutex_lock" | "mutex_unlock"
-                    | "atomic_store" | "term_leave_raw" | "term_write" => Some(Type::Unit),
+                    | "atomic_store" | "term_leave_raw" | "term_write" | "gui_window_destroy" => {
+                        Some(Type::Unit)
+                    }
                     "channel_try_send"
                     | "channel_is_closed"
                     | "mutex_try_lock"
@@ -732,12 +734,33 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                     | "term_is_tty"
                     | "term_enter_raw"
                     | "task_cancel"
-                    | "task_is_cancelled" => Some(Type::Bool),
+                    | "task_is_cancelled"
+                    | "gui_window_set_title"
+                    | "gui_request_redraw"
+                    | "gui_clipboard_set"
+                    | "gui_inject_event" => Some(Type::Bool),
                     "channel_recv" | "channel_try_recv" | "term_read_byte"
                     | "task_await_timeout" | "task_try_await" => {
                         Some(Type::Option(Box::new(Type::Int)))
                     }
-                    "term_size" => Some(Type::Tuple(vec![Type::Int, Type::Int])),
+                    "term_size" | "gui_window_size" => {
+                        Some(Type::Tuple(vec![Type::Int, Type::Int]))
+                    }
+                    "gui_window_scale" => Some(Type::Float),
+                    "gui_platform" | "gui_clipboard_get" => Some(Type::Str),
+                    "gui_window_create" => {
+                        Some(Type::Result(Box::new(Type::Int), Box::new(Type::Str)))
+                    }
+                    "gui_window_resize" | "gui_present" => {
+                        Some(Type::Result(Box::new(Type::Bool), Box::new(Type::Str)))
+                    }
+                    "gui_poll_event" => Some(Type::Tuple(vec![
+                        Type::Int,
+                        Type::Int,
+                        Type::Int,
+                        Type::Int,
+                        Type::Int,
+                    ])),
                     _ => None,
                 }
             }

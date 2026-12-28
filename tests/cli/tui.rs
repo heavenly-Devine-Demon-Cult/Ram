@@ -161,7 +161,7 @@ fn terminal_errors_are_controlled_in_both_modes() {
     let (cok, _, cerr) = check_src("tui_unknown_std", unknown);
     assert!(!cok);
     assert!(
-        cerr.contains("std:tui"),
+        cerr.contains("std:tui") && cerr.contains("std:gui"),
         "unknown std module error: {}",
         cerr
     );

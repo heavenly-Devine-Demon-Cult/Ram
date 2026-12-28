@@ -22,6 +22,7 @@ mod codegen;
 mod concurrency;
 mod doc;
 mod fmt;
+mod gui;
 mod interp;
 mod lexer;
 mod lexicon;

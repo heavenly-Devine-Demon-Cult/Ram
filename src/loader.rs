@@ -233,6 +233,7 @@ fn std_module_source(name: &str) -> Option<&'static str> {
         "url" => Some(include_str!("std_url.ram")),
         "http" => Some(include_str!("std_http.ram")),
         "tui" => Some(include_str!("std_tui.ram")),
+        "gui" => Some(include_str!("std_gui.ram")),
         _ => None,
     }
 }
@@ -284,7 +285,7 @@ impl Loader {
                         if let Some(std_name) = path.strip_prefix("std:") {
                             let Some(source) = std_module_source(std_name) else {
                                 return Err(format!(
-                                    "{}:{}: unknown standard module `{}` (available: std:json, std:url, std:http, std:tui)",
+                                    "{}:{}: unknown standard module `{}` (available: std:json, std:url, std:http, std:tui, std:gui)",
                                     display, line, path
                                 ));
                             };

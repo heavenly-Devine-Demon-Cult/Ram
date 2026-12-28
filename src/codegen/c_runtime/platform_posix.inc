@@ -1284,3 +1284,835 @@ static bool ram_udp_recv_datagram(int64_t handle, int64_t max_bytes, int64_t tim
     return true;
 }
 
+
+/* ---- POSIX GUI backends ---- */
+#if defined(RAM_GUI_X11_FORCE) || (defined(__linux__) && !defined(__ANDROID__))
+#include <dlfcn.h>
+
+typedef struct RamXDisplay RamXDisplay;
+typedef struct RamXImage RamXImage;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    RamXDisplay* display;
+    unsigned long window;
+    unsigned long root;
+    unsigned long subwindow;
+    unsigned long time;
+    int x, y;
+    int x_root, y_root;
+    unsigned int state;
+    unsigned int keycode;
+    int same_screen;
+} RamXKeyEvent;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    RamXDisplay* display;
+    unsigned long window;
+    unsigned long root;
+    unsigned long subwindow;
+    unsigned long time;
+    int x, y;
+    int x_root, y_root;
+    unsigned int state;
+    unsigned int button;
+    int same_screen;
+} RamXButtonEvent;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    RamXDisplay* display;
+    unsigned long window;
+    unsigned long root;
+    unsigned long subwindow;
+    unsigned long time;
+    int x, y;
+    int x_root, y_root;
+    unsigned int state;
+    char is_hint;
+    char pad[7];
+    int same_screen;
+} RamXMotionEvent;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    RamXDisplay* display;
+    unsigned long event;
+    unsigned long window;
+    int x, y;
+    int width, height;
+    int border_width;
+    unsigned long above;
+    int override_redirect;
+} RamXConfigureEvent;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    RamXDisplay* display;
+    unsigned long window;
+    unsigned long message_type;
+    int format;
+    long data[5];
+} RamXClientMessageEvent;
+
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    RamXDisplay* display;
+    unsigned long window;
+} RamXAnyWindowEvent;
+
+struct RamXImage {
+    int width, height, xoffset, format;
+    char* data;
+    int byte_order, bitmap_unit, bitmap_bit_order, bitmap_pad;
+    int depth, bytes_per_line, bits_per_pixel;
+    unsigned long red_mask, green_mask, blue_mask;
+    void* obdata;
+    struct {
+        void* create_image;
+        void* destroy_image;
+        void* get_pixel;
+        void* put_pixel;
+        void* sub_image;
+        void* add_pixel;
+    } f;
+};
+
+typedef struct {
+    void* lib;
+    RamXDisplay* dpy;
+    unsigned long window;
+    unsigned long wm_delete;
+    void* gc;
+    RamXImage* ximage;
+    uint32_t* bgrx;
+    int screen;
+    int width, height;
+    void* (*open_display)(const char*);
+    int (*close_display)(RamXDisplay*);
+    int (*default_screen)(RamXDisplay*);
+    unsigned long (*root_window)(RamXDisplay*, int);
+    unsigned long (*create_simple_window)(RamXDisplay*, unsigned long, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long);
+    int (*select_input)(RamXDisplay*, unsigned long, long);
+    int (*store_name)(RamXDisplay*, unsigned long, const char*);
+    int (*map_window)(RamXDisplay*, unsigned long);
+    int (*flush)(RamXDisplay*);
+    int (*pending)(RamXDisplay*);
+    int (*next_event)(RamXDisplay*, void*);
+    int (*resize_window)(RamXDisplay*, unsigned long, unsigned, unsigned);
+    unsigned long (*intern_atom)(RamXDisplay*, const char*, int);
+    int (*set_wm_protocols)(RamXDisplay*, unsigned long, unsigned long*, int);
+    int (*lookup_string)(void*, char*, int, unsigned long*, void*);
+    int (*free_mem)(void*);
+    int (*destroy_window)(RamXDisplay*, unsigned long);
+    void* (*create_gc)(RamXDisplay*, unsigned long, unsigned long, void*);
+    int (*free_gc)(RamXDisplay*, void*);
+    int (*put_image)(RamXDisplay*, unsigned long, void*, RamXImage*, int, int, int, int, unsigned, unsigned);
+    RamXImage* (*create_image)(RamXDisplay*, void*, unsigned, int, int, char*, unsigned, unsigned, int, int);
+    void* (*default_visual)(RamXDisplay*, int);
+    int (*default_depth)(RamXDisplay*, int);
+    int (*display_width)(RamXDisplay*, int);
+    int (*display_width_mm)(RamXDisplay*, int);
+} RamX11Gui;
+
+static const char* ram_plat_gui_name(void) { return "x11"; }
+
+static bool ram_plat_gui_open(RamGuiWindow* w, const char** err) {
+    void* lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) lib = dlopen("libX11.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) {
+        if (err) *err = "x11 GUI: libX11.so.6 was not found; install X11 runtime libraries or set RAM_GUI_HEADLESS=1";
+        return false;
+    }
+    RamX11Gui* g = (RamX11Gui*)ram_raw_calloc(1, sizeof(RamX11Gui));
+    g->lib = lib;
+#define RAM_X11_LOAD(field, symbol) do { \
+        *(void**)(&g->field) = dlsym(lib, symbol); \
+        if (!g->field) { \
+            if (err) *err = "x11 GUI: required libX11 symbol " symbol " was not found"; \
+            ram_raw_free(g); \
+            dlclose(lib); \
+            return false; \
+        } \
+    } while (0)
+    RAM_X11_LOAD(open_display, "XOpenDisplay");
+    RAM_X11_LOAD(close_display, "XCloseDisplay");
+    RAM_X11_LOAD(default_screen, "XDefaultScreen");
+    RAM_X11_LOAD(root_window, "XRootWindow");
+    RAM_X11_LOAD(create_simple_window, "XCreateSimpleWindow");
+    RAM_X11_LOAD(select_input, "XSelectInput");
+    RAM_X11_LOAD(store_name, "XStoreName");
+    RAM_X11_LOAD(map_window, "XMapWindow");
+    RAM_X11_LOAD(flush, "XFlush");
+    RAM_X11_LOAD(pending, "XPending");
+    RAM_X11_LOAD(next_event, "XNextEvent");
+    RAM_X11_LOAD(resize_window, "XResizeWindow");
+    RAM_X11_LOAD(intern_atom, "XInternAtom");
+    RAM_X11_LOAD(set_wm_protocols, "XSetWMProtocols");
+    RAM_X11_LOAD(lookup_string, "XLookupString");
+    RAM_X11_LOAD(free_mem, "XFree");
+    RAM_X11_LOAD(destroy_window, "XDestroyWindow");
+    RAM_X11_LOAD(create_gc, "XCreateGC");
+    RAM_X11_LOAD(free_gc, "XFreeGC");
+    RAM_X11_LOAD(put_image, "XPutImage");
+    RAM_X11_LOAD(create_image, "XCreateImage");
+    RAM_X11_LOAD(default_visual, "XDefaultVisual");
+    RAM_X11_LOAD(default_depth, "XDefaultDepth");
+    RAM_X11_LOAD(display_width, "XDisplayWidth");
+    RAM_X11_LOAD(display_width_mm, "XDisplayWidthMM");
+#undef RAM_X11_LOAD
+    g->dpy = g->open_display(NULL);
+    if (!g->dpy) {
+        if (err) *err = "x11 GUI: cannot open X display (is DISPLAY set and an X server running?); use RAM_GUI_HEADLESS=1 for headless mode";
+        ram_raw_free(g);
+        dlclose(lib);
+        return false;
+    }
+    g->screen = g->default_screen(g->dpy);
+    g->window = g->create_simple_window(g->dpy, g->root_window(g->dpy, g->screen),
+                                        0, 0, (unsigned)w->width, (unsigned)w->height, 0, 0, 0);
+    if (!g->window) {
+        if (err) *err = "x11 GUI: XCreateSimpleWindow failed";
+        g->close_display(g->dpy);
+        ram_raw_free(g);
+        dlclose(lib);
+        return false;
+    }
+    g->gc = g->create_gc(g->dpy, g->window, 0, NULL);
+    long mask = (1L << 0) | (1L << 1) | (1L << 2) | (1L << 3) | (1L << 6) |
+                (1L << 13) | (1L << 15) | (1L << 17) | (1L << 21);
+    g->select_input(g->dpy, g->window, mask);
+    g->wm_delete = g->intern_atom(g->dpy, "WM_DELETE_WINDOW", 0);
+    if (g->wm_delete) g->set_wm_protocols(g->dpy, g->window, &g->wm_delete, 1);
+    g->store_name(g->dpy, g->window, w->title ? w->title : "");
+    g->map_window(g->dpy, g->window);
+    g->flush(g->dpy);
+    w->native = g;
+    return true;
+}
+
+static void ram_x11_free_image(RamX11Gui* g) {
+    if (g->ximage) {
+        RamXImage* img = g->ximage;
+        img->data = 0;
+        if (img->f.destroy_image) {
+            void (*destroy_image)(RamXImage*) = (void (*)(RamXImage*))img->f.destroy_image;
+            destroy_image(img);
+        }
+        g->ximage = 0;
+    }
+    ram_raw_free(g->bgrx);
+    g->bgrx = 0;
+}
+
+static void ram_plat_gui_destroy(RamGuiWindow* w) {
+    RamX11Gui* g = (RamX11Gui*)w->native;
+    if (!g) return;
+    ram_x11_free_image(g);
+    if (g->gc) g->free_gc(g->dpy, g->gc);
+    if (g->window) g->destroy_window(g->dpy, g->window);
+    if (g->dpy) g->close_display(g->dpy);
+    if (g->lib) dlclose(g->lib);
+    ram_raw_free(g);
+    w->native = 0;
+}
+
+static void ram_plat_gui_set_title(RamGuiWindow* w, const char* title) {
+    RamX11Gui* g = (RamX11Gui*)w->native;
+    if (!g || !g->dpy || !g->window) return;
+    g->store_name(g->dpy, g->window, title ? title : "");
+    g->flush(g->dpy);
+}
+
+static void ram_plat_gui_resize(RamGuiWindow* w) {
+    RamX11Gui* g = (RamX11Gui*)w->native;
+    if (!g || !g->dpy || !g->window) return;
+    g->resize_window(g->dpy, g->window, (unsigned)w->width, (unsigned)w->height);
+    g->flush(g->dpy);
+}
+
+static double ram_plat_gui_scale(RamGuiWindow* w) {
+    RamX11Gui* g = (RamX11Gui*)w->native;
+    if (!g || !g->dpy) return 1.0;
+    int px = g->display_width(g->dpy, g->screen);
+    int mm = g->display_width_mm(g->dpy, g->screen);
+    if (px <= 0 || mm <= 0) return 1.0;
+    double scale = ((double)px * 25.4) / ((double)mm * 96.0);
+    if (scale < 0.5) scale = 0.5;
+    if (scale > 4.0) scale = 4.0;
+    return scale;
+}
+
+static void ram_plat_gui_present(RamGuiWindow* w) {
+    RamX11Gui* g = (RamX11Gui*)w->native;
+    if (!g || !g->dpy || !g->window || !g->gc || !w->pixels || w->pixel_count == 0) return;
+    if (!g->bgrx || g->width != (int)w->width || g->height != (int)w->height) {
+        ram_x11_free_image(g);
+        g->width = (int)w->width;
+        g->height = (int)w->height;
+        g->bgrx = (uint32_t*)ram_raw_malloc(w->pixel_count * sizeof(uint32_t));
+        int depth = g->default_depth(g->dpy, g->screen);
+        if (depth < 24) depth = 24;
+        g->ximage = g->create_image(g->dpy, g->default_visual(g->dpy, g->screen), (unsigned)depth,
+                                    2, 0, (char*)g->bgrx, (unsigned)w->width, (unsigned)w->height, 32, (int)(w->width * 4));
+        if (!g->ximage) {
+            ram_raw_free(g->bgrx);
+            g->bgrx = 0;
+            return;
+        }
+    }
+    for (size_t i = 0; i < w->pixel_count; i++) {
+        uint32_t p = w->pixels[i];
+        uint32_t r = (p >> 24) & 0xff;
+        uint32_t gr = (p >> 16) & 0xff;
+        uint32_t b = (p >> 8) & 0xff;
+        g->bgrx[i] = (r << 16) | (gr << 8) | b;
+    }
+    g->put_image(g->dpy, g->window, g->gc, g->ximage, 0, 0, 0, 0, (unsigned)w->width, (unsigned)w->height);
+    g->flush(g->dpy);
+}
+
+static int64_t ram_x11_keysym(unsigned long ks) {
+    if (ks >= 0xffbe && ks <= 0xffc9) return 20 + (int64_t)(ks - 0xffbe);
+    switch (ks) {
+        case 0xff1b: return 1;
+        case 0xff0d: return 2;
+        case 0xff08: return 3;
+        case 0xff09: return 4;
+        case 0xffff: return 5;
+        case 0xff63: return 6;
+        case 0xff51: return 7;
+        case 0xff53: return 8;
+        case 0xff52: return 9;
+        case 0xff54: return 10;
+        case 0xff50: return 11;
+        case 0xff57: return 12;
+        case 0xff55: return 13;
+        case 0xff56: return 14;
+        default: return 0;
+    }
+}
+
+static int64_t ram_x11_mods(unsigned int state) {
+    int64_t m = 0;
+    if (state & 1) m |= 1;
+    if (state & 4) m |= 2;
+    if (state & 8) m |= 4;
+    if (state & 64) m |= 8;
+    return m;
+}
+
+static void ram_plat_gui_pump(RamGuiWindow* w, int64_t wait_ms) {
+    RamX11Gui* g = (RamX11Gui*)w->native;
+    if (!g || !g->dpy) return;
+    if (!g->pending(g->dpy) && wait_ms > 0) {
+        g->flush(g->dpy);
+        usleep((useconds_t)((wait_ms > 50 ? 50 : wait_ms) * 1000));
+    }
+    while (g->pending(g->dpy) > 0) {
+        long ev[24];
+        memset(ev, 0, sizeof ev);
+        g->next_event(g->dpy, ev);
+        int type = *(int*)ev;
+        switch (type) {
+            case 2:
+            case 3: {
+                RamXKeyEvent* ke = (RamXKeyEvent*)ev;
+                int64_t code = ram_x11_keysym(ke->keycode);
+                char buf[32];
+                unsigned long ks = 0;
+                int len = g->lookup_string(ke, buf, (int)sizeof buf, &ks, NULL);
+                if (ks) code = ram_x11_keysym(ks);
+                int64_t mods = ram_x11_mods(ke->state);
+                ram_gui_push_event(w, type == 2 ? 8 : 9, code, mods, 0, 0);
+                if (type == 2) {
+                    for (int i = 0; i < len; i++) {
+                        unsigned char c = (unsigned char)buf[i];
+                        if (c >= 32 && c != 127) ram_gui_push_event(w, 10, (int64_t)c, mods, 0, 0);
+                    }
+                }
+                break;
+            }
+            case 4:
+            case 5: {
+                RamXButtonEvent* be = (RamXButtonEvent*)ev;
+                if (be->button == 4 || be->button == 5 || be->button == 6 || be->button == 7) {
+                    if (type == 4) {
+                        int64_t c = 0, d = 0;
+                        if (be->button == 4) d = 1;
+                        else if (be->button == 5) d = -1;
+                        else if (be->button == 6) c = -1;
+                        else c = 1;
+                        ram_gui_push_event(w, 7, be->x, be->y, c, d);
+                    }
+                } else if (be->button >= 1 && be->button <= 3) {
+                    ram_gui_push_event(w, type == 4 ? 4 : 5, be->x, be->y, (int64_t)be->button, 0);
+                }
+                break;
+            }
+            case 6: {
+                RamXMotionEvent* me = (RamXMotionEvent*)ev;
+                int64_t buttons = 0;
+                if (me->state & (1u << 8)) buttons |= 1;
+                if (me->state & (1u << 9)) buttons |= 2;
+                if (me->state & (1u << 10)) buttons |= 4;
+                ram_gui_push_event(w, 6, me->x, me->y, buttons, 0);
+                break;
+            }
+            case 9:
+            case 10: {
+                RamXAnyWindowEvent* fe = (RamXAnyWindowEvent*)ev;
+                if (fe->window == g->window) {
+                    w->focused = (type == 9);
+                    ram_gui_push_event(w, type == 9 ? 11 : 12, 0, 0, 0, 0);
+                }
+                break;
+            }
+            case 12:
+                ram_gui_push_event(w, 3, 0, 0, 0, 0);
+                break;
+            case 22: {
+                RamXConfigureEvent* ce = (RamXConfigureEvent*)ev;
+                if (ce->width > 0 && ce->height > 0 &&
+                    ((int64_t)ce->width != w->width || (int64_t)ce->height != w->height)) {
+                    ram_gui_resize_buffers(w, ce->width, ce->height);
+                    ram_gui_push_event(w, 2, ce->width, ce->height, 0, 0);
+                }
+                break;
+            }
+            case 33: {
+                RamXClientMessageEvent* cm = (RamXClientMessageEvent*)ev;
+                if (cm->window == g->window && g->wm_delete && (unsigned long)cm->data[0] == g->wm_delete) {
+                    ram_gui_push_event(w, 1, 0, 0, 0, 0);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+}
+
+static bool ram_plat_gui_clipboard_get(RamGuiWindow* w, char** out) {
+    if (!out) return false;
+    /* X11 selection ownership is not implemented in 0.52; keep a per-window
+     * in-process clipboard so copy/paste works inside one RAM app. */
+    *out = ram_gui_raw_strdup(w->clipboard ? w->clipboard : "");
+    return true;
+}
+
+static bool ram_plat_gui_clipboard_set(RamGuiWindow* w, const char* text) {
+    (void)w;
+    (void)text;
+    return true;
+}
+
+#elif defined(__ANDROID__) && defined(RAM_GUI_ANDROID_NATIVE)
+#include <android/native_window.h>
+
+/* A future Android packaging layer will attach the NativeActivity window here
+ * and forward lifecycle/touch events with ram_gui_inject_event. Until then a
+ * standalone Android process has no activity surface, so window creation
+ * reports a clear error unless RAM_GUI_HEADLESS=1 is used. */
+static void* ram_gui_android_window = 0;
+
+/* Public hooks for future Android packaging/NativeActivity glue. */
+void ram_gui_android_attach_window(void* window) { ram_gui_android_window = window; }
+void ram_gui_android_detach_window(void) { ram_gui_android_window = 0; }
+void ram_gui_android_push_event(int64_t id, int64_t kind, int64_t a, int64_t b, int64_t c, int64_t d) {
+    ram_gui_inject_event(id, kind, a, b, c, d);
+}
+
+typedef struct {
+    ANativeWindow* window;
+    int32_t format;
+} RamAndroidGui;
+
+static const char* ram_plat_gui_name(void) { return "android"; }
+
+static bool ram_plat_gui_open(RamGuiWindow* w, const char** err) {
+    if (!ram_gui_android_window) {
+        if (err) *err = "android GUI: no NativeActivity window is attached yet (Android packaging must host the activity and forward lifecycle/touch events); use RAM_GUI_HEADLESS=1 for headless mode";
+        return false;
+    }
+    RamAndroidGui* g = (RamAndroidGui*)ram_raw_calloc(1, sizeof(RamAndroidGui));
+    g->window = (ANativeWindow*)ram_gui_android_window;
+    ANativeWindow_acquire(g->window);
+    g->format = WINDOW_FORMAT_RGBA_8888;
+    ANativeWindow_setBuffersGeometry(g->window, (int32_t)w->width, (int32_t)w->height, g->format);
+    w->native = g;
+    return true;
+}
+
+static void ram_plat_gui_destroy(RamGuiWindow* w) {
+    RamAndroidGui* g = (RamAndroidGui*)w->native;
+    if (!g) return;
+    if (g->window) ANativeWindow_release(g->window);
+    ram_raw_free(g);
+    w->native = 0;
+}
+
+static void ram_plat_gui_set_title(RamGuiWindow* w, const char* title) {
+    (void)w;
+    (void)title;
+}
+
+static void ram_plat_gui_resize(RamGuiWindow* w) {
+    RamAndroidGui* g = (RamAndroidGui*)w->native;
+    if (!g || !g->window) return;
+    ANativeWindow_setBuffersGeometry(g->window, (int32_t)w->width, (int32_t)w->height, g->format);
+}
+
+static double ram_plat_gui_scale(RamGuiWindow* w) {
+    (void)w;
+    return 1.0;
+}
+
+static void ram_plat_gui_present(RamGuiWindow* w) {
+    RamAndroidGui* g = (RamAndroidGui*)w->native;
+    if (!g || !g->window || !w->pixels || w->pixel_count == 0) return;
+    ANativeWindow_Buffer buf;
+    if (ANativeWindow_lock(g->window, &buf, NULL) != 0) return;
+    uint8_t* dst = (uint8_t*)buf.bits;
+    int32_t stride = buf.stride * 4;
+    for (int64_t y = 0; y < w->height && y < buf.height; y++) {
+        uint32_t* row = (uint32_t*)(dst + (size_t)y * (size_t)stride);
+        for (int64_t x = 0; x < w->width && x < buf.width; x++) {
+            uint32_t p = w->pixels[(size_t)(y * w->width + x)];
+            uint32_t r = (p >> 24) & 0xff;
+            uint32_t gr = (p >> 16) & 0xff;
+            uint32_t b = (p >> 8) & 0xff;
+            uint32_t a = p & 0xff;
+            row[x] = (a << 24) | (b << 16) | (gr << 8) | r;
+        }
+    }
+    ANativeWindow_unlockAndPost(g->window);
+}
+
+static void ram_plat_gui_pump(RamGuiWindow* w, int64_t wait_ms) {
+    (void)w;
+    if (wait_ms > 0) ram_sleep_ms(wait_ms > 50 ? 50 : wait_ms);
+}
+
+static bool ram_plat_gui_clipboard_get(RamGuiWindow* w, char** out) {
+    if (!out) return false;
+    *out = ram_gui_raw_strdup(w->clipboard ? w->clipboard : "");
+    return true;
+}
+
+static bool ram_plat_gui_clipboard_set(RamGuiWindow* w, const char* text) {
+    (void)w;
+    (void)text;
+    return true;
+}
+
+#elif defined(__APPLE__) && defined(RAM_GUI_IOS_UIKIT)
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+
+/* ---- iOS GUI backend (UIKit window + UIImageView/CoreGraphics presentation) ---- */
+static RamGuiWindow* ram_gui_ios_active = 0;
+static UIWindow* ram_gui_ios_window = nil;
+static UIView* ram_gui_ios_view = nil;
+static UIImageView* ram_gui_ios_image_view = nil;
+
+@interface RamGuiIosView : UIView <UIKeyInput>
+@property (nonatomic, assign) RamGuiWindow* ramWindow;
+@end
+
+@implementation RamGuiIosView
+
+- (BOOL)canBecomeFirstResponder { return YES; }
+- (BOOL)hasText { return YES; }
+
+- (void)pushTextUTF8:(const char*)s {
+    RamGuiWindow* w = self.ramWindow;
+    if (!w || !s) return;
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p) {
+        int64_t cp = 0;
+        if (*p < 0x80) {
+            cp = *p++;
+        } else if ((*p & 0xE0) == 0xC0) {
+            cp = (*p++ & 0x1F) << 6;
+            if ((*p & 0xC0) == 0x80) cp |= (*p++ & 0x3F);
+        } else if ((*p & 0xF0) == 0xE0) {
+            cp = (*p++ & 0x0F) << 12;
+            if ((*p & 0xC0) == 0x80) cp |= (*p++ & 0x3F) << 6;
+            if ((*p & 0xC0) == 0x80) cp |= (*p++ & 0x3F);
+        } else if ((*p & 0xF8) == 0xF0) {
+            cp = (*p++ & 0x07) << 18;
+            if ((*p & 0xC0) == 0x80) cp |= (*p++ & 0x3F) << 12;
+            if ((*p & 0xC0) == 0x80) cp |= (*p++ & 0x3F) << 6;
+            if ((*p & 0xC0) == 0x80) cp |= (*p++ & 0x3F);
+        } else {
+            p++;
+        }
+        if (cp > 0) ram_gui_push_event(w, 10, cp, 0, 0, 0);
+    }
+}
+
+- (void)insertText:(NSString*)text {
+    [self pushTextUTF8:[text UTF8String]];
+}
+
+- (void)deleteBackward {
+    RamGuiWindow* w = self.ramWindow;
+    if (w) ram_gui_push_event(w, 8, 3, 0, 0, 0);
+}
+
+- (void)emitTouches:(NSSet<UITouch*>*)touches kind:(int64_t)kind released:(BOOL)released {
+    RamGuiWindow* w = self.ramWindow;
+    if (!w) return;
+    double scale = 1.0;
+    if (self.window && self.window.screen) scale = (double)self.window.screen.scale;
+    if (scale <= 0.0) scale = 1.0;
+    for (UITouch* t in touches) {
+        CGPoint p = [t locationInView:self];
+        int64_t x = (int64_t)(p.x * scale + 0.5);
+        int64_t y = (int64_t)(p.y * scale + 0.5);
+        if (kind == 6) ram_gui_push_event(w, 6, x, y, 1, 1);
+        else ram_gui_push_event(w, kind, x, y, 1, 1);
+        (void)released;
+    }
+}
+
+- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    (void)event;
+    [self emitTouches:touches kind:4 released:NO];
+}
+
+- (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    (void)event;
+    [self emitTouches:touches kind:6 released:NO];
+}
+
+- (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    (void)event;
+    [self emitTouches:touches kind:5 released:YES];
+    [self becomeFirstResponder];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    (void)event;
+    [self emitTouches:touches kind:5 released:YES];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    RamGuiWindow* w = self.ramWindow;
+    if (!w) return;
+    double scale = (double)[UIScreen mainScreen].scale;
+    if (scale <= 0.0) scale = 1.0;
+    int64_t nw = (int64_t)(self.bounds.size.width * scale + 0.5);
+    int64_t nh = (int64_t)(self.bounds.size.height * scale + 0.5);
+    if (nw > 0 && nh > 0 && (nw != w->width || nh != w->height)) {
+        ram_gui_resize_buffers(w, nw, nh);
+        ram_gui_push_event(w, 2, nw, nh, 0, 0);
+    }
+}
+
+- (void)appPaused:(NSNotification*)note {
+    (void)note;
+    if (ram_gui_ios_active) ram_gui_push_event(ram_gui_ios_active, 13, 0, 0, 0, 0);
+}
+- (void)appResumed:(NSNotification*)note {
+    (void)note;
+    if (ram_gui_ios_active) ram_gui_push_event(ram_gui_ios_active, 14, 0, 0, 0, 0);
+}
+- (void)appFocusIn:(NSNotification*)note {
+    (void)note;
+    if (ram_gui_ios_active) ram_gui_push_event(ram_gui_ios_active, 11, 0, 0, 0, 0);
+}
+- (void)appFocusOut:(NSNotification*)note {
+    (void)note;
+    if (ram_gui_ios_active) ram_gui_push_event(ram_gui_ios_active, 12, 0, 0, 0, 0);
+}
+- (void)appTerminate:(NSNotification*)note {
+    (void)note;
+    if (ram_gui_ios_active) ram_gui_push_event(ram_gui_ios_active, 1, 0, 0, 0, 0);
+}
+@end
+
+typedef struct { int used; } RamIosGui;
+
+static const char* ram_plat_gui_name(void) { return "ios"; }
+
+static bool ram_plat_gui_open(RamGuiWindow* w, const char** err) {
+    @autoreleasepool {
+        if (ram_gui_ios_active) {
+            if (err) *err = "ios GUI: only one native window is supported in 0.52";
+            return false;
+        }
+        (void)[UIApplication sharedApplication];
+        RamIosGui* g = (RamIosGui*)ram_raw_calloc(1, sizeof(RamIosGui));
+        g->used = 1;
+        double scale = (double)[UIScreen mainScreen].scale;
+        if (scale <= 0.0) scale = 1.0;
+        CGRect screen = [UIScreen mainScreen].bounds;
+        UIWindow* win = [[UIWindow alloc] initWithFrame:screen];
+        RamGuiIosView* view = [[RamGuiIosView alloc] initWithFrame:CGRectMake(0, 0, w->width / scale, w->height / scale)];
+        view.ramWindow = w;
+        view.backgroundColor = [UIColor blackColor];
+        view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        UIImageView* imageView = [[UIImageView alloc] initWithFrame:view.bounds];
+        imageView.contentMode = UIViewContentModeScaleToFill;
+        imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        imageView.userInteractionEnabled = NO;
+        [view addSubview:imageView];
+        UIViewController* vc = [[UIViewController alloc] init];
+        vc.view = view;
+        win.rootViewController = vc;
+        ram_gui_ios_active = w;
+        ram_gui_ios_window = win;
+        ram_gui_ios_view = view;
+        ram_gui_ios_image_view = imageView;
+        NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:view selector:@selector(appPaused:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [nc addObserver:view selector:@selector(appResumed:) name:UIApplicationWillEnterForegroundNotification object:nil];
+        [nc addObserver:view selector:@selector(appFocusIn:) name:UIApplicationDidBecomeActiveNotification object:nil];
+        [nc addObserver:view selector:@selector(appFocusOut:) name:UIApplicationWillResignActiveNotification object:nil];
+        [nc addObserver:view selector:@selector(appTerminate:) name:UIApplicationWillTerminateNotification object:nil];
+        [win makeKeyAndVisible];
+        [win layoutIfNeeded];
+        w->native = g;
+        return true;
+    }
+}
+
+static void ram_plat_gui_destroy(RamGuiWindow* w) {
+    @autoreleasepool {
+        RamIosGui* g = (RamIosGui*)w->native;
+        if (ram_gui_ios_view) {
+            [[NSNotificationCenter defaultCenter] removeObserver:ram_gui_ios_view];
+            [ram_gui_ios_view resignFirstResponder];
+        }
+        if (ram_gui_ios_window) ram_gui_ios_window.hidden = YES;
+        if (ram_gui_ios_active == w) ram_gui_ios_active = 0;
+        ram_gui_ios_image_view = nil;
+        ram_gui_ios_view = nil;
+        ram_gui_ios_window = nil;
+        ram_raw_free(g);
+        w->native = 0;
+    }
+}
+
+static void ram_plat_gui_set_title(RamGuiWindow* w, const char* title) {
+    (void)w;
+    (void)title;
+}
+
+static void ram_plat_gui_resize(RamGuiWindow* w) {
+    @autoreleasepool {
+        if (!ram_gui_ios_window || !ram_gui_ios_view) return;
+        double scale = (double)[UIScreen mainScreen].scale;
+        if (scale <= 0.0) scale = 1.0;
+        ram_gui_ios_view.frame = CGRectMake(0, 0, w->width / scale, w->height / scale);
+        [ram_gui_ios_window layoutIfNeeded];
+    }
+}
+
+static double ram_plat_gui_scale(RamGuiWindow* w) {
+    (void)w;
+    double scale = (double)[UIScreen mainScreen].scale;
+    return scale > 0.0 ? scale : 1.0;
+}
+
+static void ram_plat_gui_present(RamGuiWindow* w) {
+    if (!ram_gui_ios_image_view || !w->pixels || w->pixel_count == 0) return;
+    @autoreleasepool {
+        size_t n = w->pixel_count * 4;
+        NSMutableData* data = [NSMutableData dataWithLength:n];
+        if (!data) return;
+        uint8_t* out = (uint8_t*)data.mutableBytes;
+        for (size_t i = 0; i < w->pixel_count; i++) {
+            uint32_t p = w->pixels[i];
+            uint32_t r = (p >> 24) & 0xff;
+            uint32_t gr = (p >> 16) & 0xff;
+            uint32_t b = (p >> 8) & 0xff;
+            uint32_t a = p & 0xff;
+            out[i * 4 + 0] = (uint8_t)((r * a + 127) / 255);
+            out[i * 4 + 1] = (uint8_t)((gr * a + 127) / 255);
+            out[i * 4 + 2] = (uint8_t)((b * a + 127) / 255);
+            out[i * 4 + 3] = (uint8_t)a;
+        }
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+        if (!provider) return;
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGImageRef image = CGImageCreate((size_t)w->width, (size_t)w->height, 8, 32, (size_t)w->width * 4,
+                                         space, kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast,
+                                         provider, NULL, false, kCGRenderingIntentDefault);
+        if (image) {
+            ram_gui_ios_image_view.image = [UIImage imageWithCGImage:image];
+            CGImageRelease(image);
+        }
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+    }
+}
+
+static void ram_plat_gui_pump(RamGuiWindow* w, int64_t wait_ms) {
+    (void)w;
+    @autoreleasepool {
+        double seconds = (double)(wait_ms > 50 ? 50 : wait_ms) / 1000.0;
+        NSDate* until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:until];
+    }
+}
+
+static bool ram_plat_gui_clipboard_get(RamGuiWindow* w, char** out) {
+    (void)w;
+    if (!out) return false;
+    @autoreleasepool {
+        NSString* s = [UIPasteboard generalPasteboard].string;
+        if (!s) {
+            *out = ram_gui_raw_strdup("");
+            return false;
+        }
+        const char* utf8 = [s UTF8String];
+        *out = ram_gui_raw_strdup(utf8 ? utf8 : "");
+        return true;
+    }
+}
+
+static bool ram_plat_gui_clipboard_set(RamGuiWindow* w, const char* text) {
+    (void)w;
+    @autoreleasepool {
+        NSString* s = [NSString stringWithUTF8String:(text ? text : "")];
+        if (!s) return false;
+        [UIPasteboard generalPasteboard].string = s;
+        return true;
+    }
+}
+
+#else
+static const char* ram_plat_gui_name(void) { return "headless"; }
+
+static bool ram_plat_gui_open(RamGuiWindow* w, const char** err) {
+    (void)w;
+    if (err) *err = "no native GUI backend is compiled for this platform; set RAM_GUI_HEADLESS=1 to use the headless window backend";
+    return false;
+}
+
+static void ram_plat_gui_destroy(RamGuiWindow* w) { (void)w; }
+static void ram_plat_gui_set_title(RamGuiWindow* w, const char* title) { (void)w; (void)title; }
+static void ram_plat_gui_resize(RamGuiWindow* w) { (void)w; }
+static double ram_plat_gui_scale(RamGuiWindow* w) { (void)w; return 1.0; }
+static void ram_plat_gui_present(RamGuiWindow* w) { (void)w; }
+static void ram_plat_gui_pump(RamGuiWindow* w, int64_t wait_ms) { (void)w; if (wait_ms > 0) ram_sleep_ms(wait_ms > 50 ? 50 : wait_ms); }
+static bool ram_plat_gui_clipboard_get(RamGuiWindow* w, char** out) { (void)w; if (out) *out = ram_gui_raw_strdup(""); return false; }
+static bool ram_plat_gui_clipboard_set(RamGuiWindow* w, const char* text) { (void)w; (void)text; return false; }
+#endif

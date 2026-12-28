@@ -11,6 +11,7 @@ mod enums_patterns;
 mod ffi;
 mod functions;
 mod generic_data_types;
+mod gui;
 mod input_env;
 mod io_strings;
 mod iterators;

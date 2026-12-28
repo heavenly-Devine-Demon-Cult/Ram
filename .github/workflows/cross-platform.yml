@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install MinGW-w64 cross compiler
-        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 xvfb
 
       - name: Run full test suite
         run: cargo test --quiet
@@ -32,6 +32,45 @@ jobs:
           ./target/release/ram build examples/collections_text_en.ram --target x86_64-unknown-linux-gnu -o /tmp/hello-linux
           /tmp/hello-linux | head -3
           test -x /tmp/hello-linux
+
+      - name: Native GUI smoke (Linux X11 under Xvfb)
+        run: |
+          set -euo pipefail
+          cat > /tmp/gui_x11.ram <<'RAM'
+          agama "std:gui" as gui
+          let canvas = match gui.canvas_new(64, 48) {
+              Result.Ok(c) => c,
+              Result.Err(e) => gui.Canvas { width: 1, height: 1, pixels: [0] }
+          }
+          gui.canvas_fill_rect(canvas, 0, 0, 64, 48, gui.rgb(12, 24, 48))
+          gui.canvas_fill_rect(canvas, 8, 8, 20, 12, gui.rgb(240, 180, 40))
+          let window = match gui.window_new("ram-x11", 64, 48) {
+              Result.Ok(w) => w,
+              Result.Err(e) => {
+                  println("window_err=", e)
+                  gui.Window { id: 0 }
+              }
+          }
+          match gui.window_present(window, canvas) {
+              Result.Ok(ok) => println("present=", ok),
+              Result.Err(e) => println("present_err=", e)
+          }
+          println("platform=", gui.platform())
+          match gui.window_poll(window, 50) {
+              gui.Event.Resize(w, h) => println("resize=", w, "x", h),
+              gui.Event.Redraw => println("redraw"),
+              gui.Event.Timeout => println("timeout"),
+              _ => println("other")
+          }
+          println("size=", gui.window_size(window))
+          gui.window_destroy(window)
+          RAM
+          sed -i 's/^          //' /tmp/gui_x11.ram
+          ./target/release/ram build /tmp/gui_x11.ram --target x86_64-unknown-linux-gnu -o /tmp/gui_x11
+          xvfb-run -a /tmp/gui_x11 | tee /tmp/gui_x11.out
+          grep -q 'present=true' /tmp/gui_x11.out
+          grep -q 'platform=x11' /tmp/gui_x11.out
+          grep -q 'size=(64, 48)' /tmp/gui_x11.out
 
       - name: Windows cross-target build smoke
         run: |
@@ -66,12 +105,17 @@ jobs:
           cargo build --release
           ./target/release/ram.exe targets
           cargo test --quiet --test cli targets:: -- --test-threads=1
+          cargo test --quiet --test cli gui:: -- --test-threads=1
           mkdir -p target/ci-smoke
           printf 'likh_pankti("windows target ok")\n' > target/ci-smoke/hello.ram
           ./target/release/ram.exe build target/ci-smoke/hello.ram --target x86_64-pc-windows-gnu -o target/ci-smoke/hello.exe
           ./target/ci-smoke/hello.exe > target/ci-smoke/out.txt
           grep -q 'windows target ok' target/ci-smoke/out.txt
           cat target/ci-smoke/out.txt
+          ./target/release/ram.exe build examples/gui_render_en.ram --target x86_64-pc-windows-gnu -o target/ci-smoke/gui.exe
+          RAM_GUI_HEADLESS=1 ./target/ci-smoke/gui.exe > target/ci-smoke/gui_out.txt
+          grep -q 'checksum=3046856126' target/ci-smoke/gui_out.txt
+          cat target/ci-smoke/gui_out.txt
 
   android:
     runs-on: ubuntu-latest
@@ -111,6 +155,10 @@ jobs:
             ./target/release/ram build examples/collections_text_en.ram --target "$target" -o "$out"
             file "$out"
             file "$out" | grep -q 'ELF 64-bit'
+            gui_out="/tmp/gui-${target}"
+            ./target/release/ram build examples/gui_render_en.ram --target "$target" -o "$gui_out"
+            file "$gui_out"
+            file "$gui_out" | grep -q 'ELF 64-bit'
           done
 
   ios:
@@ -132,4 +180,8 @@ jobs:
             ./target/release/ram build examples/collections_text_en.ram --target "$target" -o "$out"
             file "$out"
             file "$out" | grep -q 'Mach-O 64-bit'
+            gui_out="/tmp/gui-${target}"
+            ./target/release/ram build examples/gui_render_en.ram --target "$target" -o "$gui_out"
+            file "$gui_out"
+            file "$gui_out" | grep -q 'Mach-O 64-bit'
           done

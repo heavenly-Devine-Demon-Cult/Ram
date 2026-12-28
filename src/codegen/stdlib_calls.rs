@@ -192,6 +192,158 @@ impl Cg {
                     CType::Unit,
                 )
             }
+            "gui_platform" => {
+                let label = "`gui_platform`/`gui_manch`";
+                self.std_check(args, 0, label, line)?;
+                ("ram_gui_platform()".to_string(), CType::Str)
+            }
+            "gui_window_create" => {
+                let label = "`gui_window_create`/`gui_gavaksha_rachna`";
+                self.std_check(args, 3, label, line)?;
+                let title = self.std_str(&args[0], label, "a Str title", line)?;
+                let width = self.std_int(&args[1], label, "an Int width", line)?;
+                let height = self.std_int(&args[2], label, "an Int height", line)?;
+                let id = self.fresh("gwin");
+                let err = self.fresh("gerr");
+                let ok = self.fresh("gok");
+                let (res, ty) = self.std_result_expr(CType::Int, &ok, &id, &err);
+                (
+                    format!(
+                        "({{ int64_t {id} = 0; const char* {err} = ram_gui_window_create({title}, {width}, {height}, &{id}); bool {ok} = ({err} == 0); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "gui_window_destroy" => {
+                let label = "`gui_window_destroy`/`gui_gavaksha_nash`";
+                self.std_check(args, 1, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                (
+                    format!("({{ ram_gui_window_destroy({id}); (void)0; }})"),
+                    CType::Unit,
+                )
+            }
+            "gui_window_set_title" => {
+                let label = "`gui_window_set_title`/`gui_gavaksha_shirshak`";
+                self.std_check(args, 2, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                let title = self.std_str(&args[1], label, "a Str title", line)?;
+                (
+                    format!("ram_gui_window_set_title({id}, {title})"),
+                    CType::Bool,
+                )
+            }
+            "gui_window_resize" => {
+                let label = "`gui_window_resize`/`gui_gavaksha_maap_parivart`";
+                self.std_check(args, 3, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                let width = self.std_int(&args[1], label, "an Int width", line)?;
+                let height = self.std_int(&args[2], label, "an Int height", line)?;
+                let err = self.fresh("gerr");
+                let ok = self.fresh("gok");
+                let (res, ty) = self.std_result_expr(CType::Bool, &ok, "true", &err);
+                (
+                    format!(
+                        "({{ const char* {err} = ram_gui_window_resize({id}, {width}, {height}); bool {ok} = ({err} == 0); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "gui_window_size" => {
+                let label = "`gui_window_size`/`gui_gavaksha_maap`";
+                self.std_check(args, 1, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                let w = self.fresh("gw");
+                let h = self.fresh("gh");
+                let tup = self.fresh("gsize");
+                let tuple_ct =
+                    CType::Tuple(Box::leak(vec![CType::Int, CType::Int].into_boxed_slice()));
+                (
+                    format!(
+                        "({{ int64_t {w} = 0; int64_t {h} = 0; RamTuple* {tup} = ram_tuple_new(2); ram_gui_window_size({id}, &{w}, &{h}); {tup}->data[0] = {}; {tup}->data[1] = {}; {tup}; }})",
+                        store_u64(CType::Int, &w),
+                        store_u64(CType::Int, &h)
+                    ),
+                    tuple_ct,
+                )
+            }
+            "gui_window_scale" => {
+                let label = "`gui_window_scale`/`gui_gavaksha_gunak`";
+                self.std_check(args, 1, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                (format!("ram_gui_window_scale({id})"), CType::Float)
+            }
+            "gui_present" => {
+                let label = "`gui_present`/`gui_chitra_pradarsh`";
+                self.std_check(args, 2, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                let pixels = self.std_int_arr(&args[1], label, line)?;
+                let err = self.fresh("gerr");
+                let ok = self.fresh("gok");
+                let (res, ty) = self.std_result_expr(CType::Bool, &ok, "true", &err);
+                (
+                    format!(
+                        "({{ const char* {err} = ram_gui_present({id}, {pixels}); bool {ok} = ({err} == 0); {res}; }})"
+                    ),
+                    ty,
+                )
+            }
+            "gui_request_redraw" => {
+                let label = "`gui_request_redraw`/`gui_punar_lekhan`";
+                self.std_check(args, 1, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                (format!("ram_gui_request_redraw({id})"), CType::Bool)
+            }
+            "gui_poll_event" => {
+                let label = "`gui_poll_event`/`gui_ghatana_grah`";
+                self.std_check(args, 2, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                let timeout = self.std_int(&args[1], label, "an Int timeout in ms", line)?;
+                let ev = self.fresh("gev");
+                let tup = self.fresh("gevt");
+                let tuple_ct = CType::Tuple(Box::leak(
+                    vec![CType::Int, CType::Int, CType::Int, CType::Int, CType::Int]
+                        .into_boxed_slice(),
+                ));
+                (
+                    format!(
+                        "({{ int64_t {ev}[5] = {{0, 0, 0, 0, 0}}; RamTuple* {tup} = ram_tuple_new(5); ram_gui_poll_event({id}, {timeout}, {ev}); {tup}->data[0] = {}; {tup}->data[1] = {}; {tup}->data[2] = {}; {tup}->data[3] = {}; {tup}->data[4] = {}; {tup}; }})",
+                        store_u64(CType::Int, &format!("{ev}[0]")),
+                        store_u64(CType::Int, &format!("{ev}[1]")),
+                        store_u64(CType::Int, &format!("{ev}[2]")),
+                        store_u64(CType::Int, &format!("{ev}[3]")),
+                        store_u64(CType::Int, &format!("{ev}[4]"))
+                    ),
+                    tuple_ct,
+                )
+            }
+            "gui_clipboard_get" => {
+                let label = "`gui_clipboard_get`/`gui_phalak_path`";
+                self.std_check(args, 1, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                (format!("ram_gui_clipboard_get({id})"), CType::Str)
+            }
+            "gui_clipboard_set" => {
+                let label = "`gui_clipboard_set`/`gui_phalak_lekha`";
+                self.std_check(args, 2, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                let text = self.std_str(&args[1], label, "a Str", line)?;
+                (format!("ram_gui_clipboard_set({id}, {text})"), CType::Bool)
+            }
+            "gui_inject_event" => {
+                let label = "`gui_inject_event`/`gui_ghatana_khip`";
+                self.std_check(args, 6, label, line)?;
+                let id = self.std_int(&args[0], label, "an Int window handle", line)?;
+                let kind = self.std_int(&args[1], label, "an Int event kind", line)?;
+                let a = self.std_int(&args[2], label, "an Int payload", line)?;
+                let b = self.std_int(&args[3], label, "an Int payload", line)?;
+                let c = self.std_int(&args[4], label, "an Int payload", line)?;
+                let d = self.std_int(&args[5], label, "an Int payload", line)?;
+                (
+                    format!("ram_gui_inject_event({id}, {kind}, {a}, {b}, {c}, {d})"),
+                    CType::Bool,
+                )
+            }
             "task_cancel" => {
                 let label = "`task_cancel`/`karya_nirodh`";
                 self.std_check(args, 1, label, line)?;

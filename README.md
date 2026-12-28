@@ -8,7 +8,7 @@ RAM is an independent, general-purpose programming language written in Rust. Its
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
-**Version 0.51.0** — Cross-target build system and portable platform runtime. `ram build --target <triple>` now selects a target-aware build and platform runtime layer for Linux, Windows (MinGW), Android and iOS simulator/device targets, with `ram targets` to list supported triples and clear diagnostics for missing compilers, NDKs or Xcode SDKs. The generated C runtime is split into a portable core (GC, values, collections, closures, I/O, concurrency) and a selected POSIX or Windows platform layer. Projects can add optional `[app]` metadata (`id`, `display_name`, `icon`, `assets`) and inspect it with `ram metadata`; existing manifests keep working unchanged. CI exercises Linux, Windows and Android; iOS compile-and-link checking is manual via `workflow_dispatch` because hosted macOS runners were unavailable during verification. GUI APIs, app bundles and store packaging are not included yet. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
+**Version 0.52.0** — Native GUI foundation. The embedded `std:gui` module adds a portable software RGBA canvas (clipping, straight-alpha drawing, shapes, blitting and a built-in bitmap font), window lifecycle and event polling, clipboard access and deterministic headless windows for tests. Native backends use only OS APIs: X11 on Linux, Win32/GDI on Windows, `ANativeWindow` on Android, and a UIKit/CoreGraphics source path for iOS; the interpreter always uses the matching headless runtime. Linux X11 (under Xvfb), the Windows/Android/iOS emitted backends and both interpreter/native renderers are covered by tests and CI builds, while the Android activity attachment and iOS compile/link still await later packaging and a macOS runner. App bundles, APK/IPA packaging and store signing are not included yet. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
 
 ## Quick start
 
@@ -81,6 +81,7 @@ while i < 10 {
 - **Native C interop and targets:** call C libraries through a small explicit FFI boundary. FFI programs are built natively; the interpreter rejects extern declarations rather than silently skipping them. Cross-target builds select the matching platform C runtime, compiler/sysroot and linker flags for Linux, Windows, Android and iOS.
 - **Concurrency and async foundations:** spawn top-level workers or `async fn` tasks, communicate through bounded `Int` channels, and share counters with mutexes and atomics in both backends. Async calls return task handles for `await`, timeout, try-await and cooperative cancellation. Tasks never share GC objects; native threads use private GC heaps.
 - **Terminal/TUI toolkit:** raw terminal input/output helpers and the embedded `std:tui` module provide key and mouse/paste/focus event decoding, styled Unicode cell buffers, diff redraw, clipping, panels, wrapped text, progress bars and scrollable lists in both backends; `ram new --template tui` starts a working interactive project.
+- **Native GUI foundation:** the embedded `std:gui` module provides a pure-RAM RGBA canvas with clipping, alpha blending, shapes, bitmap text, blitting and checksums, plus portable windows, pointer/key/text/wheel/lifecycle events, clipboard access and a headless backend for deterministic tests. Native windows use the selected OS layer without third-party UI toolkits.
 
 The [language reference](docs/REFERENCE.md) documents the syntax, builtins, stdlib, tooling and limitations in detail. The [FFI guide](docs/FFI.md) covers ABI types, strings, pointers, callbacks, linking and ownership.
 
@@ -125,6 +126,34 @@ milana chitra_banao() {
 The underlying builtins are `term_is_tty`, `term_enter_raw`, `term_leave_raw`, `term_size`, `term_read_byte` and `term_write` (with `tty_*` Sanskrit aliases). `std:tui` adds `read_key`, `read_event`, `key_name`, event-name and terminal-mode helpers, the `Screen` buffer and drawing helpers, plus aliases such as `patal_nav`, `patal_sthap` and `patal_lekha`. The paired headless examples are [`examples/tui_screen.ram`](examples/tui_screen.ram) / [`examples/tui_screen_en.ram`](examples/tui_screen_en.ram) and [`examples/tui_widgets.ram`](examples/tui_widgets.ram) / [`examples/tui_widgets_en.ram`](examples/tui_widgets_en.ram); `ram new --template tui` creates a working raw-terminal app with tests.
 
 0.47.0 adds styled cells (`style`, `Color`, `attr_*`, `screen_put_styled`, `screen_set_style`), `screen_copy`/`screen_diff`/`screen_draw_diff`, rich events (`read_event` for keys, SGR mouse, bracketed paste and focus, with `enable_events`/`disable_events`) and widgets (`screen_panel`, `screen_wrap`, `screen_progress`, `screen_list`, `screen_center`). Screens still store one Unicode code point per cell; grapheme clusters/wide East Asian columns, terminal resize signal events, high-level forms/tables/dialogs, desktop GUI toolkits, mobile packaging and an async event-loop scheduler are not included yet. See the [language reference](docs/REFERENCE.md) for the full API and limitations.
+
+## GUI in brief
+
+`std:gui` keeps drawing in pure RAM and talks to a small window/event runtime, so the same canvas code runs in the interpreter, headless native builds and real platform windows:
+
+```ram
+agama "std:gui" as gui
+
+let phalak = match gui.canvas_new(160, 90) {
+    Result.Ok(c) => c,
+    Result.Err(message) => { println(message); gui.Canvas { width: 1, height: 1, pixels: [0] } }
+}
+gui.canvas_fill_rect(phalak, 0, 0, 160, 90, gui.rgb(18, 24, 38))
+gui.canvas_fill_rect(phalak, 20, 20, 60, 12, gui.rgb(46, 160, 90))
+gui.canvas_text(phalak, 20, 44, "Namaste, GUI!", gui.rgb(255, 255, 255), 1)
+
+let gavaksha = match gui.window_new("Namaste", 160, 90) {
+    Result.Ok(w) => w,
+    Result.Err(message) => { println(message); gui.Window { id: 0 } }
+}
+match gui.window_present(gavaksha, phalak) {
+    Result.Ok(ok) => println("presented=", ok),
+    Result.Err(message) => println(message)
+}
+gui.window_destroy(gavaksha)
+```
+
+`gui.canvas_*` covers pixels, rectangles, frames, lines, circles, blits, clones, scaled 6x9 ASCII bitmap text and checksums. `gui.window_*` covers creation, resize, title, presentation, scaling, redraw requests, `Event` polling/injection and clipboard access, with Romanized Sanskrit aliases such as `gavaksha_nav`, `chitra_pradarsh`, `ghatana_grah` and `phalak_path`. Set `RAM_GUI_HEADLESS=1` (or `true`) to force the headless backend; `ram run` always uses it. Native backends are X11 on Linux, Win32/GDI on Windows, `ANativeWindow` on Android (attached by future packaging glue; standalone window creation returns a clear error unless headless) and UIKit/CoreGraphics on iOS. iOS compile/link still needs a manual macOS run, Android APK/IPA packaging and higher-level widgets are not included yet. The paired examples are [`examples/gui_render.ram`](examples/gui_render.ram) and [`examples/gui_render_en.ram`](examples/gui_render_en.ram); see the [language reference](docs/REFERENCE.md) for the full API and platform caveats.
 
 ## Native FFI in brief
 
@@ -177,7 +206,7 @@ End-to-end tests live in `tests/cli/` and target both the interpreter and native
 
 ## Roadmap
 
-Application layers and developer tools are underway: 0.45.0 provides the terminal/TUI foundation, 0.46.0 adds scalar async task foundations, 0.47.0 adds styled cells, diff redraw, rich input events and higher-level TUI widgets, 0.48.0 adds the formatter/linter foundation, 0.49.0 adds the language-server foundation, 0.50.0 adds the hash-backed map and Unicode text foundation, and 0.51.0 adds cross-target builds with a split portable/platform runtime and optional app metadata. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, native GUI foundations and mobile app packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks and native-resource finalizers), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling beyond stage 1 (REPL, debugger/DAP integration, advanced LSP features such as rename/go-to-definition/hover/autofix, package registry/publishing and configurable lint rules) plus compiler performance work and self-hosting experiments are also planned.
+Application layers and developer tools are underway: 0.45.0 provides the terminal/TUI foundation, 0.46.0 adds scalar async task foundations, 0.47.0 adds styled cells, diff redraw, rich input events and higher-level TUI widgets, 0.48.0 adds the formatter/linter foundation, 0.49.0 adds the language-server foundation, 0.50.0 adds the hash-backed map and Unicode text foundation, 0.51.0 adds cross-target builds with a split portable/platform runtime and optional app metadata, and 0.52.0 adds the native GUI foundation with the pure-RAM `std:gui` canvas/window API and OS-native window backends. Still ahead are a cooperative event-loop scheduler with async sockets/HTTP, higher-level GUI widgets and mobile app packaging, richer FFI (aggregate types, generated bindings, context-carrying callbacks and native-resource finalizers), additional iterator adapters and collections, and authenticated crypto with real TLS integration. Developer tooling beyond stage 1 (REPL, debugger/DAP integration, advanced LSP features such as rename/go-to-definition/hover/autofix, package registry/publishing and configurable lint rules) plus compiler performance work and self-hosting experiments are also planned.
 
 ## License
 

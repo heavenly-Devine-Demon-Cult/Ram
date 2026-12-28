@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::concurrency::{self, ChanRecv};
-use crate::{netlib, stdlib, term};
+use crate::{gui, netlib, stdlib, term};
 
 fn check_args(args: &[Value], n: usize, label: &str, line: usize) -> Result<(), EvalErr> {
     if args.len() != n {
@@ -214,6 +214,114 @@ pub(crate) fn call_stdlib(
             let s = want_str(&args[0], label, "a Str", line)?;
             term::write(s).map_err(|e| EvalErr::Error(format!("{}: {}: {}", line, label, e)))?;
             Value::Unit
+        }
+        "gui_platform" => {
+            let label = "`gui_platform`/`gui_manch`";
+            check_args(args, 0, label, line)?;
+            Value::Str(gui::platform())
+        }
+        "gui_window_create" => {
+            let label = "`gui_window_create`/`gui_gavaksha_rachna`";
+            check_args(args, 3, label, line)?;
+            let title = want_str(&args[0], label, "a Str title", line)?;
+            let width = want_int(&args[1], label, "an Int width", line)?;
+            let height = want_int(&args[2], label, "an Int height", line)?;
+            match gui::window_create(title, width, height) {
+                Ok(id) => result_ok(Type::Int, Value::Int(id)),
+                Err(e) => result_err(Type::Int, e),
+            }
+        }
+        "gui_window_destroy" => {
+            let label = "`gui_window_destroy`/`gui_gavaksha_nash`";
+            check_args(args, 1, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            gui::window_destroy(id);
+            Value::Unit
+        }
+        "gui_window_set_title" => {
+            let label = "`gui_window_set_title`/`gui_gavaksha_shirshak`";
+            check_args(args, 2, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            let title = want_str(&args[1], label, "a Str title", line)?;
+            Value::Bool(gui::window_set_title(id, title))
+        }
+        "gui_window_resize" => {
+            let label = "`gui_window_resize`/`gui_gavaksha_maap_parivart`";
+            check_args(args, 3, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            let width = want_int(&args[1], label, "an Int width", line)?;
+            let height = want_int(&args[2], label, "an Int height", line)?;
+            match gui::window_resize(id, width, height) {
+                Ok(()) => result_ok(Type::Bool, Value::Bool(true)),
+                Err(e) => result_err(Type::Bool, e),
+            }
+        }
+        "gui_window_size" => {
+            let label = "`gui_window_size`/`gui_gavaksha_maap`";
+            check_args(args, 1, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            let (w, h) = gui::window_size(id);
+            Value::Tuple(vec![Value::Int(w), Value::Int(h)])
+        }
+        "gui_window_scale" => {
+            let label = "`gui_window_scale`/`gui_gavaksha_gunak`";
+            check_args(args, 1, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            Value::Float(gui::window_scale(id))
+        }
+        "gui_present" => {
+            let label = "`gui_present`/`gui_chitra_pradarsh`";
+            check_args(args, 2, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            let pixels = want_int_arr(&args[1], label, line)?;
+            match gui::present(id, &pixels) {
+                Ok(()) => result_ok(Type::Bool, Value::Bool(true)),
+                Err(e) => result_err(Type::Bool, e),
+            }
+        }
+        "gui_request_redraw" => {
+            let label = "`gui_request_redraw`/`gui_punar_lekhan`";
+            check_args(args, 1, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            Value::Bool(gui::request_redraw(id))
+        }
+        "gui_poll_event" => {
+            let label = "`gui_poll_event`/`gui_ghatana_grah`";
+            check_args(args, 2, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            let timeout = want_int(&args[1], label, "an Int timeout in ms", line)?;
+            let (k, a, b, c, d) = gui::poll_event(id, timeout);
+            Value::Tuple(vec![
+                Value::Int(k),
+                Value::Int(a),
+                Value::Int(b),
+                Value::Int(c),
+                Value::Int(d),
+            ])
+        }
+        "gui_clipboard_get" => {
+            let label = "`gui_clipboard_get`/`gui_phalak_path`";
+            check_args(args, 1, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            Value::Str(gui::clipboard_get(id))
+        }
+        "gui_clipboard_set" => {
+            let label = "`gui_clipboard_set`/`gui_phalak_lekha`";
+            check_args(args, 2, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            let text = want_str(&args[1], label, "a Str", line)?;
+            Value::Bool(gui::clipboard_set(id, text))
+        }
+        "gui_inject_event" => {
+            let label = "`gui_inject_event`/`gui_ghatana_khip`";
+            check_args(args, 6, label, line)?;
+            let id = want_int(&args[0], label, "an Int window handle", line)?;
+            let kind = want_int(&args[1], label, "an Int event kind", line)?;
+            let a = want_int(&args[2], label, "an Int payload", line)?;
+            let b = want_int(&args[3], label, "an Int payload", line)?;
+            let c = want_int(&args[4], label, "an Int payload", line)?;
+            let d = want_int(&args[5], label, "an Int payload", line)?;
+            Value::Bool(gui::inject_event(id, kind, a, b, c, d))
         }
         "thread_join" => {
             let label = "`thread_join`/`sutra_milan`";
