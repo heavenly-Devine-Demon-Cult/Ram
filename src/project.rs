@@ -1439,8 +1439,187 @@ pradarshay()
             (".gitignore".to_string(), gitignore),
         ]);
     }
+    if template == "gui" {
+        let main = r#"// RAM GUI application template. Run with `ram run` (set RAM_GUI_HEADLESS=1
+// for the deterministic headless backend). Space/Enter or a primary click
+// increments the counter; R resets it; Escape or the window close button quits.
+// `ram run -- --smoke` renders one frame and prints its checksum without looping.
+
+agama "std:gui" as gui
+
+kriya button_koshtha(w: purnanka, h: purnanka) -> gui.Rect {
+    dhruva card = gui.rect(16, 16, w - 32, h - 32)
+    dhruva inner = gui.rect_inset_sides(card, 16, 48, 16, 16)
+    phala gui.rect(inner.x, inner.y + 38, inner.width, 52)
+}
+
+kriya chitra_banao(canvas: gui.Canvas, varna: gui.Theme, count: purnanka, kendra: gui.Focus) -> Unit {
+    dhruva w = gui.canvas_width(canvas)
+    dhruva h = gui.canvas_height(canvas)
+    gui.canvas_clear(canvas, varna.background)
+    dhruva card = gui.rect(16, 16, w - 32, h - 32)
+    gui.panel_titled(canvas, varna, card, "RAM GUI", 2)
+    dhruva inner = gui.rect_inset_sides(card, 16, 48, 16, 16)
+    gui.label(canvas, varna, gui.rect(inner.x, inner.y, inner.width, 26), "Namaste! Count: " + to_str(count), 2, gui.align_left())
+    gui.button_accent(canvas, varna, button_koshtha(w, h), "Tap +1", 2, gui.focus_index(kendra) == 0, false, false)
+    gui.label_color(canvas, varna, gui.rect(inner.x, inner.y + 104, inner.width, 18), "Space/Enter: +1   R: reset   Esc: quit", varna.muted, 1, gui.align_left())
+}
+
+kriya smoke() -> Unit {
+    dhruva varna = gui.theme_dark()
+    milana gui.canvas_new(360, 220) {
+        Result.Ok(canvas) => {
+            chitra_banao(canvas, varna, 3, gui.focus_new(1))
+            likh_pankti("smoke=360x220:", gui.canvas_checksum(canvas))
+        }
+        Result.Err(message) => likh_pankti("canvas error: ", message)
+    }
+}
+
+kriya chalana() -> Unit {
+    milana gui.window_new("RAM GUI", 360, 220) {
+        Result.Ok(window) => {
+            dhruva varna = gui.theme_dark()
+            cara count = 0
+            cara kendra = gui.focus_new(1)
+            cara running = true
+            cara dirty = true
+            dhruva made = gui.canvas_new(360, 220)
+            cara canvas = milana made {
+                Result.Ok(c) => c,
+                Result.Err(_) => gui.Canvas { width: 1, height: 1, pixels: [0] }
+            }
+            yavat running {
+                yadi dirty {
+                    chitra_banao(canvas, varna, count, kendra)
+                    milana gui.window_present(window, canvas) {
+                        Result.Ok(_) => {}
+                        Result.Err(message) => {
+                            likh_pankti("present error: ", message)
+                            running = false;
+                        }
+                    }
+                    dirty = false
+                }
+                dhruva ghatana = gui.window_poll(window, 50)
+                milana ghatana {
+                    gui.Event.Timeout => {}
+                    gui.Event.Close => { running = false; }
+                    gui.Event.Resize(w, h) => {
+                        milana gui.canvas_new(w, h) {
+                            Result.Ok(c) => { canvas = c; dirty = true; }
+                            Result.Err(_) => {}
+                        }
+                    }
+                    gui.Event.Redraw => { dirty = true; }
+                    gui.Event.PointerDown(x, y, button, device) => {
+                        yadi button <= 1 {
+                            dhruva w = gui.canvas_width(canvas)
+                            dhruva h = gui.canvas_height(canvas)
+                            yadi gui.rect_contains(button_koshtha(w, h), x, y) {
+                                count += 1
+                                kendra = gui.focus_set(kendra, 0)
+                                dirty = true;
+                            }
+                        }
+                    }
+                    gui.Event.KeyDown(code, mods, repeat) => {
+                        yadi code == gui.key_escape() {
+                            running = false;
+                        } anyatha yadi code == gui.key_enter() {
+                            count += 1
+                            dirty = true;
+                        }
+                    }
+                    gui.Event.Text(ch) => {
+                        yadi ch == " " {
+                            count += 1
+                            dirty = true;
+                        } anyatha yadi ch == "r" || ch == "R" {
+                            count = 0
+                            dirty = true;
+                        }
+                    }
+                    gui.Event.Resume => { dirty = true; }
+                    _ => {}
+                }
+            }
+            gui.window_destroy(window)
+        }
+        Result.Err(message) => likh_pankti("window error: ", message)
+    }
+}
+
+kriya mukhya() -> Unit {
+    dhruva cli = args()
+    cara smoke_mode = false
+    cara i = 0
+    yavat i < len(cli) {
+        yadi cli[i] == "--smoke" {
+            smoke_mode = true
+        }
+        i += 1
+    }
+    yadi smoke_mode {
+        smoke()
+        phala
+    }
+    chalana()
+}
+
+mukhya()
+"#;
+        let test = r#"agama "std:gui" as gui
+
+kriya test_koshtha() {
+    dhruva bounds = gui.rect(0, 0, 200, 100)
+    dhruva cell = gui.grid_cell(bounds, 2, 2, 1, 10, 0)
+    samata_pariksha(cell.x, 105)
+    samata_pariksha(cell.width, 95)
+    samata_pariksha(cell.height, 45)
+    samata_pariksha(gui.grid_index_at(bounds, 2, 2, cell.x + 1, cell.y + 1, 10, 0), 1)
+    pratijna(gui.rect_contains(bounds, 199, 99))
+    samata_pariksha(gui.text_fit("abcdef", 300, 1), "abcdef")
+}
+
+kriya test_kendra() {
+    cara f = gui.focus_new(3)
+    f = gui.focus_next(f)
+    samata_pariksha(gui.focus_index(f), 1)
+    f = gui.focus_prev(gui.focus_prev(f))
+    samata_pariksha(gui.focus_index(f), 2)
+    pratijna(gui.touch_target() >= 44)
+}
+"#;
+        let example = r#"agama "std:gui" as gui
+
+kriya pradarshay() -> Unit {
+    dhruva varna = gui.theme_dark()
+    milana gui.canvas_new(240, 120) {
+        Result.Ok(canvas) => {
+            gui.canvas_clear(canvas, varna.background)
+            dhruva card = gui.rect(12, 12, 216, 96)
+            gui.panel_titled(canvas, varna, card, "Namaste GUI", 2)
+            dhruva row = gui.rect(24, 64, 120, 32)
+            gui.button(canvas, varna, row, "Namaste", 1, true, false, false)
+            likh_pankti("checksum=", gui.canvas_checksum(canvas))
+        }
+        Result.Err(message) => likh_pankti(message)
+    }
+}
+
+pradarshay()
+"#;
+        return Ok(vec![
+            ("ram.toml".to_string(), manifest),
+            ("src/main.ram".to_string(), main.to_string()),
+            ("tests/gui_test.ram".to_string(), test.to_string()),
+            ("examples/hello.ram".to_string(), example.to_string()),
+            (".gitignore".to_string(), gitignore),
+        ]);
+    }
     Err(format!(
-        "unknown project template `{}` (available: cli, tui)",
+        "unknown project template `{}` (available: cli, tui, gui)",
         template
     ))
 }

@@ -532,3 +532,397 @@ pub fn phalak_path(window: Window) -> Str {
 pub fn phalak_lekha(window: Window, text: Str) -> Bool {
     return window_clipboard_set(window, text)
 }
+
+// ---------------------------------------------------------------------------
+// 0.53.0 pure-RAM UI toolkit: theme, layout, labels, panels, buttons and focus.
+// All widgets draw on Canvas with the software renderer above; there are no
+// platform-specific branches or third-party UI dependencies in this layer.
+// ---------------------------------------------------------------------------
+
+pub struct Rect {
+    x: Int
+    y: Int
+    width: Int
+    height: Int
+}
+
+pub struct Theme {
+    background: Int
+    panel: Int
+    panel_alt: Int
+    border: Int
+    text: Int
+    muted: Int
+    accent: Int
+    accent_text: Int
+    button: Int
+    button_hover: Int
+    button_pressed: Int
+    button_text: Int
+    focus: Int
+    danger: Int
+}
+
+pub struct Focus {
+    index: Int
+    count: Int
+}
+
+pub fn theme_dark() -> Theme {
+    return Theme {
+        background: rgb(15, 23, 42),
+        panel: rgb(30, 41, 59),
+        panel_alt: rgb(51, 65, 85),
+        border: rgb(71, 85, 105),
+        text: rgb(241, 245, 249),
+        muted: rgb(148, 163, 184),
+        accent: rgb(56, 189, 248),
+        accent_text: rgb(8, 47, 73),
+        button: rgb(51, 65, 85),
+        button_hover: rgb(71, 85, 105),
+        button_pressed: rgb(14, 116, 144),
+        button_text: rgb(241, 245, 249),
+        focus: rgb(250, 204, 21),
+        danger: rgb(248, 113, 113)
+    }
+}
+
+pub fn theme_light() -> Theme {
+    return Theme {
+        background: rgb(241, 245, 249),
+        panel: rgb(255, 255, 255),
+        panel_alt: rgb(226, 232, 240),
+        border: rgb(148, 163, 184),
+        text: rgb(15, 23, 42),
+        muted: rgb(71, 85, 105),
+        accent: rgb(2, 132, 199),
+        accent_text: rgb(255, 255, 255),
+        button: rgb(226, 232, 240),
+        button_hover: rgb(203, 213, 225),
+        button_pressed: rgb(14, 116, 144),
+        button_text: rgb(15, 23, 42),
+        focus: rgb(180, 83, 9),
+        danger: rgb(185, 28, 28)
+    }
+}
+
+pub fn touch_target() -> Int {
+    return 44
+}
+
+pub fn rect(x: Int, y: Int, width: Int, height: Int) -> Rect {
+    return Rect { x: x, y: y, width: width, height: height }
+}
+
+pub fn rect_contains(r: Rect, x: Int, y: Int) -> Bool {
+    if r.width <= 0 || r.height <= 0 {
+        return false
+    }
+    return x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
+}
+
+pub fn rect_hit(r: Rect, x: Int, y: Int) -> Bool {
+    return rect_contains(r, x, y)
+}
+
+pub fn rect_inset(r: Rect, padding: Int) -> Rect {
+    let mut p = padding
+    if p < 0 { p = 0 }
+    let mut w = r.width - 2 * p
+    let mut h = r.height - 2 * p
+    if w < 0 { w = 0 }
+    if h < 0 { h = 0 }
+    return Rect { x: r.x + p, y: r.y + p, width: w, height: h }
+}
+
+pub fn rect_inset_sides(r: Rect, left: Int, top: Int, right: Int, bottom: Int) -> Rect {
+    let mut l = left
+    let mut t = top
+    let mut rr = right
+    let mut b = bottom
+    if l < 0 { l = 0 }
+    if t < 0 { t = 0 }
+    if rr < 0 { rr = 0 }
+    if b < 0 { b = 0 }
+    let mut w = r.width - l - rr
+    let mut h = r.height - t - b
+    if w < 0 { w = 0 }
+    if h < 0 { h = 0 }
+    return Rect { x: r.x + l, y: r.y + t, width: w, height: h }
+}
+
+pub fn rect_center_x(r: Rect, content_width: Int) -> Int {
+    let mut x = r.x + (r.width - content_width) / 2
+    if x < r.x { x = r.x }
+    return x
+}
+
+pub fn rect_center_y(r: Rect, content_height: Int) -> Int {
+    let mut y = r.y + (r.height - content_height) / 2
+    if y < r.y { y = r.y }
+    return y
+}
+
+// Compute one cell of a uniform grid inside `bounds`. The last cell may be
+// one pixel narrower/shorter when the available space does not divide evenly.
+pub fn grid_cell(bounds: Rect, columns: Int, rows: Int, index: Int, gap: Int, padding: Int) -> Rect {
+    let mut cols = columns
+    let mut rws = rows
+    let mut g = gap
+    let mut pad = padding
+    if cols < 1 { cols = 1 }
+    if rws < 1 { rws = 1 }
+    if g < 0 { g = 0 }
+    if pad < 0 { pad = 0 }
+    if index < 0 || index >= cols * rws {
+        return Rect { x: bounds.x, y: bounds.y, width: 0, height: 0 }
+    }
+    let mut avail_w = bounds.width - 2 * pad - (cols - 1) * g
+    let mut avail_h = bounds.height - 2 * pad - (rws - 1) * g
+    if avail_w < 0 { avail_w = 0 }
+    if avail_h < 0 { avail_h = 0 }
+    let cell_w = avail_w / cols
+    let cell_h = avail_h / rws
+    let col = index % cols
+    let row = index / cols
+    return Rect {
+        x: bounds.x + pad + col * (cell_w + g),
+        y: bounds.y + pad + row * (cell_h + g),
+        width: cell_w,
+        height: cell_h
+    }
+}
+
+pub fn grid_index_at(bounds: Rect, columns: Int, rows: Int, x: Int, y: Int, gap: Int, padding: Int) -> Int {
+    let mut cols = columns
+    let mut rws = rows
+    if cols < 1 { cols = 1 }
+    if rws < 1 { rws = 1 }
+    let total = cols * rws
+    let mut i = 0
+    while i < total {
+        if rect_contains(grid_cell(bounds, cols, rws, i, gap, padding), x, y) {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+pub fn responsive_columns(bounds: Rect, min_cell_width: Int, gap: Int, padding: Int, max_columns: Int) -> Int {
+    let mut min_w = min_cell_width
+    let mut g = gap
+    let mut pad = padding
+    let mut limit = max_columns
+    if min_w < 1 { min_w = 1 }
+    if g < 0 { g = 0 }
+    if pad < 0 { pad = 0 }
+    if limit < 1 { limit = 1 }
+    let mut cols = 1
+    while cols < limit {
+        let need = 2 * pad + (cols + 1) * min_w + cols * g
+        if need > bounds.width {
+            return cols
+        }
+        cols += 1
+    }
+    return limit
+}
+
+pub fn focus_new(count: Int) -> Focus {
+    let mut c = count
+    if c < 0 { c = 0 }
+    return Focus { index: 0, count: c }
+}
+
+pub fn focus_with(index: Int, count: Int) -> Focus {
+    let mut c = count
+    if c < 0 { c = 0 }
+    if c == 0 {
+        return Focus { index: 0, count: 0 }
+    }
+    let mut i = index % c
+    if i < 0 { i += c }
+    return Focus { index: i, count: c }
+}
+
+pub fn focus_index(focus: Focus) -> Int {
+    return focus.index
+}
+
+pub fn focus_count(focus: Focus) -> Int {
+    return focus.count
+}
+
+pub fn focus_set(focus: Focus, index: Int) -> Focus {
+    return focus_with(index, focus.count)
+}
+
+pub fn focus_next(focus: Focus) -> Focus {
+    if focus.count <= 0 {
+        return focus
+    }
+    return focus_with(focus.index + 1, focus.count)
+}
+
+pub fn focus_prev(focus: Focus) -> Focus {
+    if focus.count <= 0 {
+        return focus
+    }
+    return focus_with(focus.index - 1, focus.count)
+}
+
+pub fn align_left() -> Int { return 0 }
+pub fn align_center() -> Int { return 1 }
+pub fn align_right() -> Int { return 2 }
+
+pub fn valign_top() -> Int { return 0 }
+pub fn valign_middle() -> Int { return 1 }
+pub fn valign_bottom() -> Int { return 2 }
+
+// Fit text into `max_width` pixels at the bitmap font scale. Truncated text
+// ends in "..." when at least four characters fit; non-ASCII code points still
+// occupy one glyph cell and render as '?' through the built-in font.
+pub fn text_fit(text: Str, max_width: Int, scale: Int) -> Str {
+    if max_width <= 0 || text == "" {
+        return ""
+    }
+    if text_width(text, scale) <= max_width {
+        return text
+    }
+    let mut s = scale
+    if s < 1 { s = 1 }
+    if s > 16 { s = 16 }
+    let mut max_chars = (max_width + s) / (7 * s)
+    if max_chars <= 0 {
+        return ""
+    }
+    let glyphs = chars(text)
+    let mut out = ""
+    let mut i = 0
+    if max_chars >= 4 && len(glyphs) > max_chars {
+        let keep = max_chars - 3
+        while i < keep {
+            out = out + glyphs[i]
+            i += 1
+        }
+        return out + "..."
+    }
+    while i < len(glyphs) && i < max_chars {
+        out = out + glyphs[i]
+        i += 1
+    }
+    return out
+}
+
+pub fn text_x(r: Rect, text: Str, scale: Int, align: Int) -> Int {
+    let w = text_width(text, scale)
+    let mut x = r.x
+    if align == align_center() {
+        x = r.x + (r.width - w) / 2
+    } else if align == align_right() {
+        x = r.x + r.width - w
+    }
+    if x < r.x { x = r.x }
+    return x
+}
+
+pub fn text_y(r: Rect, scale: Int, valign: Int) -> Int {
+    let h = text_height(scale)
+    let mut y = r.y
+    if valign == valign_middle() {
+        y = r.y + (r.height - h) / 2
+    } else if valign == valign_bottom() {
+        y = r.y + r.height - h
+    }
+    if y < r.y { y = r.y }
+    return y
+}
+
+pub fn draw_text(canvas: Canvas, r: Rect, text: Str, color: Int, scale: Int, align: Int, valign: Int) -> Unit {
+    if r.width <= 0 || r.height <= 0 || text == "" {
+        return
+    }
+    let shown = text_fit(text, r.width, scale)
+    if shown == "" {
+        return
+    }
+    let x = text_x(r, shown, scale, align)
+    let y = text_y(r, scale, valign)
+    canvas_text(canvas, x, y, shown, color, scale)
+    return
+}
+
+pub fn label(canvas: Canvas, theme: Theme, r: Rect, text: Str, scale: Int, align: Int) -> Unit {
+    draw_text(canvas, r, text, theme.text, scale, align, valign_middle())
+    return
+}
+
+pub fn label_color(canvas: Canvas, theme: Theme, r: Rect, text: Str, color: Int, scale: Int, align: Int) -> Unit {
+    draw_text(canvas, r, text, color, scale, align, valign_middle())
+    return
+}
+
+pub fn panel(canvas: Canvas, theme: Theme, r: Rect) -> Unit {
+    if r.width <= 0 || r.height <= 0 {
+        return
+    }
+    canvas_fill_rect(canvas, r.x, r.y, r.width, r.height, theme.panel)
+    canvas_rect(canvas, r.x, r.y, r.width, r.height, theme.border)
+    return
+}
+
+pub fn panel_titled(canvas: Canvas, theme: Theme, r: Rect, title: Str, scale: Int) -> Unit {
+    panel(canvas, theme, r)
+    if r.width <= 12 || r.height <= 12 || title == "" {
+        return
+    }
+    let pad = 8
+    let inner = Rect { x: r.x + pad, y: r.y + pad, width: r.width - 2 * pad, height: r.height - 2 * pad }
+    draw_text(canvas, inner, title, theme.muted, scale, align_left(), valign_top())
+    return
+}
+
+fn button_impl(canvas: Canvas, theme: Theme, r: Rect, text: Str, scale: Int, focused: Bool, hovered: Bool, pressed: Bool, accent: Bool) -> Unit {
+    if r.width <= 0 || r.height <= 0 {
+        return
+    }
+    let mut fill = theme.button
+    let mut ink = theme.button_text
+    if accent {
+        fill = theme.accent
+        ink = theme.accent_text
+    }
+    if hovered {
+        if !accent { fill = theme.button_hover }
+    }
+    if pressed {
+        if accent {
+            fill = theme.focus
+            ink = theme.accent_text
+        } else {
+            fill = theme.button_pressed
+            ink = theme.button_text
+        }
+    }
+    canvas_fill_rect(canvas, r.x, r.y, r.width, r.height, fill)
+    if focused {
+        canvas_frame(canvas, r.x, r.y, r.width, r.height, 3, theme.focus)
+    } else if hovered {
+        canvas_frame(canvas, r.x, r.y, r.width, r.height, 2, theme.focus)
+    } else {
+        canvas_rect(canvas, r.x, r.y, r.width, r.height, theme.border)
+    }
+    draw_text(canvas, r, text, ink, scale, align_center(), valign_middle())
+    return
+}
+
+pub fn button(canvas: Canvas, theme: Theme, r: Rect, text: Str, scale: Int, focused: Bool, hovered: Bool, pressed: Bool) -> Unit {
+    button_impl(canvas, theme, r, text, scale, focused, hovered, pressed, false)
+    return
+}
+
+pub fn button_accent(canvas: Canvas, theme: Theme, r: Rect, text: Str, scale: Int, focused: Bool, hovered: Bool, pressed: Bool) -> Unit {
+    button_impl(canvas, theme, r, text, scale, focused, hovered, pressed, true)
+    return
+}

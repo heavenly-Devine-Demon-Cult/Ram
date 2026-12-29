@@ -1,6 +1,6 @@
 //! RAM command line interface.
 //!
-//!   ram new <dir> [--template]     create a project (cli by default, or tui)
+//!   ram new <dir> [--template]     create a project (cli by default, tui or gui)
 //!   ram init [dir]                 initialize a project in an existing directory
 //!   ram run [file.ram] [-- args]   interpret a file or the project entry point
 //!   ram build [file.ram] [-o exe]  compile natively via C + clang/gcc
@@ -51,7 +51,7 @@ fn usage() {
         "RAM {VERSION} - Sanskrit-rooted, English-aliased programming language
 
 USAGE:
-    ram new <dir> [--template cli|tui] Create a new RAM project (default: cli)
+    ram new <dir> [--template cli|tui|gui] Create a new RAM project (default: cli)
     ram init [dir]                     Initialize a project in an existing directory
     ram run [file.ram] [-- args...]    Interpret a file, or the project entry
     ram build [file.ram] [options]     Compile to a native binary (via C + clang/gcc)
@@ -280,7 +280,7 @@ fn run_cli() {
         }
         "help" | "--help" | "-h" => usage(),
         "new" => {
-            let usage = "usage: ram new <dir> [--template cli|tui]";
+            let usage = "usage: ram new <dir> [--template cli|tui|gui]";
             let mut target: Option<PathBuf> = None;
             let mut template = "cli".to_string();
             let mut i = 2;
@@ -306,9 +306,9 @@ fn run_cli() {
             let Some(target) = target else {
                 die(usage);
             };
-            if template != "cli" && template != "tui" {
+            if template != "cli" && template != "tui" && template != "gui" {
                 die(&format!(
-                    "unknown project template `{}` (available: cli, tui)",
+                    "unknown project template `{}` (available: cli, tui, gui)",
                     template
                 ));
             }

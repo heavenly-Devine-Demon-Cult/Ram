@@ -1,0 +1,36 @@
+// 0.53.0: pure-RAM UI toolkit snapshot: theme, panel, grid, labels and buttons.
+// Sanskrit-leading example; gui_widgets_en.ram is the English counterpart.
+
+agama "std:gui" as gui
+
+dhruva varna = gui.theme_dark()
+dhruva phalak = milana gui.canvas_new(260, 160) {
+    Result.Ok(c) => c
+    Result.Err(_) => gui.Canvas { width: 1, height: 1, pixels: [0] }
+}
+gui.canvas_clear(phalak, varna.background)
+dhruva patra = gui.rect(12, 12, 236, 136)
+gui.panel_titled(phalak, varna, patra, "RAM UI", 2)
+dhruva antah = gui.rect_inset_sides(patra, 14, 48, 14, 14)
+gui.label(phalak, varna, gui.rect(antah.x, antah.y, antah.width, 20), "Namaste, UI!", 2, gui.align_left())
+
+dhruva jali = gui.rect(antah.x, antah.y + 30, antah.width, 46)
+cara kendra = gui.focus_new(2)
+kendra = gui.focus_set(kendra, 1)
+cara i = 0
+yavat i < 2 {
+    dhruva koshtha = gui.grid_cell(jali, 2, 1, i, 10, 0)
+    dhruva chayan = gui.focus_index(kendra) == i
+    yadi i == 1 {
+        gui.button_accent(phalak, varna, koshtha, "Ok", 2, chayan, false, false)
+    } anyatha {
+        gui.button(phalak, varna, koshtha, "Cancel", 2, chayan, false, false)
+    }
+    i += 1
+}
+
+likh_pankti("maap=", gui.canvas_width(phalak), "x", gui.canvas_height(phalak))
+likh_pankti("koshtha=", antah.width, "x", antah.height)
+likh_pankti("kendra=", gui.focus_index(kendra))
+likh_pankti("bindu=", gui.grid_index_at(jali, 2, 1, jali.x + jali.width - 3, jali.y + 4, 10, 0))
+likh_pankti("chitra_anksha=", gui.canvas_checksum(phalak))

@@ -71,6 +71,9 @@ jobs:
           grep -q 'present=true' /tmp/gui_x11.out
           grep -q 'platform=x11' /tmp/gui_x11.out
           grep -q 'size=(64, 48)' /tmp/gui_x11.out
+          ./target/release/ram build examples/gui_widgets_en.ram --target x86_64-unknown-linux-gnu -o /tmp/gui_widgets
+          RAM_GUI_HEADLESS=1 /tmp/gui_widgets | tee /tmp/gui_widgets.out
+          grep -q 'checksum=1505157091' /tmp/gui_widgets.out
 
       - name: Windows cross-target build smoke
         run: |
@@ -116,6 +119,10 @@ jobs:
           RAM_GUI_HEADLESS=1 ./target/ci-smoke/gui.exe > target/ci-smoke/gui_out.txt
           grep -q 'checksum=3046856126' target/ci-smoke/gui_out.txt
           cat target/ci-smoke/gui_out.txt
+          ./target/release/ram.exe build examples/gui_widgets_en.ram --target x86_64-pc-windows-gnu -o target/ci-smoke/widgets.exe
+          RAM_GUI_HEADLESS=1 ./target/ci-smoke/widgets.exe > target/ci-smoke/widgets_out.txt
+          grep -q 'checksum=1505157091' target/ci-smoke/widgets_out.txt
+          cat target/ci-smoke/widgets_out.txt
 
   android:
     runs-on: ubuntu-latest
@@ -159,6 +166,10 @@ jobs:
             ./target/release/ram build examples/gui_render_en.ram --target "$target" -o "$gui_out"
             file "$gui_out"
             file "$gui_out" | grep -q 'ELF 64-bit'
+            widgets_out="/tmp/gui-widgets-${target}"
+            ./target/release/ram build examples/gui_widgets_en.ram --target "$target" -o "$widgets_out"
+            file "$widgets_out"
+            file "$widgets_out" | grep -q 'ELF 64-bit'
           done
 
   ios:
@@ -184,4 +195,8 @@ jobs:
             ./target/release/ram build examples/gui_render_en.ram --target "$target" -o "$gui_out"
             file "$gui_out"
             file "$gui_out" | grep -q 'Mach-O 64-bit'
+            widgets_out="/tmp/gui-widgets-${target}"
+            ./target/release/ram build examples/gui_widgets_en.ram --target "$target" -o "$widgets_out"
+            file "$widgets_out"
+            file "$widgets_out" | grep -q 'Mach-O 64-bit'
           done

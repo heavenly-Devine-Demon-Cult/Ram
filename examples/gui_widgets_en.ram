@@ -1,0 +1,36 @@
+// 0.53.0: pure-RAM UI toolkit snapshot: theme, panel, grid, labels and buttons.
+// English counterpart of gui_widgets.ram; output must be identical.
+
+agama "std:gui" as gui
+
+let theme = gui.theme_dark()
+let canvas = match gui.canvas_new(260, 160) {
+    Result.Ok(c) => c
+    Result.Err(_) => gui.Canvas { width: 1, height: 1, pixels: [0] }
+}
+gui.canvas_clear(canvas, theme.background)
+let card = gui.rect(12, 12, 236, 136)
+gui.panel_titled(canvas, theme, card, "RAM UI", 2)
+let inner = gui.rect_inset_sides(card, 14, 48, 14, 14)
+gui.label(canvas, theme, gui.rect(inner.x, inner.y, inner.width, 20), "Namaste, UI!", 2, gui.align_left())
+
+let grid = gui.rect(inner.x, inner.y + 30, inner.width, 46)
+let mut focus = gui.focus_new(2)
+focus = gui.focus_set(focus, 1)
+let mut i = 0
+while i < 2 {
+    let cell = gui.grid_cell(grid, 2, 1, i, 10, 0)
+    let selected = gui.focus_index(focus) == i
+    if i == 1 {
+        gui.button_accent(canvas, theme, cell, "Ok", 2, selected, false, false)
+    } else {
+        gui.button(canvas, theme, cell, "Cancel", 2, selected, false, false)
+    }
+    i += 1
+}
+
+println("size=", gui.canvas_width(canvas), "x", gui.canvas_height(canvas))
+println("inner=", inner.width, "x", inner.height)
+println("focus=", gui.focus_index(focus))
+println("hit=", gui.grid_index_at(grid, 2, 1, grid.x + grid.width - 3, grid.y + 4, 10, 0))
+println("checksum=", gui.canvas_checksum(canvas))
