@@ -4,6 +4,7 @@
 //!   ram init [dir]                 initialize a project in an existing directory
 //!   ram run [file.ram] [-- args]   interpret a file or the project entry point
 //!   ram build [file.ram] [-o exe]  compile natively via C + clang/gcc
+//!   ram package [options]          package Linux/Windows/Android/iOS apps
 //!   ram test [--interp|--native]   discover and run tests/test_*.ram functions
 //!   ram check [file.ram] [--all]   parse + static check
 //!   ram fmt [file.ram] [--all]     format source (comment-preserving)
@@ -31,6 +32,7 @@ mod loader;
 mod lsp;
 mod match_check;
 mod netlib;
+mod package;
 mod parser;
 mod project;
 mod stdlib;
@@ -55,6 +57,7 @@ USAGE:
     ram init [dir]                     Initialize a project in an existing directory
     ram run [file.ram] [-- args...]    Interpret a file, or the project entry
     ram build [file.ram] [options]     Compile to a native binary (via C + clang/gcc)
+    ram package [options]              Package the project (Linux/Windows/Android/iOS)
     ram test [options]                 Discover and run tests/test_*.ram functions
     ram check [file.ram] [--all]       Parse and statically check a file or project
     ram fmt [file.ram] [--all] [--check] Format source (4-space style; preserves comments)
@@ -70,6 +73,9 @@ USAGE:
 PROJECT COMMANDS (run inside a directory containing ram.toml):
     ram run                            Runs [package] entry (default src/main.ram)
     ram build                          Builds target/<package>; uses .ram/cache when fresh
+    ram build --package [options]      Alias for `ram package` (project only)
+    ram package [--target <triple>] [--release] [--dry-run] [--keep-c]
+                                       Builds a Linux/Windows zip bundle, Android APK or iOS .app
     ram check --all                    Checks src/, tests/ and examples/
     ram fmt --all [--check]            Formats or checks src/, tests/ and examples/
     ram lint --all [--deny-warnings]   Lints src/, tests/ and examples/
@@ -80,10 +86,21 @@ PROJECT COMMANDS (run inside a directory containing ram.toml):
 BUILD OPTIONS:
     -o <out>          Output binary path (default: file without extension, or target/<package>)
     --target <triple> Build for a target triple (or `host`); default: current host
+    --release         Optimize with -O3 (overrides [build] opt)
+    --package         Package the project instead of building a raw binary
+    --dry-run         With --package: write manifests/staging without compiling
     --keep-c          Keep the generated .c file next to the output
     --link-lib <name> Link a system/user library (repeatable; passed as -l<name>)
     --link-search <d> Add a library search directory (repeatable; passed as -L<d>)
     --link-object <f> Link an object/archive file (repeatable)
+
+PACKAGE TOOLCHAIN (see `ram targets`; full diagnostics are printed on failure):
+    Linux/Windows  C compiler or cross toolchain, same as `ram build --target`
+    Android        NDK clang + aapt2, zipalign and android.jar from Android SDK
+                   (set ANDROID_HOME/ANDROID_SDK_ROOT, ANDROID_BUILD_TOOLS, AAPT2,
+                   ZIPALIGN, ANDROID_JAR; signing is optional via RAM_ANDROID_KEYSTORE,
+                   RAM_ANDROID_KEY_ALIAS, RAM_ANDROID_KEYSTORE_PASS, RAM_ANDROID_KEY_PASS)
+    iOS            macOS/Xcode for compile/link; signed IPA export is not generated
 
 MANIFEST (ram.toml):
     [package]      name, version, optional entry (default src/main.ram) and src (default src)
@@ -101,6 +118,20 @@ MANIFEST (ram.toml):
 fn die(msg: &str) -> ! {
     eprintln!("error: {}", loader::humanize_error(msg));
     std::process::exit(1);
+}
+
+fn print_package_report(report: &package::PackageReport) {
+    if report.dry_run {
+        println!("dry-run package stage -> {}", report.stage_dir.display());
+    } else {
+        println!("package stage -> {}", report.stage_dir.display());
+        for artifact in &report.artifacts {
+            println!("packaged {} -> {}", report.target, artifact.display());
+        }
+    }
+    for note in &report.notes {
+        println!("note: {}", note);
+    }
 }
 
 fn project_from_cwd() -> Result<Project, String> {
@@ -679,10 +710,89 @@ fn run_cli() {
             interp::static_validate(&prog).unwrap_or_else(|e| die(&e));
             print!("{}", doc::generate(&prog, &title));
         }
+        "package" => {
+            let mut requested_target: Option<String> = None;
+            let mut release = false;
+            let mut dry_run = false;
+            let mut keep_c = false;
+            let mut raw_links = project::LinkOptions::default();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--target" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --target");
+                        }
+                        requested_target = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    other if other.starts_with("--target=") => {
+                        requested_target = Some(other["--target=".len()..].to_string());
+                        i += 1;
+                    }
+                    "--release" => {
+                        release = true;
+                        i += 1;
+                    }
+                    "--dry-run" => {
+                        dry_run = true;
+                        i += 1;
+                    }
+                    "--keep-c" => {
+                        keep_c = true;
+                        i += 1;
+                    }
+                    "--link-lib" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --link-lib");
+                        }
+                        raw_links.libs.push(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--link-search" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --link-search");
+                        }
+                        raw_links.search.push(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--link-object" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --link-object");
+                        }
+                        raw_links.objects.push(args[i + 1].clone());
+                        i += 2;
+                    }
+                    other if other.starts_with('-') => {
+                        die(&format!("unknown package option `{}`", other))
+                    }
+                    other => die(&format!("unexpected package argument `{}`", other)),
+                }
+            }
+            let selected =
+                target::select_target(requested_target.as_deref()).unwrap_or_else(|e| die(&e));
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let extra_links = raw_links.resolved(&cwd);
+            let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+            let opts = package::PackageOptions {
+                target: selected.spec,
+                release,
+                dry_run,
+                keep_c,
+                extra_links,
+            };
+            match package::package_project(&proj, &opts) {
+                Ok(report) => print_package_report(&report),
+                Err(e) => die(&e),
+            }
+        }
         "build" => {
             let mut input: Option<String> = None;
             let mut output: Option<PathBuf> = None;
             let mut keep_c = false;
+            let mut release = false;
+            let mut package_mode = false;
+            let mut dry_run = false;
             let mut requested_target: Option<String> = None;
             let mut raw_links = project::LinkOptions::default();
             let mut i = 2;
@@ -708,6 +818,18 @@ fn run_cli() {
                     }
                     "--keep-c" => {
                         keep_c = true;
+                        i += 1;
+                    }
+                    "--release" => {
+                        release = true;
+                        i += 1;
+                    }
+                    "--package" => {
+                        package_mode = true;
+                        i += 1;
+                    }
+                    "--dry-run" => {
+                        dry_run = true;
                         i += 1;
                     }
                     "--link-lib" => {
@@ -743,10 +865,35 @@ fn run_cli() {
                     }
                 }
             }
+            if dry_run && !package_mode {
+                die("`--dry-run` is only valid with `ram build --package` or `ram package`");
+            }
             let selected =
                 target::select_target(requested_target.as_deref()).unwrap_or_else(|e| die(&e));
             let target = selected.spec;
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            if package_mode {
+                if input.is_some() {
+                    die("`ram build --package` packages the current project; remove the standalone file argument");
+                }
+                if output.is_some() {
+                    die("`ram build --package` does not take -o; use `ram package` for default package outputs");
+                }
+                let extra_links = raw_links.resolved(&cwd);
+                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let opts = package::PackageOptions {
+                    target,
+                    release,
+                    dry_run,
+                    keep_c,
+                    extra_links,
+                };
+                match package::package_project(&proj, &opts) {
+                    Ok(report) => print_package_report(&report),
+                    Err(e) => die(&e),
+                }
+                return;
+            }
             if let Some(input) = input {
                 let (prog, _) = load_path(&input).unwrap_or_else(|e| die(&e));
                 let c_code = check_program_for(&prog, target.runtime).unwrap_or_else(|e| die(&e));
@@ -794,7 +941,10 @@ fn run_cli() {
                 println!("built {} -> {}{}", input, out_path.display(), target_note);
             } else {
                 let extra_links = raw_links.resolved(&cwd);
-                let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                let mut proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+                if release {
+                    proj.opt = "O3".to_string();
+                }
                 build_project(&proj, output, keep_c, &extra_links, &selected)
                     .unwrap_or_else(|e| die(&e));
             }

@@ -84,6 +84,36 @@ jobs:
           file /tmp/hello-win.exe
           file /tmp/hello-win.exe | grep -Eq 'PE32\+ executable'
 
+      - name: Package Linux and Windows GUI bundles
+        run: |
+          set -euo pipefail
+          RAM="$PWD/target/release/ram"
+          PKG=/tmp/ram-package-linux
+          rm -rf "$PKG"
+          "$RAM" new "$PKG" --template gui
+          (cd "$PKG" && "$RAM" package --target x86_64-unknown-linux-gnu --release)
+          stage=$(find "$PKG/target/x86_64-unknown-linux-gnu" -mindepth 1 -maxdepth 1 -type d -name '*-linux-x86_64' | head -1)
+          test -x "$stage/bin/ram-package-linux"
+          test -f "$stage/ram-app.json"
+          test -s "$stage/share/applications/ram-package-linux.desktop"
+          RAM_GUI_HEADLESS=1 "$stage/bin/ram-package-linux" --smoke | tee /tmp/ram-package-linux.out
+          grep -q 'smoke=360x220:' /tmp/ram-package-linux.out
+          zippath=$(find "$PKG/target/x86_64-unknown-linux-gnu" -mindepth 1 -maxdepth 1 -name '*.zip' | head -1)
+          test -s "$zippath"
+          unzip -l "$zippath" | grep -q 'bin/ram-package-linux'
+          unzip -l "$zippath" | grep -q 'ram-app.json'
+          (cd "$PKG" && "$RAM" package --target x86_64-pc-windows-gnu --release)
+          winstage=$(find "$PKG/target/x86_64-pc-windows-gnu" -mindepth 1 -maxdepth 1 -type d -name '*-windows-x86_64' | head -1)
+          file "$winstage/ram-package-linux.exe" | grep -Eq 'PE32\+ executable'
+          test -s "$winstage/ram-package-linux.manifest"
+          winzip=$(find "$PKG/target/x86_64-pc-windows-gnu" -mindepth 1 -maxdepth 1 -name '*.zip' | head -1)
+          test -s "$winzip"
+          unzip -l "$winzip" | grep -q 'ram-package-linux.exe'
+          (cd "$PKG" && "$RAM" package --target aarch64-linux-android --dry-run)
+          test -f "$PKG/target/aarch64-linux-android/ram-package-linux-0.1.0-android-aarch64/AndroidManifest.xml"
+          (cd "$PKG" && "$RAM" package --target aarch64-apple-ios --dry-run)
+          test -f "$PKG/target/aarch64-apple-ios/ram-package-linux-0.1.0-ios-arm64.app/Info.plist"
+
   windows-x86_64:
     runs-on: windows-latest
     steps:
@@ -123,6 +153,18 @@ jobs:
           RAM_GUI_HEADLESS=1 ./target/ci-smoke/widgets.exe > target/ci-smoke/widgets_out.txt
           grep -q 'checksum=1505157091' target/ci-smoke/widgets_out.txt
           cat target/ci-smoke/widgets_out.txt
+          RAM="$PWD/target/release/ram.exe"
+          ./target/release/ram.exe new target/ci-smoke/pkgproj --template gui
+          (cd target/ci-smoke/pkgproj && "$RAM" package --target x86_64-pc-windows-gnu --release)
+          stage=$(find target/ci-smoke/pkgproj/target/x86_64-pc-windows-gnu -mindepth 1 -maxdepth 1 -type d -name '*-windows-x86_64' | head -1)
+          test -f "$stage/pkgproj.exe"
+          test -f "$stage/pkgproj.manifest"
+          RAM_GUI_HEADLESS=1 "$stage/pkgproj.exe" --smoke | tee target/ci-smoke/pkg_smoke.txt
+          grep -q 'smoke=360x220:' target/ci-smoke/pkg_smoke.txt
+          zippath=$(find target/ci-smoke/pkgproj/target/x86_64-pc-windows-gnu -mindepth 1 -maxdepth 1 -name '*.zip' | head -1)
+          test -s "$zippath"
+          (cd target/ci-smoke/pkgproj && "$RAM" package --target x86_64-unknown-linux-gnu --dry-run)
+          test -f target/ci-smoke/pkgproj/target/x86_64-unknown-linux-gnu/pkgproj-0.1.0-linux-x86_64/share/applications/pkgproj.desktop
 
   android:
     runs-on: ubuntu-latest
@@ -172,6 +214,40 @@ jobs:
             file "$widgets_out" | grep -q 'ELF 64-bit'
           done
 
+      - name: Package Android NativeActivity APKs
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if ! ls "$SDK"/build-tools/*/aapt2 >/dev/null 2>&1 || ! ls "$SDK"/platforms/*/android.jar >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+            if [ -z "$SDKMANAGER" ]; then
+              SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+            fi
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          fi
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          AAPT2=$(find "$SDK/build-tools" -mindepth 2 -maxdepth 2 -name aapt2 | sort -V | tail -1)
+          RAM="$PWD/target/release/ram"
+          PKG=/tmp/ram-package-android
+          rm -rf "$PKG"
+          "$RAM" new "$PKG" --template gui
+          for target in aarch64-linux-android x86_64-linux-android; do
+            (cd "$PKG" && "$RAM" package --target "$target" --release)
+            apk=$(find "$PKG/target/$target" -mindepth 1 -maxdepth 1 -name '*.apk' | head -1)
+            test -s "$apk"
+            unzip -l "$apk" | grep -q 'AndroidManifest.xml'
+            unzip -l "$apk" | grep -q 'resources.arsc'
+            unzip -l "$apk" | grep -Eq 'lib/[^/]+/libram_ram_package_android\.so'
+            "$AAPT2" dump badging "$apk" | grep -q 'package: name='
+          done
+          keytool -genkeypair -keystore "$PKG/debug.keystore" -storepass rampass -keypass rampass -alias ramkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=RAM CI' >/dev/null 2>&1
+          (cd "$PKG" && RAM_ANDROID_KEYSTORE="$PKG/debug.keystore" RAM_ANDROID_KEY_ALIAS=ramkey RAM_ANDROID_KEYSTORE_PASS=rampass "$RAM" package --target aarch64-linux-android --release)
+          APKSIGNER=$(find "$SDK/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -1)
+          apk=$(find "$PKG/target/aarch64-linux-android" -mindepth 1 -maxdepth 1 -name '*.apk' | head -1)
+          "$APKSIGNER" verify --verbose "$apk" | grep -q 'Verifies'
+
   ios:
     # macOS hosted runners are capacity-constrained; keep this job available for
     # manual verification without blocking push CI.
@@ -200,3 +276,19 @@ jobs:
             file "$widgets_out"
             file "$widgets_out" | grep -q 'Mach-O 64-bit'
           done
+
+      - name: Package iOS simulator app bundle
+        run: |
+          set -euo pipefail
+          RAM="$PWD/target/release/ram"
+          PKG=/tmp/ram-package-ios
+          rm -rf "$PKG"
+          "$RAM" new "$PKG" --template gui
+          (cd "$PKG" && "$RAM" package --target aarch64-apple-ios-sim --release)
+          app=$(find "$PKG/target/aarch64-apple-ios-sim" -mindepth 1 -maxdepth 1 -type d -name '*.app' | head -1)
+          test -f "$app/Info.plist"
+          test -f "$app/ram-app.json"
+          test -f "$app/ram-package-ios"
+          file "$app/ram-package-ios" | grep -q 'Mach-O 64-bit'
+          (cd "$PKG" && "$RAM" package --target aarch64-apple-ios --dry-run)
+          test -f "$PKG/target/aarch64-apple-ios/ram-package-ios-0.1.0-ios-arm64.app/Info.plist"

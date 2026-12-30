@@ -681,6 +681,74 @@ pub fn discover_toolchain(spec: TargetSpec) -> Result<Toolchain, String> {
     }
 }
 
+/// Compiler/linker profile for an Android shared library packaged as a
+/// NativeActivity app. Normal `ram build` targets still produce standalone
+/// executables; packaging adds PIC/shared flags and the NativeActivity hooks.
+pub fn package_toolchain(spec: TargetSpec) -> Result<Toolchain, String> {
+    let mut tc = discover_toolchain(spec)?;
+    if spec.family == TargetFamily::Android {
+        let add = |flags: &mut Vec<String>, flag: &str| {
+            if !flags.iter().any(|f| f == flag) {
+                flags.push(flag.to_string());
+            }
+        };
+        add(&mut tc.compile_flags, "-fPIC");
+        if !tc
+            .compile_flags
+            .iter()
+            .any(|f| f.contains("RAM_GUI_ANDROID_NATIVE"))
+        {
+            tc.compile_flags
+                .push("-DRAM_GUI_ANDROID_NATIVE=1".to_string());
+        }
+        add(&mut tc.link_args, "-shared");
+        add(&mut tc.link_args, "-landroid");
+        add(&mut tc.link_args, "-llog");
+    }
+    Ok(tc)
+}
+
+/// Compile generated C plus packaging glue into a shared library.
+pub fn compile_shared_library(
+    c_code: &str,
+    c_path: &Path,
+    out_path: &Path,
+    opt: &str,
+    links: &LinkOptions,
+    target: TargetSpec,
+) -> Result<(), String> {
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create `{}`: {}", parent.display(), e))?;
+        }
+    }
+    if let Some(parent) = c_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create `{}`: {}", parent.display(), e))?;
+        }
+    }
+    fs::write(c_path, c_code).map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
+    let toolchain = package_toolchain(target)
+        .map_err(|e| format!("{}; generated C kept at `{}`", e, c_path.display()))?;
+    let mut cmd = toolchain.command(opt, c_path, out_path, links);
+    let rendered = format!("{:?}", cmd);
+    let status = cmd
+        .status()
+        .map_err(|e| format!("failed to run `{}`: {}", toolchain.compiler, e))?;
+    if !status.success() {
+        return Err(format!(
+            "C compiler/linker for packaged target `{}` failed ({}); command: {}; generated C kept at `{}` (check toolchain/SDK discovery, `[build] link_libs`, `link_search` and `link_objects` for FFI libraries)",
+            target.triple,
+            toolchain.description,
+            rendered,
+            c_path.display()
+        ));
+    }
+    Ok(())
+}
+
 pub fn target_status_line(spec: TargetSpec) -> String {
     let host = if spec.is_host() { " (host)" } else { "" };
     format!(

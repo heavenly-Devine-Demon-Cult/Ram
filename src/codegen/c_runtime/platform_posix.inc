@@ -1722,18 +1722,124 @@ static bool ram_plat_gui_clipboard_set(RamGuiWindow* w, const char* text) {
 
 #elif defined(__ANDROID__) && defined(RAM_GUI_ANDROID_NATIVE)
 #include <android/native_window.h>
+#include <android/input.h>
+#include <android/keycodes.h>
 
-/* A future Android packaging layer will attach the NativeActivity window here
- * and forward lifecycle/touch events with ram_gui_inject_event. Until then a
- * standalone Android process has no activity surface, so window creation
- * reports a clear error unless RAM_GUI_HEADLESS=1 is used. */
+/* The NativeActivity packaging glue attaches the current window and input
+ * queue here. A standalone Android process has no activity surface, so window
+ * creation reports a clear error unless RAM_GUI_HEADLESS=1 is used. */
 static void* ram_gui_android_window = 0;
+static AInputQueue* ram_gui_android_input_queue = 0;
+static volatile int ram_gui_android_pending_close = 0;
+static volatile int ram_gui_android_pending_resume = 0;
+static volatile int ram_gui_android_pending_pause = 0;
+static volatile int ram_gui_android_pending_focus = 0;
+static volatile int ram_gui_android_pending_redraw = 0;
 
-/* Public hooks for future Android packaging/NativeActivity glue. */
+/* Public hooks used by the generated Android NativeActivity glue. Lifecycle
+ * callbacks run on the activity thread, so they only set flags which the RAM
+ * UI thread drains in ram_plat_gui_pump before touching a window queue. */
 void ram_gui_android_attach_window(void* window) { ram_gui_android_window = window; }
 void ram_gui_android_detach_window(void) { ram_gui_android_window = 0; }
+void ram_gui_android_attach_input_queue(void* queue) { ram_gui_android_input_queue = (AInputQueue*)queue; }
+void ram_gui_android_detach_input_queue(void* queue) {
+    if (!queue || ram_gui_android_input_queue == (AInputQueue*)queue) ram_gui_android_input_queue = 0;
+}
+void ram_gui_android_request_close(void) { ram_gui_android_pending_close = 1; }
+void ram_gui_android_request_resume(void) { ram_gui_android_pending_resume = 1; }
+void ram_gui_android_request_pause(void) { ram_gui_android_pending_pause = 1; }
+void ram_gui_android_request_focus(int has_focus) { ram_gui_android_pending_focus = has_focus ? 1 : -1; }
+void ram_gui_android_request_redraw(void) { ram_gui_android_pending_redraw = 1; }
 void ram_gui_android_push_event(int64_t id, int64_t kind, int64_t a, int64_t b, int64_t c, int64_t d) {
     ram_gui_inject_event(id, kind, a, b, c, d);
+}
+
+static int64_t ram_android_ram_key(int32_t code) {
+    switch (code) {
+        case AKEYCODE_ESCAPE: return 1;
+        case AKEYCODE_ENTER:
+        case AKEYCODE_DPAD_CENTER: return 2;
+        case AKEYCODE_DEL: return 3;
+        case AKEYCODE_TAB: return 4;
+        case AKEYCODE_FORWARD_DEL: return 5;
+        case AKEYCODE_INSERT: return 6;
+        case AKEYCODE_DPAD_LEFT: return 7;
+        case AKEYCODE_DPAD_RIGHT: return 8;
+        case AKEYCODE_DPAD_UP: return 9;
+        case AKEYCODE_DPAD_DOWN: return 10;
+        case AKEYCODE_MOVE_HOME: return 11;
+        case AKEYCODE_MOVE_END: return 12;
+        case AKEYCODE_PAGE_UP: return 13;
+        case AKEYCODE_PAGE_DOWN: return 14;
+        default:
+            if (code >= AKEYCODE_F1 && code <= AKEYCODE_F12) return 20 + (int64_t)(code - AKEYCODE_F1);
+            return 0;
+    }
+}
+
+static int64_t ram_android_ram_mods(int32_t meta) {
+    int64_t mods = 0;
+    if (meta & AMETA_SHIFT_ON) mods |= 1;
+    if (meta & AMETA_CTRL_ON) mods |= 2;
+    if (meta & AMETA_ALT_ON) mods |= 4;
+    return mods;
+}
+
+static void ram_android_text_key(RamGuiWindow* w, int32_t code, int32_t meta) {
+    int ch = 0;
+    if (code == AKEYCODE_SPACE) ch = ' ';
+    else if (code >= AKEYCODE_A && code <= AKEYCODE_Z) {
+        ch = 'a' + (code - AKEYCODE_A);
+        if (meta & AMETA_SHIFT_ON) ch = ch - 'a' + 'A';
+    } else if (code >= AKEYCODE_0 && code <= AKEYCODE_9) {
+        ch = '0' + (code - AKEYCODE_0);
+    }
+    if (ch > 0) ram_gui_push_event(w, 10, (int64_t)ch, 0, 0, 0);
+}
+
+static void ram_android_handle_input(RamGuiWindow* w, AInputEvent* ev) {
+    int32_t type = AInputEvent_getType(ev);
+    if (type == AINPUT_EVENT_TYPE_KEY) {
+        int32_t action = AKeyEvent_getAction(ev);
+        int32_t code = AKeyEvent_getKeyCode(ev);
+        int32_t meta = AKeyEvent_getMetaState(ev);
+        int64_t mods = ram_android_ram_mods(meta);
+        if (action == AKEY_EVENT_ACTION_DOWN) {
+            if (code == AKEYCODE_BACK) {
+                ram_gui_push_event(w, 1, 0, 0, 0, 0);
+            } else {
+                int64_t key = ram_android_ram_key(code);
+                if (key > 0) ram_gui_push_event(w, 8, key, mods, 0, 0);
+                ram_android_text_key(w, code, meta);
+            }
+        } else if (action == AKEY_EVENT_ACTION_UP) {
+            int64_t key = ram_android_ram_key(code);
+            if (key > 0) ram_gui_push_event(w, 9, key, mods, 0, 0);
+        }
+    } else if (type == AINPUT_EVENT_TYPE_MOTION) {
+        int32_t action = AMotionEvent_getAction(ev) & AMOTION_EVENT_ACTION_MASK;
+        int64_t x = (int64_t)(AMotionEvent_getX(ev, 0) + 0.5f);
+        int64_t y = (int64_t)(AMotionEvent_getY(ev, 0) + 0.5f);
+        if (action == AMOTION_EVENT_ACTION_DOWN) {
+            ram_gui_push_event(w, 4, x, y, 1, 1);
+        } else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
+            ram_gui_push_event(w, 5, x, y, 1, 1);
+        } else if (action == AMOTION_EVENT_ACTION_MOVE) {
+            ram_gui_push_event(w, 6, x, y, 1, 0);
+        }
+    }
+}
+
+static void ram_android_pump_input(RamGuiWindow* w) {
+    AInputQueue* q = ram_gui_android_input_queue;
+    if (!q || !w) return;
+    for (int guard = 0; guard < 64; guard++) {
+        AInputEvent* ev = 0;
+        if (AInputQueue_getEvent(q, &ev) < 0 || !ev) break;
+        if (AInputQueue_preDispatchEvent(q, ev)) continue;
+        ram_android_handle_input(w, ev);
+        AInputQueue_finishEvent(q, ev, 1);
+    }
 }
 
 typedef struct {
@@ -1803,7 +1909,29 @@ static void ram_plat_gui_present(RamGuiWindow* w) {
 }
 
 static void ram_plat_gui_pump(RamGuiWindow* w, int64_t wait_ms) {
-    (void)w;
+    if (!w) return;
+    if (ram_gui_android_pending_close) {
+        ram_gui_android_pending_close = 0;
+        ram_gui_push_event(w, 1, 0, 0, 0, 0);
+    }
+    if (ram_gui_android_pending_resume) {
+        ram_gui_android_pending_resume = 0;
+        ram_gui_push_event(w, 14, 0, 0, 0, 0);
+    }
+    if (ram_gui_android_pending_pause) {
+        ram_gui_android_pending_pause = 0;
+        ram_gui_push_event(w, 13, 0, 0, 0, 0);
+    }
+    int focus = ram_gui_android_pending_focus;
+    if (focus != 0) {
+        ram_gui_android_pending_focus = 0;
+        ram_gui_push_event(w, focus > 0 ? 11 : 12, 0, 0, 0, 0);
+    }
+    if (ram_gui_android_pending_redraw) {
+        ram_gui_android_pending_redraw = 0;
+        ram_gui_push_event(w, 3, 0, 0, 0, 0);
+    }
+    ram_android_pump_input(w);
     if (wait_ms > 0) ram_sleep_ms(wait_ms > 50 ? 50 : wait_ms);
 }
 
