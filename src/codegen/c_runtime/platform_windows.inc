@@ -702,6 +702,7 @@ typedef struct {
     HWND hwnd;
     uint32_t* bgrx;
     int64_t bgrx_pixels;
+    uint32_t high_surrogate;
 } RamWinGui;
 
 static int64_t ram_gui_win_key(WPARAM vk) {
@@ -775,7 +776,7 @@ static LRESULT CALLBACK ram_gui_win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
             if (wp != SIZE_MINIMIZED) {
                 int64_t nw = (int64_t)LOWORD(lp);
                 int64_t nh = (int64_t)HIWORD(lp);
-                if (nw > 0 && nh > 0) {
+                if (nw > 0 && nh > 0 && (nw != w->width || nh != w->height)) {
                     ram_gui_resize_buffers(w, nw, nh);
                     ram_gui_push_event(w, 2, nw, nh, 0, 0);
                 }
@@ -796,9 +797,27 @@ static LRESULT CALLBACK ram_gui_win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         case WM_SYSKEYUP:
             ram_gui_push_event(w, 9, ram_gui_win_key(wp), ram_gui_win_mods(), 0, 0);
             return 0;
-        case WM_CHAR:
-            if (wp >= 32 && wp != 127 && wp < 0x110000) ram_gui_push_event(w, 10, (int64_t)wp, ram_gui_win_mods(), 0, 0);
+        case WM_CHAR: {
+            RamWinGui* g = (RamWinGui*)w->native;
+            uint32_t cu = (uint32_t)wp;
+            if (cu >= 0xD800 && cu <= 0xDBFF) {
+                if (g) g->high_surrogate = cu;
+                return 0;
+            }
+            if (cu >= 0xDC00 && cu <= 0xDFFF) {
+                if (g && g->high_surrogate) {
+                    uint32_t cp = 0x10000u + ((g->high_surrogate - 0xD800u) << 10) + (cu - 0xDC00u);
+                    g->high_surrogate = 0;
+                    ram_gui_push_event(w, 10, (int64_t)cp, ram_gui_win_mods(), 0, 0);
+                }
+                return 0;
+            }
+            if (g) g->high_surrogate = 0;
+            if (cu >= 32 && cu != 127 && cu <= 0x10FFFF) {
+                ram_gui_push_event(w, 10, (int64_t)cu, ram_gui_win_mods(), 0, 0);
+            }
             return 0;
+        }
         case WM_LBUTTONDOWN:
             SetCapture(hwnd);
             ram_gui_push_event(w, 4, (int)(int16_t)LOWORD(lp), (int)(int16_t)HIWORD(lp), 1, 0);
@@ -839,10 +858,13 @@ static LRESULT CALLBACK ram_gui_win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
             w->focused = true;
             ram_gui_push_event(w, 11, 0, 0, 0, 0);
             return 0;
-        case WM_KILLFOCUS:
+        case WM_KILLFOCUS: {
+            RamWinGui* g = (RamWinGui*)w->native;
+            if (g) g->high_surrogate = 0;
             w->focused = false;
             ram_gui_push_event(w, 12, 0, 0, 0, 0);
             return 0;
+        }
         default:
             return DefWindowProcW(hwnd, msg, wp, lp);
     }

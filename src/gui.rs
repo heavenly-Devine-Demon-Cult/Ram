@@ -176,8 +176,15 @@ pub fn request_redraw(id: i64) -> bool {
     }
 }
 
+fn valid_scalar(code: i64) -> bool {
+    (0..=0x10_ffff).contains(&code) && !(0xd800..=0xdfff).contains(&code)
+}
+
 pub fn inject_event(id: i64, kind: i64, a: i64, b: i64, c: i64, d: i64) -> bool {
     if !(1..=14).contains(&kind) {
+        return false;
+    }
+    if kind == 10 && !valid_scalar(a) {
         return false;
     }
     let mut st = lock_state();

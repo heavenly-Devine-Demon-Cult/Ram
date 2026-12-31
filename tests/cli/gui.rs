@@ -453,3 +453,358 @@ fn gui_emit_c_contains_backends_for_all_targets() {
         assert!(c.contains("RamGuiIosView"));
     }
 }
+
+const EVENT_EDGES_SRC: &str = r#"agama "std:gui" as gui
+
+let w = match gui.window_new("edge", 64, 32) {
+    Result.Ok(x) => x,
+    Result.Err(e) => { println("create_err=", e); gui.Window { id: 0 } }
+}
+println("invalid_kind=", gui.window_inject_event(w, 0, 0, 0, 0, 0), ",", gui.window_inject_event(w, 15, 0, 0, 0, 0))
+println("invalid_text=", gui.window_inject_event(w, 10, 0 - 1, 0, 0, 0), ",", gui.window_inject_event(w, 10, 55296, 0, 0, 0), ",", gui.window_inject_event(w, 10, 57343, 0, 0, 0), ",", gui.window_inject_event(w, 10, 1114112, 0, 0, 0))
+gui.window_inject_event(w, 5, 1, 2, 3, 4)
+match gui.window_poll(w, 0) {
+    gui.Event.PointerUp(x, y, b, d) => println("pointer_up=", x, ",", y, ",", b, ",", d),
+    _ => println("unexpected")
+}
+gui.window_inject_event(w, 6, 7, 8, 5, 0)
+match gui.window_poll(w, 0) {
+    gui.Event.PointerMove(x, y, b) => println("pointer_move=", x, ",", y, ",", b),
+    _ => println("unexpected")
+}
+gui.window_inject_event(w, 9, 2, 3, 0, 0)
+match gui.window_poll(w, 0) {
+    gui.Event.KeyUp(code, mods) => println("key_up=", code, ",", mods),
+    _ => println("unexpected")
+}
+gui.window_inject_event(w, 11, 0, 0, 0, 0)
+match gui.window_poll(w, 0) {
+    gui.Event.FocusIn => println("focus_in"),
+    _ => println("unexpected")
+}
+gui.window_inject_event(w, 12, 0, 0, 0, 0)
+match gui.window_poll(w, 0) {
+    gui.Event.FocusOut => println("focus_out"),
+    _ => println("unexpected")
+}
+gui.window_inject_event(w, 13, 0, 0, 0, 0)
+match gui.window_poll(w, 0) {
+    gui.Event.Pause => println("pause"),
+    _ => println("unexpected")
+}
+gui.window_inject_event(w, 14, 0, 0, 0, 0)
+match gui.window_poll(w, 0) {
+    gui.Event.Resume => println("resume"),
+    _ => println("unexpected")
+}
+gui.window_inject_event(w, 10, 2344, 0, 0, 0)
+match gui.window_poll(w, 0) {
+    gui.Event.Text(s) => println("deva=", codepoint(s, 0), ",", len(s)),
+    _ => println("unexpected")
+}
+gui.window_inject_event(w, 10, 128512, 0, 0, 0)
+match gui.window_poll(w, 0) {
+    gui.Event.Text(s) => println("emoji=", codepoint(s, 0), ",", len(s)),
+    _ => println("unexpected")
+}
+let clip = "नमस्ते 😀"
+println("clip=", gui.window_clipboard_set(w, clip), ",", gui.window_clipboard_get(w) == clip, ",", len(gui.window_clipboard_get(w)))
+gui.window_destroy(w)
+"#;
+
+const EVENT_EDGES_OUT: &str = concat!(
+    "invalid_kind=false,false\n",
+    "invalid_text=false,false,false,false\n",
+    "pointer_up=1,2,3,4\n",
+    "pointer_move=7,8,5\n",
+    "key_up=2,3\n",
+    "focus_in\n",
+    "focus_out\n",
+    "pause\n",
+    "resume\n",
+    "deva=2344,1\n",
+    "emoji=128512,1\n",
+    "clip=true,true,8\n",
+);
+
+#[test]
+fn gui_event_edges_unicode_and_invalid_payloads_match_native() {
+    let dir = workdir("gui_event_edges_src");
+    let file = dir.join("main.ram");
+    fs::write(&file, EVENT_EDGES_SRC).unwrap();
+    let (ok, out, err) = run_with_headless(&file);
+    assert!(ok, "interpreter event edges failed: {err}");
+    assert_eq!(out, EVENT_EDGES_OUT);
+    if let Some((ok, native, err)) = build_and_run_headless("event_edges", &file) {
+        assert!(ok, "native event edges failed: {err}");
+        assert_eq!(native, EVENT_EDGES_OUT);
+    }
+}
+
+const LIFECYCLE_STRESS_SRC: &str = r#"agama "std:gui" as gui
+
+let mut passed = 0
+let mut i = 0
+while i < 40 {
+    let width = 4 + i % 7
+    let height = 3 + i % 5
+    let w = match gui.window_new("stress", width, height) {
+        Result.Ok(x) => x,
+        Result.Err(e) => { println("create_err=", e); gui.Window { id: 0 } }
+    }
+    let c = match gui.canvas_new(width, height) {
+        Result.Ok(x) => x,
+        Result.Err(e) => { println("canvas_err=", e); gui.Canvas { width: 1, height: 1, pixels: [0] } }
+    }
+    gui.canvas_clear(c, gui.rgb(i % 255, 10, 20))
+    match gui.window_present(w, c) {
+        Result.Ok(ok) => {
+            if ok { passed += 1; }
+        },
+        Result.Err(e) => { println("present_err=", e); }
+    }
+    let nw = width + 1
+    let nh = height + 1
+    match gui.window_resize(w, nw, nh) {
+        Result.Ok(ok) => {
+            if ok { passed += 10; }
+        },
+        Result.Err(e) => { println("resize_err=", e); }
+    }
+    match gui.window_poll(w, 0) {
+        gui.Event.Resize(rw, rh) => {
+            if rw == nw && rh == nh { passed += 100; }
+        },
+        _ => { println("resize_event_missing"); }
+    }
+    let mut j = 0
+    while j < 64 {
+        gui.window_inject_event(w, 4, j, 0, 1, 1)
+        j += 1
+    }
+    let mut sum = 0
+    let mut k = 0
+    while k < 40 {
+        match gui.window_poll(w, 0) {
+            gui.Event.PointerDown(x, _, _, _) => { sum += x; },
+            _ => { println("queue_missing_first"); }
+        }
+        k += 1
+    }
+    j = 0
+    while j < 64 {
+        gui.window_inject_event(w, 4, j + 100, 0, 1, 1)
+        j += 1
+    }
+    k = 0
+    while k < 88 {
+        match gui.window_poll(w, 0) {
+            gui.Event.PointerDown(x, _, _, _) => { sum += x; },
+            _ => { println("queue_missing_second"); }
+        }
+        k += 1
+    }
+    if sum == 10432 { passed += 1000; }
+    if gui.window_clipboard_set(w, "clip") && gui.window_clipboard_get(w) == "clip" { passed += 10000; }
+    let wid = w.id
+    gui.window_destroy(w)
+    let (dw, dh) = gui.window_size(w)
+    if dw == 0 && dh == 0 { passed += 100000; }
+    if !(gui.window_scale(gui.Window { id: wid }) > 0.0) { passed += 1000000; }
+    i += 1
+}
+println("passed=", passed)
+println("platform=", gui.platform())
+"#;
+
+const LIFECYCLE_STRESS_OUT: &str = "passed=44444440\nplatform=headless\n";
+
+#[test]
+fn gui_headless_lifecycle_stress_resize_and_queue_reuse_match_native() {
+    let dir = workdir("gui_lifecycle_stress_src");
+    let file = dir.join("main.ram");
+    fs::write(&file, LIFECYCLE_STRESS_SRC).unwrap();
+    let (ok, out, err) = run_with_headless(&file);
+    assert!(ok, "interpreter lifecycle stress failed: {err}");
+    assert_eq!(out, LIFECYCLE_STRESS_OUT);
+    if let Some((ok, native, err)) = build_and_run_headless("lifecycle_stress", &file) {
+        assert!(ok, "native lifecycle stress failed: {err}");
+        assert_eq!(native, LIFECYCLE_STRESS_OUT);
+    }
+}
+
+const RENDER_EDGES_SRC: &str = r#"agama "std:gui" as gui
+
+let c = match gui.canvas_new(33, 17) {
+    Result.Ok(x) => x,
+    Result.Err(e) => { println("canvas_err=", e); gui.Canvas { width: 1, height: 1, pixels: [0] } }
+}
+gui.canvas_clear(c, gui.rgba(10, 20, 30, 200))
+gui.canvas_fill_rect(c, 0 - 5, 0 - 3, 12, 8, gui.rgb(200, 50, 25))
+gui.canvas_fill_rect(c, 28, 12, 20, 20, gui.rgba(50, 200, 250, 128))
+gui.canvas_rect(c, 0 - 2, 0 - 2, 10, 8, gui.rgb(255, 255, 255))
+gui.canvas_frame(c, 4, 3, 12, 9, 2, gui.rgba(240, 180, 40, 128))
+gui.canvas_line(c, 0 - 4, 3, 36, 3, gui.rgb(0, 255, 0))
+gui.canvas_line(c, 5, 0 - 3, 5, 25, gui.rgb(0, 128, 255))
+gui.canvas_circle(c, 20, 9, 0, gui.rgb(255, 0, 255))
+gui.canvas_circle(c, 20, 9, 4, gui.rgba(255, 0, 255, 128))
+gui.canvas_fill_circle(c, 25, 8, 3, gui.rgb(255, 255, 0))
+gui.canvas_fill_circle(c, 25, 8, 0 - 4, gui.rgb(0, 0, 0))
+gui.canvas_fill_rect(c, 0, 0, 0, 5, gui.rgb(255, 0, 0))
+let src = match gui.canvas_new(4, 4) {
+    Result.Ok(x) => x,
+    Result.Err(e) => gui.Canvas { width: 1, height: 1, pixels: [0] }
+}
+gui.canvas_clear(src, gui.rgba(40, 80, 120, 160))
+gui.canvas_fill_rect(src, 1, 1, 2, 2, gui.rgb(0, 200, 0))
+gui.canvas_blit(c, 27, 3, src)
+gui.canvas_blit(c, 0 - 2, 10, src)
+gui.canvas_text(c, 0 - 2, 12, "AB", gui.rgb(255, 255, 255), 1)
+gui.canvas_text(c, 30, 0 - 2, "Z", gui.rgb(0, 255, 255), 16)
+let dark = gui.theme_dark()
+gui.panel(c, dark, gui.rect(0 - 3, 11, 10, 10))
+gui.button(c, dark, gui.rect(26, 10, 5, 4), "Ok", 1, true, false, false)
+gui.button(c, dark, gui.rect(26, 14, 5, 2), "Ok", 2, false, true, false)
+println("checksum=", gui.canvas_checksum(c))
+println("samples=", gui.canvas_get(c, 0, 0), ",", gui.canvas_get(c, 32, 16), ",", gui.canvas_get(c, 16, 8), ",", gui.canvas_get(c, 0, 33))
+println("fit=", gui.text_fit("abcdef", 20, 1), "|", gui.text_fit("abc", 10, 1), "|", gui.text_fit("abc", 11, 1))
+println("scale=", gui.text_width("A", 0), ",", gui.text_height(0), "|", gui.text_width("A", 20), ",", gui.text_height(20))
+println("alpha=", gui.rgba(0 - 5, 300, 128, 0), ",", gui.rgba(10, 20, 30, 0), ",", gui.color_a(gui.rgba(1, 2, 3, 999)))
+"#;
+
+const RENDER_EDGES_OUT: &str = concat!(
+    "checksum=3758794153\n",
+    "samples=3358726655,544840420,2483657956,0\n",
+    "fit=abc|a|a\n",
+    "scale=6,9|96,144\n",
+    "alpha=16744448,169090560,255\n",
+);
+
+#[test]
+fn gui_renderer_clipping_scale_alpha_edges_match_native() {
+    let dir = workdir("gui_render_edges_src");
+    let file = dir.join("main.ram");
+    fs::write(&file, RENDER_EDGES_SRC).unwrap();
+    let (ok, out, err) = run_with_headless(&file);
+    assert!(ok, "interpreter render edges failed: {err}");
+    assert_eq!(out, RENDER_EDGES_OUT);
+    if let Some((ok, native, err)) = build_and_run_headless("render_edges", &file) {
+        assert!(ok, "native render edges failed: {err}");
+        assert_eq!(native, RENDER_EDGES_OUT);
+    }
+}
+
+const X11_LIFECYCLE_SRC: &str = r#"agama "std:gui" as gui
+
+let mut passed = 0
+let mut i = 0
+while i < 12 {
+    let width = 48 + i
+    let height = 32 + i % 4
+    let w = match gui.window_new("ram-x11", width, height) {
+        Result.Ok(x) => x,
+        Result.Err(e) => { println("create_err=", e); gui.Window { id: 0 } }
+    }
+    let c = match gui.canvas_new(width, height) {
+        Result.Ok(x) => x,
+        Result.Err(e) => gui.Canvas { width: 1, height: 1, pixels: [0] }
+    }
+    gui.canvas_clear(c, gui.rgb(12, 24, 48))
+    gui.canvas_fill_rect(c, 4, 4, 8, 8, gui.rgb(240, 180, 40))
+    match gui.window_present(w, c) {
+        Result.Ok(ok) => {
+            if ok { passed += 1; }
+        },
+        Result.Err(e) => { println("present_err=", e); }
+    }
+    let nw = width + 4
+    let nh = height + 2
+    match gui.window_resize(w, nw, nh) {
+        Result.Ok(ok) => {
+            if ok { passed += 10; }
+        },
+        Result.Err(e) => { println("resize_err=", e); }
+    }
+    let mut saw = false
+    let mut tries = 0
+    while tries < 50 && !saw {
+        match gui.window_poll(w, 10) {
+            gui.Event.Resize(rw, rh) => {
+                if rw == nw && rh == nh { saw = true; }
+            },
+            gui.Event.Close => { tries = 50; },
+            _ => {}
+        }
+        tries += 1
+    }
+    if saw { passed += 100; }
+    let c2 = match gui.canvas_new(nw, nh) {
+        Result.Ok(x) => x,
+        Result.Err(e) => gui.Canvas { width: 1, height: 1, pixels: [0] }
+    }
+    gui.canvas_clear(c2, gui.rgb(20, 40, 80))
+    match gui.window_present(w, c2) {
+        Result.Ok(ok) => {
+            if ok { passed += 1000; }
+        },
+        Result.Err(e) => { println("present2_err=", e); }
+    }
+    if gui.window_clipboard_set(w, "clip") && gui.window_clipboard_get(w) == "clip" { passed += 10000; }
+    gui.window_destroy(w)
+    let (dw, dh) = gui.window_size(w)
+    if dw == 0 && dh == 0 { passed += 100000; }
+    i += 1
+}
+println("platform=", gui.platform())
+println("passed=", passed)
+"#;
+
+#[test]
+fn gui_x11_lifecycle_stress_under_display() {
+    let dir = workdir("gui_x11_lifecycle_src");
+    let file = dir.join("main.ram");
+    fs::write(&file, X11_LIFECYCLE_SRC).unwrap();
+    let (ok, out, err) = run_with_headless(&file);
+    assert!(ok, "interpreter X11 lifecycle source failed: {err}");
+    assert_eq!(out, "platform=headless\npassed=1333332\n");
+
+    if find_cc().is_none() {
+        eprintln!("note: skipping native X11 lifecycle test (no C compiler found)");
+        return;
+    }
+    if std::env::var_os("DISPLAY").is_none() {
+        eprintln!("note: skipping native X11 lifecycle test (DISPLAY not set)");
+        return;
+    }
+    let exe = dir.join("prog");
+    let build = Command::new(ram())
+        .arg("build")
+        .arg(&file)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "ram build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let mut actual = exe.clone();
+    if !actual.exists() {
+        let with_ext = exe.with_extension("exe");
+        if with_ext.exists() {
+            actual = with_ext;
+        }
+    }
+    let out = Command::new(&actual)
+        .env_remove("RAM_GUI_HEADLESS")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "native X11 lifecycle failed: {stderr}"
+    );
+    assert_eq!(stdout, "platform=x11\npassed=1333332\n");
+}

@@ -75,6 +75,9 @@ jobs:
           RAM_GUI_HEADLESS=1 /tmp/gui_widgets | tee /tmp/gui_widgets.out
           grep -q 'checksum=1505157091' /tmp/gui_widgets.out
 
+      - name: Native X11 lifecycle stress (Xvfb)
+        run: xvfb-run -a cargo test --quiet --test cli gui::gui_x11_lifecycle_stress_under_display -- --test-threads=1
+
       - name: Windows cross-target build smoke
         run: |
           set -euo pipefail

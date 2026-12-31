@@ -16,6 +16,8 @@ static int ram_android_activity_started = 0;
 static void* ram_android_activity_main(void* arg) {
     (void)arg;
     main(0, 0);
+    ANativeActivity* activity = __atomic_load_n(&ram_android_activity, __ATOMIC_ACQUIRE);
+    if (activity) ANativeActivity_finish(activity);
     return 0;
 }
 
@@ -55,7 +57,7 @@ static void ram_android_cb_destroy(ANativeActivity* activity) {
     ram_gui_android_detach_window();
     ram_gui_android_detach_input_queue(0);
     ram_android_activity_window = 0;
-    ram_android_activity = 0;
+    __atomic_store_n(&ram_android_activity, (ANativeActivity*)0, __ATOMIC_RELEASE);
 }
 
 static void ram_android_cb_focus(ANativeActivity* activity, int has_focus) {
@@ -64,7 +66,7 @@ static void ram_android_cb_focus(ANativeActivity* activity, int has_focus) {
 }
 
 static void ram_android_cb_window_created(ANativeActivity* activity, ANativeWindow* window) {
-    ram_android_activity = activity;
+    __atomic_store_n(&ram_android_activity, activity, __ATOMIC_RELEASE);
     ram_android_activity_window = window;
     ram_gui_android_attach_window(window);
     ram_android_activity_start();
@@ -75,6 +77,7 @@ static void ram_android_cb_window_resized(ANativeActivity* activity, ANativeWind
     if (window) {
         ram_android_activity_window = window;
         ram_gui_android_attach_window(window);
+        ram_gui_android_request_resize(ANativeWindow_getWidth(window), ANativeWindow_getHeight(window));
     }
 }
 
@@ -87,7 +90,9 @@ static void ram_android_cb_window_redraw(ANativeActivity* activity, ANativeWindo
 static void ram_android_cb_window_destroyed(ANativeActivity* activity, ANativeWindow* window) {
     (void)activity;
     (void)window;
-    ram_gui_android_request_close();
+    /* Losing the surface happens on pause/config changes too; keep the RAM
+     * loop alive and let the next window-created callback attach a fresh
+     * surface. Activity destruction is the only path that requests Close. */
     ram_gui_android_detach_window();
     ram_android_activity_window = 0;
 }
@@ -105,7 +110,7 @@ static void ram_android_cb_input_destroyed(ANativeActivity* activity, AInputQueu
 void ANativeActivity_onCreate(ANativeActivity* activity, void* saved_state, size_t saved_state_size) {
     (void)saved_state;
     (void)saved_state_size;
-    ram_android_activity = activity;
+    __atomic_store_n(&ram_android_activity, activity, __ATOMIC_RELEASE);
     activity->callbacks->onStart = ram_android_cb_start;
     activity->callbacks->onResume = ram_android_cb_resume;
     activity->callbacks->onPause = ram_android_cb_pause;

@@ -69,6 +69,10 @@ static RamGuiWindow* ram_gui_find(int64_t id) {
     return 0;
 }
 
+static bool ram_gui_valid_scalar(int64_t code) {
+    return code >= 0 && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF);
+}
+
 static void ram_gui_push_event(RamGuiWindow* w, int64_t kind, int64_t a, int64_t b, int64_t c, int64_t d) {
     if (!w) return;
     if (w->qhead > 0 && w->qlen + 1 > w->qcap - w->qhead) {
@@ -91,6 +95,62 @@ static void ram_gui_push_event(RamGuiWindow* w, int64_t kind, int64_t a, int64_t
     ev->c = c;
     ev->d = d;
     w->qlen++;
+}
+
+/* Decode UTF-8 text input into individual Unicode scalar Text events. Malformed
+ * byte sequences are skipped one byte at a time instead of becoming events. */
+static void ram_gui_push_text_utf8(RamGuiWindow* w, const char* bytes, int len, int64_t mods) {
+    if (!w || !bytes || len <= 0) return;
+    const unsigned char* p = (const unsigned char*)bytes;
+    int i = 0;
+    while (i < len) {
+        unsigned char c = p[i];
+        uint32_t cp = 0;
+        int n = 0;
+        if (c < 0x80) {
+            cp = c;
+            n = 1;
+        } else if ((c & 0xE0) == 0xC0) {
+            cp = c & 0x1F;
+            n = 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            cp = c & 0x0F;
+            n = 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            cp = c & 0x07;
+            n = 4;
+        } else {
+            i++;
+            continue;
+        }
+        if (n > 1) {
+            if (i + n > len) {
+                i++;
+                continue;
+            }
+            bool ok = true;
+            for (int j = 1; j < n; j++) {
+                if ((p[i + j] & 0xC0) != 0x80) {
+                    ok = false;
+                    break;
+                }
+                cp = (cp << 6) | (uint32_t)(p[i + j] & 0x3F);
+            }
+            if (!ok) {
+                i++;
+                continue;
+            }
+            if ((n == 2 && cp < 0x80) || (n == 3 && cp < 0x800) ||
+                (n == 4 && cp < 0x10000) || !ram_gui_valid_scalar((int64_t)cp)) {
+                i++;
+                continue;
+            }
+        }
+        i += n;
+        if (cp >= 32 && cp != 127) {
+            ram_gui_push_event(w, 10, (int64_t)cp, mods, 0, 0);
+        }
+    }
 }
 
 static bool ram_gui_pop_event(RamGuiWindow* w, int64_t out[5]) {
@@ -216,11 +276,11 @@ static const char* ram_gui_window_resize(int64_t id, int64_t width, int64_t heig
     w->pixel_count = (size_t)(width * height);
     w->width = width;
     w->height = height;
-    if (w->headless) {
-        ram_gui_push_event(w, 2, width, height, 0, 0);
-    } else {
-        ram_plat_gui_resize(w);
-    }
+    /* Explicit resize is reported synchronously on every backend, matching the
+     * interpreter/headless behavior. Native configure/size callbacks only emit
+     * Resize when the dimensions differ from the current window size. */
+    ram_gui_push_event(w, 2, width, height, 0, 0);
+    if (!w->headless) ram_plat_gui_resize(w);
     return 0;
 }
 
@@ -331,6 +391,7 @@ static bool ram_gui_clipboard_set(int64_t id, const char* text) {
 
 static bool ram_gui_inject_event(int64_t id, int64_t kind, int64_t a, int64_t b, int64_t c, int64_t d) {
     if (kind < 1 || kind > 14) return false;
+    if (kind == 10 && !ram_gui_valid_scalar(a)) return false;
     RamGuiWindow* w = ram_gui_find(id);
     if (!w) return false;
     ram_gui_push_event(w, kind, a, b, c, d);
