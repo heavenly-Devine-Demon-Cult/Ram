@@ -16,10 +16,31 @@ use crate::interp;
 use crate::loader;
 use crate::project::{self, Project};
 
+use std::time::Instant;
+
 pub struct TestOptions {
     pub filter: Option<String>,
     pub interp: bool,
     pub native: bool,
+    pub list: bool,
+    pub json: bool,
+    pub fail_fast: bool,
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 struct TestFile {
@@ -36,6 +57,7 @@ struct PendingTest {
     id: String,
     interp_result: Option<Result<(), String>>,
     native_result: Option<Result<(), String>>,
+    duration_ms: u128,
 }
 
 fn discover(project: &Project, opts: &TestOptions) -> Result<Vec<TestFile>, String> {
@@ -175,10 +197,20 @@ fn run_native_one(exe: &Path, name: &str) -> Result<(), String> {
 }
 
 pub fn run_tests(project: &Project, opts: &TestOptions) -> Result<bool, String> {
-    if !opts.interp && !opts.native {
+    if !opts.list && !opts.interp && !opts.native {
         return Err("test mode needs at least one of --interp or --native".to_string());
     }
     let files = discover(project, opts)?;
+    if opts.list {
+        for file in &files {
+            for t in &file.tests {
+                println!("{}::{}", file.display, t.name);
+            }
+        }
+        return Ok(true);
+    }
+
+    let suite_start = Instant::now();
     let total: usize = files.iter().map(|f| f.tests.len()).sum();
     let mut mode_names = Vec::new();
     if opts.interp {
@@ -187,20 +219,27 @@ pub fn run_tests(project: &Project, opts: &TestOptions) -> Result<bool, String> 
     if opts.native {
         mode_names.push("native");
     }
-    println!(
-        "running {} test{} across {} {} ({})",
-        total,
-        if total == 1 { "" } else { "s" },
-        files.len(),
-        if files.len() == 1 { "file" } else { "files" },
-        mode_names.join(" + ")
-    );
+    if !opts.json {
+        println!(
+            "running {} test{} across {} {} ({})",
+            total,
+            if total == 1 { "" } else { "s" },
+            files.len(),
+            if files.len() == 1 { "file" } else { "files" },
+            mode_names.join(" + ")
+        );
+    }
 
     let mut failures: Vec<(String, String)> = Vec::new();
+    let mut json_entries: Vec<String> = Vec::new();
     let mut passed = 0usize;
     let mut failed = 0usize;
+    let mut aborted = false;
 
     for file in &files {
+        if aborted {
+            break;
+        }
         let mut pending: Vec<PendingTest> = file
             .tests
             .iter()
@@ -208,6 +247,7 @@ pub fn run_tests(project: &Project, opts: &TestOptions) -> Result<bool, String> 
                 id: format!("{}::{}", file.display, t.name),
                 interp_result: None,
                 native_result: None,
+                duration_ms: 0,
             })
             .collect();
 
@@ -216,41 +256,96 @@ pub fn run_tests(project: &Project, opts: &TestOptions) -> Result<bool, String> 
             .iter()
             .any(|s| matches!(s, Stmt::Fn(f) if f.extern_abi.is_some()));
         if opts.interp && has_ffi && opts.native {
-            println!(
-                "note: {} declares extern \"C\" functions; interpreter skipped for this file",
-                file.display
-            );
+            if !opts.json {
+                println!(
+                    "note: {} declares extern \"C\" functions; interpreter skipped for this file",
+                    file.display
+                );
+            }
         } else if opts.interp {
             for (i, t) in file.tests.iter().enumerate() {
+                let start = Instant::now();
                 pending[i].interp_result = Some(interp::run_test(&file.prog, &t.name));
+                pending[i].duration_ms += start.elapsed().as_millis();
             }
         }
 
         if opts.native {
             let exe = compile_native_tests(project, file)?;
             for (i, t) in file.tests.iter().enumerate() {
+                let start = Instant::now();
                 pending[i].native_result = Some(run_native_one(&exe, &t.name));
+                pending[i].duration_ms += start.elapsed().as_millis();
             }
         }
 
         for t in pending {
             let mut ok = true;
-            if let Some(Err(e)) = &t.interp_result {
-                ok = false;
-                failures.push((format!("{} (interpreter)", t.id), e.clone()));
-            }
-            if let Some(Err(e)) = &t.native_result {
-                ok = false;
-                failures.push((format!("{} (native)", t.id), e.clone()));
-            }
+            let mut err_msgs: Vec<String> = Vec::new();
+            let interp_status = match &t.interp_result {
+                Some(Ok(())) => "ok",
+                Some(Err(e)) => {
+                    ok = false;
+                    failures.push((format!("{} (interpreter)", t.id), e.clone()));
+                    err_msgs.push(format!("interpreter: {}", e));
+                    "failed"
+                }
+                None => "skipped",
+            };
+            let native_status = match &t.native_result {
+                Some(Ok(())) => "ok",
+                Some(Err(e)) => {
+                    ok = false;
+                    failures.push((format!("{} (native)", t.id), e.clone()));
+                    err_msgs.push(format!("native: {}", e));
+                    "failed"
+                }
+                None => "skipped",
+            };
             if ok {
                 passed += 1;
-                println!("test {} ... ok", t.id);
+                if !opts.json {
+                    println!("test {} ... ok ({} ms)", t.id, t.duration_ms);
+                }
             } else {
                 failed += 1;
-                println!("test {} ... FAILED", t.id);
+                if !opts.json {
+                    println!("test {} ... FAILED ({} ms)", t.id, t.duration_ms);
+                }
+            }
+            if opts.json {
+                let err_json = if err_msgs.is_empty() {
+                    "null".to_string()
+                } else {
+                    format!("\"{}\"", json_escape(&err_msgs.join("\n")))
+                };
+                json_entries.push(format!(
+                    "{{\"id\":\"{}\",\"status\":\"{}\",\"interp\":\"{}\",\"native\":\"{}\",\"duration_ms\":{},\"error\":{}}}",
+                    json_escape(&t.id),
+                    if ok { "ok" } else { "failed" },
+                    interp_status,
+                    native_status,
+                    t.duration_ms,
+                    err_json
+                ));
+            }
+            if !ok && opts.fail_fast {
+                aborted = true;
+                break;
             }
         }
+    }
+
+    let elapsed_ms = suite_start.elapsed().as_millis();
+    if opts.json {
+        println!(
+            "{{\"passed\":{},\"failed\":{},\"duration_ms\":{},\"tests\":[{}]}}",
+            passed,
+            failed,
+            elapsed_ms,
+            json_entries.join(",")
+        );
+        return Ok(failed == 0);
     }
 
     if !failures.is_empty() {
@@ -261,12 +356,15 @@ pub fn run_tests(project: &Project, opts: &TestOptions) -> Result<bool, String> 
         }
     }
     if failed == 0 {
-        println!("\ntest result: ok. {} passed; 0 failed", passed);
+        println!(
+            "\ntest result: ok. {} passed; 0 failed; finished in {} ms",
+            passed, elapsed_ms
+        );
         Ok(true)
     } else {
         println!(
-            "\ntest result: FAILED. {} passed; {} failed",
-            passed, failed
+            "\ntest result: FAILED. {} passed; {} failed; finished in {} ms",
+            passed, failed, elapsed_ms
         );
         Ok(false)
     }

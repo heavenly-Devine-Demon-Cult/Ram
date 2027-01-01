@@ -30,6 +30,7 @@ mod stdlib_regex_datetime;
 mod stdlib_sorting;
 mod stdlib_system;
 mod targets;
+mod test_runner_v2;
 mod text_helpers;
 mod tooling;
 mod traits;

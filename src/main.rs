@@ -85,6 +85,8 @@ PROJECT COMMANDS (run inside a directory containing ram.toml):
     ram test                           Runs every test_* function in interpreter + native
     ram test --interp | --native       Select one execution mode
     ram test --filter <text>           Only run tests whose file::name contains text
+    ram test --list | --json           List tests or emit a JSON report
+    ram test --fail-fast               Stop after the first failing test
 
 BUILD OPTIONS:
     -o <out>          Output binary path (default: file without extension, or target/<package>)
@@ -398,6 +400,9 @@ fn run_cli() {
             let mut filter: Option<String> = None;
             let mut use_interp = false;
             let mut use_native = false;
+            let mut list = false;
+            let mut json = false;
+            let mut fail_fast = false;
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -416,8 +421,20 @@ fn run_cli() {
                         use_native = true;
                         i += 1;
                     }
+                    "--list" => {
+                        list = true;
+                        i += 1;
+                    }
+                    "--json" => {
+                        json = true;
+                        i += 1;
+                    }
+                    "--fail-fast" => {
+                        fail_fast = true;
+                        i += 1;
+                    }
                     other => die(&format!(
-                        "unknown test option `{}` (usage: ram test [--interp|--native] [--filter <text>])",
+                        "unknown test option `{}` (usage: ram test [--interp|--native] [--filter <text>] [--list] [--json] [--fail-fast])",
                         other
                     )),
                 }
@@ -431,6 +448,9 @@ fn run_cli() {
                 filter,
                 interp: use_interp,
                 native: use_native,
+                list,
+                json,
+                fail_fast,
             };
             match test_runner::run_tests(&proj, &opts) {
                 Ok(true) => {}
