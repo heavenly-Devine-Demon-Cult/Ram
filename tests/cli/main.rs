@@ -4,6 +4,7 @@ mod arrays_structs;
 mod async_runtime;
 mod basics;
 mod bench_and_stdlib_v3;
+mod clean_and_stdlib_v4;
 mod collections_text;
 mod common;
 mod concurrency;

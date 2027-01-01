@@ -14,6 +14,7 @@
 //!   ram lsp                        start the stdio language server
 //!   ram repl                       start an interactive REPL session
 //!   ram bench <file.ram>           benchmark interpreter vs native execution
+//!   ram clean [--cache]            remove target/ and .ram/cache build artifacts
 //!   ram version                    print version
 //!
 //! RAM is an independent project: Sanskrit-native, English-aliased,
@@ -73,6 +74,7 @@ USAGE:
     ram lsp                            Start the stdio Language Server Protocol server
     ram repl                           Start an interactive REPL session
     ram bench <file.ram> [options]     Benchmark interpreter vs native (--runs, --json)
+    ram clean [--cache]                Remove target/ and .ram/cache build artifacts
     ram version                        Print version
     ram help                           Show this help
 
@@ -777,6 +779,58 @@ fn run_cli() {
             }
             if !proj.app.assets.is_empty() {
                 println!("assets = {}", proj.app.assets.join(","));
+            }
+        }
+        "clean" => {
+            let mut cache_only = false;
+            for arg in &args[2..] {
+                match arg.as_str() {
+                    "--cache" => cache_only = true,
+                    other => die(&format!(
+                        "unknown clean option `{}` (usage: ram clean [--cache])",
+                        other
+                    )),
+                }
+            }
+            let proj = project_from_cwd().unwrap_or_else(|e| die(&e));
+            let mut targets: Vec<PathBuf> = vec![proj.root.join(".ram").join("cache")];
+            if !cache_only {
+                targets.push(proj.root.join("target"));
+            }
+            fn dir_size_bytes(path: &Path) -> u64 {
+                let Ok(meta) = fs::metadata(path) else {
+                    return 0;
+                };
+                if meta.is_file() {
+                    return meta.len();
+                }
+                let Ok(entries) = fs::read_dir(path) else {
+                    return 0;
+                };
+                let mut total = 0u64;
+                for entry in entries.flatten() {
+                    total += dir_size_bytes(&entry.path());
+                }
+                total
+            }
+            let mut removed = 0usize;
+            let mut freed = 0u64;
+            for p in targets {
+                if p.exists() {
+                    let bytes = dir_size_bytes(&p);
+                    if let Err(e) = fs::remove_dir_all(&p) {
+                        die(&format!("failed to remove `{}`: {}", p.display(), e));
+                    }
+                    let rel = p.strip_prefix(&proj.root).unwrap_or(&p);
+                    println!("removed {} ({} bytes)", rel.display(), bytes);
+                    removed += 1;
+                    freed += bytes;
+                }
+            }
+            if removed == 0 {
+                println!("clean: nothing to remove");
+            } else {
+                println!("clean: removed {} director{} ({} bytes freed)", removed, if removed == 1 { "y" } else { "ies" }, freed);
             }
         }
         "targets" => {

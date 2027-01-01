@@ -1,0 +1,102 @@
+// std:test - Pure-RAM assertion helpers returning Result<Bool, Str>.
+//
+// Designed for composable `ram test` suites and dual-mode verification scripts.
+
+pub fn ok() -> Result<Bool, Str> {
+    return Result<Bool, Str>.Ok(true)
+}
+
+pub fn fail(msg: Str) -> Result<Bool, Str> {
+    return Result<Bool, Str>.Err(msg)
+}
+
+pub fn is_true(cond: Bool, msg: Str) -> Result<Bool, Str> {
+    if cond {
+        return ok()
+    }
+    return fail(msg)
+}
+
+pub fn is_false(cond: Bool, msg: Str) -> Result<Bool, Str> {
+    if !cond {
+        return ok()
+    }
+    return fail(msg)
+}
+
+pub fn eq_int(actual: Int, expected: Int, label: Str) -> Result<Bool, Str> {
+    if actual == expected {
+        return ok()
+    }
+    return fail(label + ": expected " + to_str(expected) + ", got " + to_str(actual))
+}
+
+pub fn neq_int(actual: Int, unexpected: Int, label: Str) -> Result<Bool, Str> {
+    if actual != unexpected {
+        return ok()
+    }
+    return fail(label + ": expected value != " + to_str(unexpected))
+}
+
+pub fn eq_str(actual: Str, expected: Str, label: Str) -> Result<Bool, Str> {
+    if actual == expected {
+        return ok()
+    }
+    return fail(label + ": expected `" + expected + "`, got `" + actual + "`")
+}
+
+pub fn eq_bool(actual: Bool, expected: Bool, label: Str) -> Result<Bool, Str> {
+    if actual == expected {
+        return ok()
+    }
+    return fail(label + ": expected " + to_str(expected) + ", got " + to_str(actual))
+}
+
+pub fn approx_eq(actual: Float, expected: Float, eps: Float, label: Str) -> Result<Bool, Str> {
+    let mut diff = actual - expected
+    if diff < 0.0 { diff = -diff }
+    if diff <= eps {
+        return ok()
+    }
+    return fail(label + ": expected " + to_str(expected) + " +/- " + to_str(eps) + ", got " + to_str(actual))
+}
+
+pub fn contains_str(haystack: Str, needle: Str, label: Str) -> Result<Bool, Str> {
+    if contains(haystack, needle) {
+        return ok()
+    }
+    return fail(label + ": expected `" + haystack + "` to contain `" + needle + "`")
+}
+
+pub fn is_some<T>(opt: Option<T>, label: Str) -> Result<Bool, Str> {
+    return match opt {
+        Option.Some(_) => ok(),
+        Option.None => fail(label + ": expected Some, got None"),
+    }
+}
+
+pub fn is_none<T>(opt: Option<T>, label: Str) -> Result<Bool, Str> {
+    return match opt {
+        Option.None => ok(),
+        Option.Some(_) => fail(label + ": expected None, got Some"),
+    }
+}
+
+pub fn is_ok<T, E>(res: Result<T, E>, label: Str) -> Result<Bool, Str> {
+    return match res {
+        Result.Ok(_) => ok(),
+        Result.Err(_) => fail(label + ": expected Ok, got Err"),
+    }
+}
+
+pub fn is_err<T, E>(res: Result<T, E>, label: Str) -> Result<Bool, Str> {
+    return match res {
+        Result.Err(_) => ok(),
+        Result.Ok(_) => fail(label + ": expected Err, got Ok"),
+    }
+}
+
+// Romanized Sanskrit aliases.
+pub fn satya_asti(cond: Bool, msg: Str) -> Result<Bool, Str> { return is_true(cond, msg) }
+pub fn sama_int(actual: Int, expected: Int, label: Str) -> Result<Bool, Str> { return eq_int(actual, expected, label) }
+pub fn sama_str(actual: Str, expected: Str, label: Str) -> Result<Bool, Str> { return eq_str(actual, expected, label) }

@@ -1,0 +1,93 @@
+// std:log - Pure-RAM structured logging module.
+//
+// Supports DEBUG/INFO/WARN/ERROR level filtering, optional logger names,
+// formatted lines, and structured key-value fields.
+
+pub struct Logger {
+    name: Str,
+    min_level: Int,
+    with_ts: Bool,
+}
+
+pub fn level_debug() -> Int { return 10 }
+pub fn level_info() -> Int { return 20 }
+pub fn level_warn() -> Int { return 30 }
+pub fn level_error() -> Int { return 40 }
+
+pub fn level_name(level: Int) -> Str {
+    if level <= 10 { return "DEBUG" }
+    if level <= 20 { return "INFO" }
+    if level <= 30 { return "WARN" }
+    return "ERROR"
+}
+
+pub fn new(name: Str, min_level: Int) -> Logger {
+    return Logger { name: name, min_level: min_level, with_ts: false }
+}
+
+pub fn with_timestamps(logger: Logger, enabled: Bool) -> Logger {
+    return Logger { name: logger.name, min_level: logger.min_level, with_ts: enabled }
+}
+
+pub fn format_line(logger: Logger, level: Int, msg: Str) -> Str {
+    let mut prefix = "[" + level_name(level) + "]"
+    if logger.with_ts {
+        prefix = "[" + to_str(now_secs()) + "] " + prefix
+    }
+    if logger.name != "" {
+        prefix = prefix + " [" + logger.name + "]"
+    }
+    return prefix + " " + msg
+}
+
+pub fn format_kv(logger: Logger, level: Int, msg: Str, fields: Map<Str>) -> Str {
+    let mut parts: [Str] = []
+    for pair in fields.iter() {
+        let k: Str = pair.0
+        let v: Str = pair.1
+        push(parts, k + "=" + v)
+    }
+    if len(parts) == 0 {
+        return format_line(logger, level, msg)
+    }
+    return format_line(logger, level, msg + " " + join(parts, " "))
+}
+
+pub fn log(logger: Logger, level: Int, msg: Str) -> Bool {
+    if level < logger.min_level {
+        return false
+    }
+    println(format_line(logger, level, msg))
+    return true
+}
+
+pub fn debug(logger: Logger, msg: Str) -> Bool { return log(logger, level_debug(), msg) }
+pub fn info(logger: Logger, msg: Str) -> Bool { return log(logger, level_info(), msg) }
+pub fn warn(logger: Logger, msg: Str) -> Bool { return log(logger, level_warn(), msg) }
+pub fn error(logger: Logger, msg: Str) -> Bool { return log(logger, level_error(), msg) }
+
+pub fn log_kv(logger: Logger, level: Int, msg: Str, fields: Map<Str>) -> Bool {
+    if level < logger.min_level {
+        return false
+    }
+    println(format_kv(logger, level, msg, fields))
+    return true
+}
+
+pub fn info_kv(logger: Logger, msg: Str, fields: Map<Str>) -> Bool {
+    return log_kv(logger, level_info(), msg, fields)
+}
+
+pub fn warn_kv(logger: Logger, msg: Str, fields: Map<Str>) -> Bool {
+    return log_kv(logger, level_warn(), msg, fields)
+}
+
+pub fn error_kv(logger: Logger, msg: Str, fields: Map<Str>) -> Bool {
+    return log_kv(logger, level_error(), msg, fields)
+}
+
+// Romanized Sanskrit aliases.
+pub fn sukshma(logger: Logger, msg: Str) -> Bool { return debug(logger, msg) }
+pub fn suchana(logger: Logger, msg: Str) -> Bool { return info(logger, msg) }
+pub fn chetavani(logger: Logger, msg: Str) -> Bool { return warn(logger, msg) }
+pub fn truti(logger: Logger, msg: Str) -> Bool { return error(logger, msg) }
