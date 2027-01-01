@@ -637,3 +637,172 @@ pub(crate) fn mono_type_key(name: &str, args: &[Type]) -> String {
         args.iter().map(|a| a.key()).collect::<Vec<_>>().join(", ")
     )
 }
+
+/// Persistent interpreter session for `ram repl`.
+///
+/// Declarations (`fn`, `struct`, `enum`, `trait`, `impl`) accumulate across
+/// inputs; redefining a function, struct, enum, or trait replaces the prior
+/// definition. Top-level variable bindings persist in `globals` and are
+/// rolled back if a snippet fails at analysis or runtime.
+pub struct ReplSession {
+    decls: Vec<Stmt>,
+    globals: Scope,
+}
+
+impl Default for ReplSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ReplSession {
+    pub fn new() -> Self {
+        Self {
+            decls: Vec::new(),
+            globals: Scope::new(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.decls.clear();
+        self.globals = Scope::new();
+    }
+
+    pub fn fn_names(&self) -> Vec<String> {
+        self.decls
+            .iter()
+            .filter_map(|s| match s {
+                Stmt::Fn(f) => Some(strip_module_prefixes(&f.name).to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn var_summaries(&self) -> Vec<(String, String, bool)> {
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        for (name, binding) in self.globals.vars.iter().rev() {
+            if seen.contains(name) {
+                continue;
+            }
+            seen.push(name.clone());
+            out.push((
+                name.clone(),
+                binding.ty.key(),
+                binding.mutable,
+            ));
+        }
+        out.reverse();
+        out
+    }
+
+    fn merge_decl(decls: &mut Vec<Stmt>, stmt: Stmt) {
+        match &stmt {
+            Stmt::Fn(f) => {
+                decls.retain(|s| !matches!(s, Stmt::Fn(existing) if existing.name == f.name));
+            }
+            Stmt::StructDef(sd) => {
+                decls.retain(
+                    |s| !matches!(s, Stmt::StructDef(existing) if existing.name == sd.name),
+                );
+            }
+            Stmt::EnumDef(ed) => {
+                decls.retain(|s| !matches!(s, Stmt::EnumDef(existing) if existing.name == ed.name));
+            }
+            Stmt::TraitDef(td) => {
+                decls
+                    .retain(|s| !matches!(s, Stmt::TraitDef(existing) if existing.name == td.name));
+            }
+            _ => {}
+        }
+        decls.push(stmt);
+    }
+
+    pub fn eval(&mut self, stmts: &[Stmt]) -> Result<Option<Value>, String> {
+        let mut next_decls = self.decls.clone();
+        let mut exec_stmts: Vec<Stmt> = Vec::new();
+        for s in stmts {
+            if matches!(
+                s,
+                Stmt::Fn(_)
+                    | Stmt::StructDef(_)
+                    | Stmt::EnumDef(_)
+                    | Stmt::TraitDef(_)
+                    | Stmt::ImplDef(_)
+            ) {
+                Self::merge_decl(&mut next_decls, s.clone());
+            } else {
+                exec_stmts.push(s.clone());
+            }
+        }
+
+        let mut combined = next_decls.clone();
+        combined.extend(exec_stmts.clone());
+
+        let info = analyze(&combined)?;
+        reject_ffi_in_interpreter(&info.fns)?;
+
+        let concrete_structs: HashMap<String, Rc<StructDef>> = info
+            .structs
+            .iter()
+            .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+            .collect();
+        let concrete_enums: HashMap<String, Rc<EnumDef>> = info
+            .enums
+            .iter()
+            .map(|(k, v)| (k.clone(), Rc::new((*v).clone())))
+            .collect();
+
+        let prev_globals = self.globals.clone();
+        let mut last_value: Option<Value> = None;
+
+        {
+            let mut it = Interp {
+                fns: info.fns,
+                traits: info.traits,
+                impls: info.impls,
+                structs: concrete_structs,
+                enums: concrete_enums,
+                generic_structs: info.generic_structs,
+                generic_enums: info.generic_enums,
+                mono_structs: RefCell::new(HashMap::new()),
+                mono_enums: RefCell::new(HashMap::new()),
+                scopes: vec![prev_globals],
+                depth: 0,
+                ret_stack: Vec::new(),
+                cli_args: Vec::new(),
+                program: combined.clone(),
+            };
+
+            let last_idx = exec_stmts.len().saturating_sub(1);
+            for (idx, s) in exec_stmts.iter().enumerate() {
+                let res = if idx == last_idx {
+                    match s {
+                        Stmt::Expr { expr, .. } => it.eval_expected(expr, None).map(|v| {
+                            if !matches!(v, Value::Unit) {
+                                last_value = Some(v);
+                            }
+                        }),
+                        _ => it.exec_stmt(s),
+                    }
+                } else {
+                    it.exec_stmt(s)
+                };
+                match res {
+                    Ok(()) => {}
+                    Err(EvalErr::Error(e)) => return Err(e),
+                    Err(EvalErr::Return(_)) => return Err("return outside of a function".into()),
+                    Err(EvalErr::Break(lbl)) => return Err(loop_control_error("break", &lbl)),
+                    Err(EvalErr::Continue(lbl)) => {
+                        return Err(loop_control_error("continue", &lbl))
+                    }
+                }
+            }
+            self.globals = it.scopes.into_iter().next().unwrap_or_default();
+        }
+
+        self.decls = next_decls;
+        Ok(last_value)
+    }
+}
+

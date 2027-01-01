@@ -80,6 +80,16 @@ impl LspClient {
             init
         );
         assert!(
+            init.contains(r#""hoverProvider":true"#),
+            "initialize response: {}",
+            init
+        );
+        assert!(
+            init.contains(r#""definitionProvider":true"#),
+            "initialize response: {}",
+            init
+        );
+        assert!(
             init.contains(r#""completionProvider""#),
             "initialize response: {}",
             init
@@ -276,3 +286,52 @@ fn lsp_rejects_extra_arguments() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("usage: ram lsp"));
 }
+
+#[test]
+fn lsp_hover_and_definition_resolve_symbols() {
+    let mut client = LspClient::start();
+    client.initialize(None);
+    let uri = "file:///tmp/hover_def.ram";
+    let src = "\
+// Doubles an integer.
+kriya dviguna(n: purnanka) -> purnanka {
+    phala n * 2
+}
+likh_pankti(dviguna(21))
+";
+    client.send_raw(&did_open(uri, 1, src));
+    let _diag = client.recv();
+
+    // Hover on call to `dviguna` (line 4, character 14)
+    client.send_raw(&format!(
+        r#"{{"jsonrpc":"2.0","id":20,"method":"textDocument/hover","params":{{"textDocument":{{"uri":{}}},"position":{{"line":4,"character":14}}}}}}"#,
+        jstr(uri)
+    ));
+    let hover = client.recv();
+    assert!(hover.contains(r#""id":20"#), "hover: {hover}");
+    assert!(hover.contains("dviguna"), "hover: {hover}");
+    assert!(hover.contains("Doubles an integer."), "hover: {hover}");
+
+    // Go-to-definition on call to `dviguna` -> line 1, character 6..13
+    client.send_raw(&format!(
+        r#"{{"jsonrpc":"2.0","id":21,"method":"textDocument/definition","params":{{"textDocument":{{"uri":{}}},"position":{{"line":4,"character":14}}}}}}"#,
+        jstr(uri)
+    ));
+    let def = client.recv();
+    assert!(def.contains(r#""id":21"#), "def: {def}");
+    assert!(def.contains(r#""line":1"#), "def: {def}");
+    assert!(def.contains(r#""character":6"#), "def: {def}");
+
+    // Hover on keyword `kriya` (line 1, character 2)
+    client.send_raw(&format!(
+        r#"{{"jsonrpc":"2.0","id":22,"method":"textDocument/hover","params":{{"textDocument":{{"uri":{}}},"position":{{"line":1,"character":2}}}}}}"#,
+        jstr(uri)
+    ));
+    let kw_hover = client.recv();
+    assert!(kw_hover.contains(r#""id":22"#), "kw_hover: {kw_hover}");
+    assert!(kw_hover.contains("keyword"), "kw_hover: {kw_hover}");
+    assert!(kw_hover.contains("fn"), "kw_hover: {kw_hover}");
+
+    client.shutdown();
+}
+

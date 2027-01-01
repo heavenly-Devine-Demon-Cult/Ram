@@ -24,6 +24,7 @@ mod networking;
 mod package;
 mod patterns_v2;
 mod projects;
+mod repl;
 mod search_files;
 mod stdlib_sorting;
 mod stdlib_system;

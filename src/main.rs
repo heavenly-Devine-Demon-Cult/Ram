@@ -12,6 +12,7 @@
 //!   ram emit-c [file.ram]          print generated C to stdout
 //!   ram doc [file.ram]             print Markdown API documentation
 //!   ram lsp                        start the stdio language server
+//!   ram repl                       start an interactive REPL session
 //!   ram version                    print version
 //!
 //! RAM is an independent project: Sanskrit-native, English-aliased,
@@ -35,6 +36,7 @@ mod netlib;
 mod package;
 mod parser;
 mod project;
+mod repl;
 mod stdlib;
 mod target;
 mod term;
@@ -67,6 +69,7 @@ USAGE:
     ram metadata                       Print project/application metadata
     ram doc [file.ram]                 Print Markdown API documentation
     ram lsp                            Start the stdio Language Server Protocol server
+    ram repl                           Start an interactive REPL session
     ram version                        Print version
     ram help                           Show this help
 
@@ -304,6 +307,15 @@ fn run_cli() {
                     }
                 }
                 Err(e) => die(&e),
+            }
+        }
+        "repl" => {
+            if args.len() != 2 {
+                die("usage: ram repl");
+            }
+            let code = repl::run();
+            if code != 0 {
+                std::process::exit(code);
             }
         }
         "version" | "--version" | "-V" => {

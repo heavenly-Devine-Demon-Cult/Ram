@@ -27,7 +27,7 @@ mod traits;
 mod values;
 
 pub(crate) use analyze::*;
-pub use analyze::{run, run_test, static_validate};
+pub use analyze::{run, run_test, static_validate, ReplSession};
 pub(crate) use decl::*;
 pub(crate) use match_validate::*;
 pub(crate) use traits::{
@@ -237,7 +237,7 @@ pub enum Value {
 }
 
 impl Value {
-    pub(crate) fn display(&self) -> String {
+    pub fn display(&self) -> String {
         match self {
             Value::Int(i) => i.to_string(),
             Value::Float(f) => format!("{}", f),
@@ -419,7 +419,7 @@ pub(crate) struct Binding {
 /// One lexical scope. Programs usually have only a handful of variables in a
 /// scope, so a small vector beats a hash map and keeps lookup cache-friendly.
 /// The most recent entry wins, which matches shadowing inside one scope.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Scope {
     pub(crate) vars: Vec<(String, Binding)>,
 }

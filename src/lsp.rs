@@ -2,14 +2,16 @@
 //!
 //! The server is intentionally dependency-free: it speaks JSON-RPC 2.0 over
 //! stdio with `Content-Length` framing and supports the first editor workflow
-//! slice: document sync, diagnostics (checker + linter), formatting and basic
-//! keyword/builtin completion. It is not a full IDE protocol implementation.
+//! slice: document sync, diagnostics (checker + linter), formatting, basic
+//! keyword/builtin completion, hover, and go-to-definition. It is not a full
+//! IDE protocol implementation.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use crate::lexicon;
+use crate::token::Tok;
 use crate::{builtins, codegen, fmt, interp, lint, loader, project};
 
 // ---------------------------------------------------------------------------
@@ -743,6 +745,306 @@ fn formatting_edits(text: &str) -> Json {
 }
 
 // ---------------------------------------------------------------------------
+// Hover and go-to-definition (Stage 2)
+// ---------------------------------------------------------------------------
+
+struct SymbolDef {
+    name: String,
+    kind: &'static str,
+    signature: String,
+    doc: Option<String>,
+    line: usize,
+    start_col: usize,
+    end_col: usize,
+}
+
+fn word_at_position(text: &str, line: usize, character: usize) -> Option<(String, usize, usize, usize)> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let line_str = lines.get(line)?.trim_end_matches('\r');
+    let line_chars: Vec<(usize, char)> = line_str.char_indices().collect();
+    if line_chars.is_empty() {
+        return None;
+    }
+
+    // Convert UTF-16 column to char index.
+    let mut u16_col = 0usize;
+    let mut char_idx = line_chars.len();
+    for (i, (_, c)) in line_chars.iter().enumerate() {
+        let w = c.len_utf16();
+        if u16_col + w > character {
+            char_idx = i;
+            break;
+        }
+        u16_col += w;
+    }
+    if char_idx >= line_chars.len() || !is_ident_char(line_chars[char_idx].1) {
+        if char_idx > 0 && is_ident_char(line_chars[char_idx - 1].1) {
+            char_idx -= 1;
+        } else {
+            return None;
+        }
+    }
+
+    let mut start = char_idx;
+    while start > 0 && is_ident_char(line_chars[start - 1].1) {
+        start -= 1;
+    }
+    let mut end = char_idx + 1;
+    while end < line_chars.len() && is_ident_char(line_chars[end].1) {
+        end += 1;
+    }
+
+    let start_byte = line_chars[start].0;
+    let end_byte = if end < line_chars.len() {
+        line_chars[end].0
+    } else {
+        line_str.len()
+    };
+    let word = line_str[start_byte..end_byte].to_string();
+    let start_u16: usize = line_chars[..start].iter().map(|(_, c)| c.len_utf16()).sum();
+    let end_u16: usize = line_chars[..end].iter().map(|(_, c)| c.len_utf16()).sum();
+    Some((word, line, start_u16, end_u16))
+}
+
+fn first_ident_after(line_str: &str, from_byte: usize) -> Option<(String, usize, usize)> {
+    let mut iter = line_str[from_byte..].char_indices().peekable();
+    while let Some((_, c)) = iter.peek().copied() {
+        if is_ident_char(c) {
+            break;
+        }
+        iter.next();
+    }
+    let (rel_start, _) = iter.peek().copied()?;
+    let mut rel_end = rel_start;
+    for (idx, c) in iter {
+        if is_ident_char(c) {
+            rel_end = idx + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let abs_start = from_byte + rel_start;
+    let abs_end = from_byte + rel_end;
+    let name = line_str[abs_start..abs_end].to_string();
+    let start_u16 = line_str[..abs_start].encode_utf16().count();
+    let end_u16 = line_str[..abs_end].encode_utf16().count();
+    Some((name, start_u16, end_u16))
+}
+
+fn leading_word(s: &str, from_byte: usize) -> Option<(&str, usize, usize)> {
+    let rest = &s[from_byte..];
+    let mut iter = rest.char_indices().peekable();
+    while let Some((_, c)) = iter.peek().copied() {
+        if !c.is_whitespace() {
+            break;
+        }
+        iter.next();
+    }
+    let (rel_start, first) = iter.peek().copied()?;
+    if !is_ident_char(first) {
+        return None;
+    }
+    let mut rel_end = rel_start;
+    for (idx, c) in iter {
+        if is_ident_char(c) {
+            rel_end = idx + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some((
+        &rest[rel_start..rel_end],
+        from_byte + rel_start,
+        from_byte + rel_end,
+    ))
+}
+
+fn index_symbols(text: &str) -> Vec<SymbolDef> {
+    let mut symbols = Vec::new();
+    let mut pending_doc: Vec<String> = Vec::new();
+
+    for (line_idx, raw_line) in text.split('\n').enumerate() {
+        let line_str = raw_line.trim_end_matches('\r');
+        let trimmed = line_str.trim_start();
+        if let Some(comment) = trimmed.strip_prefix("//") {
+            let doc_line = comment
+                .strip_prefix('/')
+                .unwrap_or(comment)
+                .trim()
+                .to_string();
+            pending_doc.push(doc_line);
+            continue;
+        }
+        if trimmed.is_empty() {
+            pending_doc.clear();
+            continue;
+        }
+
+        let doc = if pending_doc.is_empty() {
+            None
+        } else {
+            Some(pending_doc.join("\n"))
+        };
+        pending_doc.clear();
+
+        let mut cursor = 0usize;
+        let mut kind: Option<&'static str> = None;
+
+        while let Some((word, _, end_b)) = leading_word(line_str, cursor) {
+            match lexicon::lookup(word) {
+                Some(Tok::Pub) | Some(Tok::Async) => {
+                    cursor = end_b;
+                }
+                Some(Tok::Fn) => {
+                    kind = Some("function");
+                    cursor = end_b;
+                    break;
+                }
+                Some(Tok::Struct) => {
+                    kind = Some("struct");
+                    cursor = end_b;
+                    break;
+                }
+                Some(Tok::Enum) => {
+                    kind = Some("enum");
+                    cursor = end_b;
+                    break;
+                }
+                Some(Tok::Trait) => {
+                    kind = Some("trait");
+                    cursor = end_b;
+                    break;
+                }
+                Some(Tok::Let) | Some(Tok::Mut) => {
+                    kind = Some("variable");
+                    cursor = end_b;
+                    // Skip optional `mut` after `let`.
+                    if let Some((next_w, _, next_end)) = leading_word(line_str, cursor) {
+                        if matches!(lexicon::lookup(next_w), Some(Tok::Mut)) {
+                            cursor = next_end;
+                        }
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+
+        let Some(kind) = kind else {
+            continue;
+        };
+        let Some((name, start_col, end_col)) = first_ident_after(line_str, cursor) else {
+            continue;
+        };
+        let signature = if kind == "function" {
+            trimmed
+                .split('{')
+                .next()
+                .unwrap_or(trimmed)
+                .trim()
+                .to_string()
+        } else {
+            trimmed.trim_end_matches('{').trim().to_string()
+        };
+        symbols.push(SymbolDef {
+            name,
+            kind,
+            signature,
+            doc,
+            line: line_idx,
+            start_col,
+            end_col,
+        });
+    }
+
+    symbols
+}
+
+fn format_alias_forms(en: &str, sa: &str, iast: &str, deva: &str) -> String {
+    let mut forms: Vec<&str> = Vec::new();
+    for f in [en, sa, iast, deva] {
+        if !f.is_empty() && !forms.contains(&f) {
+            forms.push(f);
+        }
+    }
+    forms.join(" / ")
+}
+
+fn hover_for(text: &str, line: usize, character: usize) -> Json {
+    let Some((word, sl, sc, ec)) = word_at_position(text, line, character) else {
+        return Json::Null;
+    };
+
+    let markdown = if let Some(sym) = index_symbols(text).into_iter().find(|s| s.name == word) {
+        let mut md = format!("```ram\n{}\n```\n*{}*", sym.signature, sym.kind);
+        if let Some(doc) = sym.doc {
+            md.push_str("\n\n");
+            md.push_str(&doc);
+        }
+        Some(md)
+    } else if let Some(entry) = lexicon::KEYWORDS.iter().find(|k| {
+        k.english == word
+            || k.sanskrit_ascii == word
+            || k.sanskrit_iast == word
+            || k.sanskrit_devanagari == word
+    }) {
+        let aliases = format_alias_forms(
+            entry.english,
+            entry.sanskrit_ascii,
+            entry.sanskrit_iast,
+            entry.sanskrit_devanagari,
+        );
+        Some(format!("**keyword** `{aliases}`\n\n{}", entry.gloss))
+    } else if let Some(entry) = builtins::BUILTINS.iter().find(|b| {
+        b.canonical == word
+            || b.english == word
+            || b.sanskrit_ascii == word
+            || b.sanskrit_iast == word
+            || b.sanskrit_devanagari == word
+    }) {
+        let aliases = format_alias_forms(
+            entry.english,
+            entry.sanskrit_ascii,
+            entry.sanskrit_iast,
+            entry.sanskrit_devanagari,
+        );
+        Some(format!(
+            "**builtin** `{}`\n\nAliases: `{aliases}`",
+            entry.canonical
+        ))
+    } else {
+        None
+    };
+
+    let Some(value) = markdown else {
+        return Json::Null;
+    };
+    Json::obj(vec![
+        (
+            "contents",
+            Json::obj(vec![
+                ("kind", Json::Str("markdown".to_string())),
+                ("value", Json::Str(value)),
+            ]),
+        ),
+        ("range", range_json(sl, sc, sl, ec)),
+    ])
+}
+
+fn definition_for(uri: &str, text: &str, line: usize, character: usize) -> Json {
+    let Some((word, _, _, _)) = word_at_position(text, line, character) else {
+        return Json::Null;
+    };
+    let Some(sym) = index_symbols(text).into_iter().find(|s| s.name == word) else {
+        return Json::Null;
+    };
+    Json::obj(vec![
+        ("uri", Json::Str(uri.to_string())),
+        ("range", range_json(sym.line, sym.start_col, sym.line, sym.end_col)),
+    ])
+}
+
+// ---------------------------------------------------------------------------
 // Server loop
 // ---------------------------------------------------------------------------
 
@@ -781,6 +1083,8 @@ impl Server {
                         ]),
                     ),
                     ("documentFormattingProvider", Json::Bool(true)),
+                    ("hoverProvider", Json::Bool(true)),
+                    ("definitionProvider", Json::Bool(true)),
                     (
                         "completionProvider",
                         Json::obj(vec![(
@@ -990,6 +1294,60 @@ impl Server {
                                 .unwrap_or(0)
                                 .max(0) as usize;
                             result = completion_list(&doc.text, line, character);
+                        }
+                    }
+                    send_response(writer, id, result)?;
+                }
+            }
+            "textDocument/hover" => {
+                if let Some(id) = id {
+                    let mut result = Json::Null;
+                    if let Some(uri) = params
+                        .get("textDocument")
+                        .and_then(|td| td.get("uri"))
+                        .and_then(Json::as_str)
+                    {
+                        if let Some(doc) = self.docs.get(uri) {
+                            let line = params
+                                .get("position")
+                                .and_then(|p| p.get("line"))
+                                .and_then(Json::as_i64)
+                                .unwrap_or(0)
+                                .max(0) as usize;
+                            let character = params
+                                .get("position")
+                                .and_then(|p| p.get("character"))
+                                .and_then(Json::as_i64)
+                                .unwrap_or(0)
+                                .max(0) as usize;
+                            result = hover_for(&doc.text, line, character);
+                        }
+                    }
+                    send_response(writer, id, result)?;
+                }
+            }
+            "textDocument/definition" => {
+                if let Some(id) = id {
+                    let mut result = Json::Null;
+                    if let Some(uri) = params
+                        .get("textDocument")
+                        .and_then(|td| td.get("uri"))
+                        .and_then(Json::as_str)
+                    {
+                        if let Some(doc) = self.docs.get(uri) {
+                            let line = params
+                                .get("position")
+                                .and_then(|p| p.get("line"))
+                                .and_then(Json::as_i64)
+                                .unwrap_or(0)
+                                .max(0) as usize;
+                            let character = params
+                                .get("position")
+                                .and_then(|p| p.get("character"))
+                                .and_then(Json::as_i64)
+                                .unwrap_or(0)
+                                .max(0) as usize;
+                            result = definition_for(uri, &doc.text, line, character);
                         }
                     }
                     send_response(writer, id, result)?;
