@@ -3,8 +3,8 @@
 //! The server is intentionally dependency-free: it speaks JSON-RPC 2.0 over
 //! stdio with `Content-Length` framing and supports the first editor workflow
 //! slice: document sync, diagnostics (checker + linter), formatting, basic
-//! keyword/builtin completion, hover, and go-to-definition. It is not a full
-//! IDE protocol implementation.
+//! keyword/builtin completion, hover, go-to-definition, document symbols, and
+//! find references. It is not a full IDE protocol implementation.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
@@ -1044,6 +1044,172 @@ fn definition_for(uri: &str, text: &str, line: usize, character: usize) -> Json 
     ])
 }
 
+fn lsp_symbol_kind(kind: &str) -> f64 {
+    match kind {
+        "function" => 12.0, // Function
+        "struct" => 23.0,   // Struct
+        "enum" => 10.0,     // Enum
+        "trait" => 11.0,    // Interface
+        "variable" => 13.0, // Variable
+        _ => 13.0,
+    }
+}
+
+fn document_symbols(text: &str) -> Json {
+    let items: Vec<Json> = index_symbols(text)
+        .into_iter()
+        .map(|sym| {
+            let line_len = text
+                .split('\n')
+                .nth(sym.line)
+                .map(|l| l.trim_end_matches('\r').encode_utf16().count())
+                .unwrap_or(sym.end_col);
+            Json::obj(vec![
+                ("name", Json::Str(sym.name)),
+                ("detail", Json::Str(sym.signature)),
+                ("kind", Json::Num(lsp_symbol_kind(sym.kind))),
+                ("range", range_json(sym.line, 0, sym.line, line_len)),
+                (
+                    "selectionRange",
+                    range_json(sym.line, sym.start_col, sym.line, sym.end_col),
+                ),
+            ])
+        })
+        .collect();
+    Json::Arr(items)
+}
+
+/// Find all identifier references matching `word` in `text`, ignoring string
+/// literals and line/block comments.
+fn find_references(
+    uri: &str,
+    text: &str,
+    line: usize,
+    character: usize,
+    include_declaration: bool,
+) -> Json {
+    let Some((target, _, _, _)) = word_at_position(text, line, character) else {
+        return Json::Arr(Vec::new());
+    };
+    let decl_pos = if !include_declaration {
+        index_symbols(text)
+            .into_iter()
+            .find(|s| s.name == target)
+            .map(|s| (s.line, s.start_col, s.end_col))
+    } else {
+        None
+    };
+
+    let mut locations: Vec<Json> = Vec::new();
+    let mut cur_line = 0usize;
+    let mut cur_u16 = 0usize;
+    let mut in_str = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    let mut chars = text.char_indices().peekable();
+
+    while let Some((byte_idx, c)) = chars.next() {
+        if in_line_comment {
+            if c == '\n' {
+                in_line_comment = false;
+                cur_line += 1;
+                cur_u16 = 0;
+            } else {
+                cur_u16 += c.len_utf16();
+            }
+            continue;
+        }
+        if in_block_comment {
+            if c == '\n' {
+                cur_line += 1;
+                cur_u16 = 0;
+            } else if c == '*' && chars.peek().map(|&(_, nc)| nc) == Some('/') {
+                chars.next();
+                cur_u16 += 2;
+                in_block_comment = false;
+            } else {
+                cur_u16 += c.len_utf16();
+            }
+            continue;
+        }
+        if in_str {
+            if c == '\\' {
+                cur_u16 += c.len_utf16();
+                if let Some((_, escaped)) = chars.next() {
+                    if escaped == '\n' {
+                        cur_line += 1;
+                        cur_u16 = 0;
+                    } else {
+                        cur_u16 += escaped.len_utf16();
+                    }
+                }
+            } else if c == '"' {
+                in_str = false;
+                cur_u16 += c.len_utf16();
+            } else if c == '\n' {
+                cur_line += 1;
+                cur_u16 = 0;
+            } else {
+                cur_u16 += c.len_utf16();
+            }
+            continue;
+        }
+        if c == '\n' {
+            cur_line += 1;
+            cur_u16 = 0;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            cur_u16 += c.len_utf16();
+            continue;
+        }
+        if c == '/' {
+            if chars.peek().map(|&(_, nc)| nc) == Some('/') {
+                chars.next();
+                cur_u16 += 2;
+                in_line_comment = true;
+                continue;
+            }
+            if chars.peek().map(|&(_, nc)| nc) == Some('*') {
+                chars.next();
+                cur_u16 += 2;
+                in_block_comment = true;
+                continue;
+            }
+        }
+        if is_ident_char(c) {
+            let start_byte = byte_idx;
+            let start_u16 = cur_u16;
+            let mut end_byte = byte_idx + c.len_utf8();
+            cur_u16 += c.len_utf16();
+            while let Some(&(next_byte, nc)) = chars.peek() {
+                if is_ident_char(nc) {
+                    chars.next();
+                    end_byte = next_byte + nc.len_utf8();
+                    cur_u16 += nc.len_utf16();
+                } else {
+                    break;
+                }
+            }
+            let ident = &text[start_byte..end_byte];
+            if ident == target {
+                let is_decl = decl_pos == Some((cur_line, start_u16, cur_u16));
+                if !is_decl {
+                    locations.push(Json::obj(vec![
+                        ("uri", Json::Str(uri.to_string())),
+                        ("range", range_json(cur_line, start_u16, cur_line, cur_u16)),
+                    ]));
+                }
+            }
+            continue;
+        }
+        cur_u16 += c.len_utf16();
+    }
+
+    Json::Arr(locations)
+}
+
 // ---------------------------------------------------------------------------
 // Server loop
 // ---------------------------------------------------------------------------
@@ -1085,6 +1251,8 @@ impl Server {
                     ("documentFormattingProvider", Json::Bool(true)),
                     ("hoverProvider", Json::Bool(true)),
                     ("definitionProvider", Json::Bool(true)),
+                    ("documentSymbolProvider", Json::Bool(true)),
+                    ("referencesProvider", Json::Bool(true)),
                     (
                         "completionProvider",
                         Json::obj(vec![(
@@ -1348,6 +1516,59 @@ impl Server {
                                 .unwrap_or(0)
                                 .max(0) as usize;
                             result = definition_for(uri, &doc.text, line, character);
+                        }
+                    }
+                    send_response(writer, id, result)?;
+                }
+            }
+            "textDocument/documentSymbol" => {
+                if let Some(id) = id {
+                    let result = params
+                        .get("textDocument")
+                        .and_then(|td| td.get("uri"))
+                        .and_then(Json::as_str)
+                        .and_then(|uri| self.docs.get(uri))
+                        .map(|doc| document_symbols(&doc.text))
+                        .unwrap_or_else(|| Json::Arr(Vec::new()));
+                    send_response(writer, id, result)?;
+                }
+            }
+            "textDocument/references" => {
+                if let Some(id) = id {
+                    let mut result = Json::Arr(Vec::new());
+                    if let Some(uri) = params
+                        .get("textDocument")
+                        .and_then(|td| td.get("uri"))
+                        .and_then(Json::as_str)
+                    {
+                        if let Some(doc) = self.docs.get(uri) {
+                            let line = params
+                                .get("position")
+                                .and_then(|p| p.get("line"))
+                                .and_then(Json::as_i64)
+                                .unwrap_or(0)
+                                .max(0) as usize;
+                            let character = params
+                                .get("position")
+                                .and_then(|p| p.get("character"))
+                                .and_then(Json::as_i64)
+                                .unwrap_or(0)
+                                .max(0) as usize;
+                            let include_declaration = params
+                                .get("context")
+                                .and_then(|c| c.get("includeDeclaration"))
+                                .and_then(|v| match v {
+                                    Json::Bool(b) => Some(*b),
+                                    _ => None,
+                                })
+                                .unwrap_or(true);
+                            result = find_references(
+                                uri,
+                                &doc.text,
+                                line,
+                                character,
+                                include_declaration,
+                            );
                         }
                     }
                     send_response(writer, id, result)?;

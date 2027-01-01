@@ -493,3 +493,63 @@ pub fn vishleshan(text: Str) -> Result<Json, Str> {
 pub fn rachna(value: Json) -> Str {
     return stringify(value)
 }
+
+fn repeat_spaces(count: Int) -> Str {
+    let mut out = ""
+    let mut i = 0
+    while i < count {
+        out = out + " "
+        i += 1
+    }
+    return out
+}
+
+fn stringify_pretty_at(value: Json, indent: Int, depth: Int) -> Str {
+    let next_depth = depth + 1
+    let pad = repeat_spaces(depth * indent)
+    let inner_pad = repeat_spaces(next_depth * indent)
+    return match value {
+        Json.Nothing => "null",
+        Json.Boolean(b) => to_str(b),
+        Json.Integer(n) => to_str(n),
+        Json.Real(f) => float_text(f),
+        Json.Text(s) => quote_string(s),
+        Json.Array(items) => {
+            if len(items) == 0 {
+                "[]"
+            } else {
+                let mut parts: [Str] = []
+                for item in items {
+                    push(parts, inner_pad + stringify_pretty_at(item, indent, next_depth))
+                }
+                "[\n" + join(parts, ",\n") + "\n" + pad + "]"
+            }
+        }
+        Json.Object(map) => {
+            let mut parts: [Str] = []
+            for pair in map.iter() {
+                dhruva key: Str = pair.0
+                dhruva val: Json = pair.1
+                push(parts, inner_pad + quote_string(key) + ": " + stringify_pretty_at(val, indent, next_depth))
+            }
+            if len(parts) == 0 {
+                "{}"
+            } else {
+                "{\n" + join(parts, ",\n") + "\n" + pad + "}"
+            }
+        }
+    }
+}
+
+pub fn stringify_pretty(value: Json, indent: Int) -> Str {
+    if indent <= 0 {
+        return stringify(value)
+    }
+    let mut width = indent
+    if width > 16 { width = 16 }
+    return stringify_pretty_at(value, width, 0)
+}
+
+pub fn rachna_sundar(value: Json, indent: Int) -> Str {
+    return stringify_pretty(value, indent)
+}

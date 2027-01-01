@@ -289,3 +289,27 @@ fn stdlib_json_unknown_module_is_clear() {
         cerr
     );
 }
+
+#[test]
+fn stdlib_json_stringify_pretty_matches_native() {
+    let src = r#"agama "std:json" as json
+let v = match json.parse("{\"name\":\"Ram\",\"nums\":[1,2],\"empty\":{},\"arr\":[]}") {
+    Result.Ok(x) => x,
+    Result.Err(e) => json.Json.Nothing
+}
+println(json.stringify_pretty(v, 2))
+println(json.rachna_sundar(v, 0))
+"#;
+    let expected = "{\n  \"name\": \"Ram\",\n  \"nums\": [\n    1,\n    2\n  ],\n  \"empty\": {},\n  \"arr\": []\n}\n{\"name\":\"Ram\",\"nums\":[1,2],\"empty\":{},\"arr\":[]}\n";
+    let dir = workdir("stdlib_json_pretty");
+    let file = dir.join("pretty.ram");
+    fs::write(&file, src).unwrap();
+    let (ok, out, err) = run_file(&file);
+    assert!(ok, "interp failed: {err}");
+    assert_eq!(out, expected);
+    if let Some((nok, nout, nerr)) = build_and_run("stdlib_json_pretty_n", &file) {
+        assert!(nok, "native failed: {nerr}");
+        assert_eq!(nout, expected);
+    }
+}
+

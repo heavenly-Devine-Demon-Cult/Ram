@@ -90,6 +90,16 @@ impl LspClient {
             init
         );
         assert!(
+            init.contains(r#""documentSymbolProvider":true"#),
+            "initialize response: {}",
+            init
+        );
+        assert!(
+            init.contains(r#""referencesProvider":true"#),
+            "initialize response: {}",
+            init
+        );
+        assert!(
             init.contains(r#""completionProvider""#),
             "initialize response: {}",
             init
@@ -334,4 +344,54 @@ likh_pankti(dviguna(21))
 
     client.shutdown();
 }
+
+#[test]
+fn lsp_document_symbols_and_references() {
+    let mut client = LspClient::start();
+    client.initialize(None);
+    let uri = "file:///tmp/sym_refs.ram";
+    let src = "\
+struct Point { x: Int, y: Int }
+fn helper(v: Int) -> Int {
+    // helper in comment must be ignored
+    let s = \"helper in string must be ignored\"
+    return v + 1
+}
+let a = helper(1)
+let b = helper(a)
+";
+    client.send_raw(&did_open(uri, 1, src));
+    let _diag = client.recv();
+
+    client.send_raw(&format!(
+        r#"{{"jsonrpc":"2.0","id":30,"method":"textDocument/documentSymbol","params":{{"textDocument":{{"uri":{}}}}}}}"#,
+        jstr(uri)
+    ));
+    let syms = client.recv();
+    assert!(syms.contains(r#""id":30"#), "syms: {syms}");
+    assert!(syms.contains(r#""name":"Point""#), "syms: {syms}");
+    assert!(syms.contains(r#""name":"helper""#), "syms: {syms}");
+    assert!(syms.contains(r#""name":"a""#), "syms: {syms}");
+
+    // Find references excluding declaration on `helper` (line 6, char 10)
+    client.send_raw(&format!(
+        r#"{{"jsonrpc":"2.0","id":31,"method":"textDocument/references","params":{{"textDocument":{{"uri":{}}},"position":{{"line":6,"character":10}},"context":{{"includeDeclaration":false}}}}}}"#,
+        jstr(uri)
+    ));
+    let refs = client.recv();
+    assert!(refs.contains(r#""id":31"#), "refs: {refs}");
+    assert_eq!(refs.matches(r#""uri":"#).count(), 2, "refs: {refs}");
+
+    // Find references including declaration -> 3 occurrences (decl + 2 calls)
+    client.send_raw(&format!(
+        r#"{{"jsonrpc":"2.0","id":32,"method":"textDocument/references","params":{{"textDocument":{{"uri":{}}},"position":{{"line":6,"character":10}},"context":{{"includeDeclaration":true}}}}}}"#,
+        jstr(uri)
+    ));
+    let refs_all = client.recv();
+    assert!(refs_all.contains(r#""id":32"#), "refs_all: {refs_all}");
+    assert_eq!(refs_all.matches(r#""uri":"#).count(), 3, "refs_all: {refs_all}");
+
+    client.shutdown();
+}
+
 
