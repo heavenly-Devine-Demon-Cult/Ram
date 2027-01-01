@@ -313,3 +313,61 @@ println(json.rachna_sundar(v, 0))
     }
 }
 
+#[test]
+fn stdlib_csv_roundtrip_and_errors_match_native() {
+    let src = r#"agama "std:csv" as csv
+let sample = "name,city,note\nRam,\"Ayodhya, IN\",\"said \"\"hi\"\"\"\nSita,Mithila,\"line1\nline2\"\n"
+let empty_rows: [[Str]] = []
+let rows = match csv.parse(sample) {
+    Result.Ok(r) => r,
+    Result.Err(e) => empty_rows
+}
+println("rows=", len(rows))
+println("r1=", rows[1][0], "|", rows[1][1], "|", rows[1][2])
+println("r2_nl=", contains(rows[2][2], "\n"))
+let encoded = csv.rachna(rows)
+let reparsed = match csv.vishleshan(encoded) {
+    Result.Ok(r) => r,
+    Result.Err(e) => empty_rows
+}
+println("roundtrip=", len(reparsed))
+
+let tsv = match csv.parse_delim("a\tb\n1\t2", "\t") {
+    Result.Ok(r) => r,
+    Result.Err(e) => empty_rows
+}
+println("tsv=", tsv[1][0], ":", tsv[1][1])
+
+let empty_recs: [Map<Str>] = []
+let recs = match csv.abhisuchan("id,name\n1,Asha\n2,Dev\n") {
+    Result.Ok(r) => r,
+    Result.Err(e) => empty_recs
+}
+println("rec_len=", len(recs))
+let name0 = match map_get(recs[0], "name") {
+    Option.Some(v) => v,
+    Option.None => ""
+}
+println("rec0=", name0)
+println("rec_csv=", csv.abhisuchan_rachna(["id", "name"], recs))
+
+let bad = match csv.parse("a,\"unterminated") {
+    Result.Ok(_) => "ok",
+    Result.Err(e) => e
+}
+println("bad=", bad)
+"#;
+    let expected = "rows=3\nr1=Ram|Ayodhya, IN|said \"hi\"\nr2_nl=true\nroundtrip=3\ntsv=1:2\nrec_len=2\nrec0=Asha\nrec_csv=id,name\n1,Asha\n2,Dev\nbad=unterminated quoted field at line 1\n";
+    let dir = workdir("stdlib_csv");
+    let file = dir.join("csv_test.ram");
+    fs::write(&file, src).unwrap();
+    let (ok, out, err) = run_file(&file);
+    assert!(ok, "interp failed: {err}");
+    assert_eq!(out, expected);
+    if let Some((nok, nout, nerr)) = build_and_run("stdlib_csv_n", &file) {
+        assert!(nok, "native failed: {nerr}");
+        assert_eq!(nout, expected);
+    }
+}
+
+

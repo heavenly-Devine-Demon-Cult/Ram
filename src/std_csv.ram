@@ -1,0 +1,189 @@
+// std:csv - Pure-RAM RFC 4180 CSV parser and serializer.
+//
+// Supports quoted fields, escaped double-quotes (""), embedded delimiters and
+// newlines (LF and CRLF), custom single-character delimiters (e.g. TSV "\t"),
+// and header-keyed record maps.
+
+fn escape_field(field: Str, delim: Str) -> Str {
+    if !contains(field, delim) && !contains(field, "\"") && !contains(field, "\n") && !contains(field, "\r") {
+        return field
+    }
+    let doubled = replace(field, "\"", "\"\"")
+    return "\"" + doubled + "\""
+}
+
+pub fn stringify_delim(rows: [[Str]], delim: Str) -> Str {
+    if len(rows) == 0 {
+        return ""
+    }
+    let mut lines: [Str] = []
+    for row in rows {
+        let mut cells: [Str] = []
+        for cell in row {
+            push(cells, escape_field(cell, delim))
+        }
+        push(lines, join(cells, delim))
+    }
+    return join(lines, "\n")
+}
+
+pub fn stringify(rows: [[Str]]) -> Str {
+    return stringify_delim(rows, ",")
+}
+
+pub fn parse_delim(text: Str, delim: Str) -> Result<[[Str]], Str> {
+    if delim == "" || len(chars(delim)) != 1 {
+        return Result<[[Str]], Str>.Err("delimiter must be a single character")
+    }
+    if text == "" {
+        let empty: [[Str]] = []
+        return Result<[[Str]], Str>.Ok(empty)
+    }
+    let glyphs = chars(text)
+    let total = len(glyphs)
+    let mut rows: [[Str]] = []
+    let mut row: [Str] = []
+    let mut field = ""
+    let mut in_quotes = false
+    let mut line_num = 1
+    let mut i = 0
+
+    while i < total {
+        let ch = glyphs[i]
+        if in_quotes {
+            if ch == "\"" {
+                if i + 1 < total && glyphs[i + 1] == "\"" {
+                    field = field + "\""
+                    i += 2
+                } else {
+                    in_quotes = false
+                    i += 1
+                }
+            } else {
+                if ch == "\n" {
+                    line_num += 1
+                }
+                field = field + ch
+                i += 1
+            }
+        } else {
+            if ch == "\"" {
+                if field != "" {
+                    return Result<[[Str]], Str>.Err("unexpected quote in unquoted field at line " + to_str(line_num))
+                }
+                in_quotes = true
+                i += 1
+            } else if ch == delim {
+                push(row, field)
+                field = ""
+                i += 1
+            } else if ch == "\r" {
+                push(row, field)
+                field = ""
+                push(rows, row)
+                let next_row: [Str] = []
+                row = next_row
+                if i + 1 < total && glyphs[i + 1] == "\n" {
+                    i += 2
+                } else {
+                    i += 1
+                }
+                line_num += 1
+            } else if ch == "\n" {
+                push(row, field)
+                field = ""
+                push(rows, row)
+                let next_row: [Str] = []
+                row = next_row
+                i += 1
+                line_num += 1
+            } else {
+                field = field + ch
+                i += 1
+            }
+        }
+    }
+
+    if in_quotes {
+        return Result<[[Str]], Str>.Err("unterminated quoted field at line " + to_str(line_num))
+    }
+
+    // Emit final row unless the input ended cleanly with a trailing newline.
+    let ends_with_newline = total > 0 && (glyphs[total - 1] == "\n" || glyphs[total - 1] == "\r")
+    if !ends_with_newline || field != "" || len(row) > 0 {
+        push(row, field)
+        push(rows, row)
+    }
+
+    return Result<[[Str]], Str>.Ok(rows)
+}
+
+pub fn parse(text: Str) -> Result<[[Str]], Str> {
+    return parse_delim(text, ",")
+}
+
+pub fn parse_records(text: Str) -> Result<[Map<Str>], Str> {
+    return match parse(text) {
+        Result.Err(e) => Result<[Map<Str>], Str>.Err(e),
+        Result.Ok(rows) => {
+            if len(rows) == 0 {
+                let empty: [Map<Str>] = []
+                Result<[Map<Str>], Str>.Ok(empty)
+            } else {
+                let headers = rows[0]
+                let mut out: [Map<Str>] = []
+                let mut r = 1
+                while r < len(rows) {
+                    let row = rows[r]
+                    let mut rec: Map<Str> = Map<Str>()
+                    let mut c = 0
+                    while c < len(headers) {
+                        let mut val = ""
+                        if c < len(row) {
+                            val = row[c]
+                        }
+                        map_set(rec, headers[c], val)
+                        c += 1
+                    }
+                    push(out, rec)
+                    r += 1
+                }
+                Result<[Map<Str>], Str>.Ok(out)
+            }
+        }
+    }
+}
+
+pub fn stringify_records(headers: [Str], records: [Map<Str>]) -> Str {
+    let mut rows: [[Str]] = []
+    push(rows, headers)
+    for rec in records {
+        let mut row: [Str] = []
+        for h in headers {
+            let cell = match map_get(rec, h) {
+                Option.Some(v) => v,
+                Option.None => ""
+            }
+            push(row, cell)
+        }
+        push(rows, row)
+    }
+    return stringify(rows)
+}
+
+// Romanized Sanskrit aliases for public entry points.
+pub fn vishleshan(text: Str) -> Result<[[Str]], Str> {
+    return parse(text)
+}
+
+pub fn rachna(rows: [[Str]]) -> Str {
+    return stringify(rows)
+}
+
+pub fn abhisuchan(text: Str) -> Result<[Map<Str>], Str> {
+    return parse_records(text)
+}
+
+pub fn abhisuchan_rachna(headers: [Str], records: [Map<Str>]) -> Str {
+    return stringify_records(headers, records)
+}
