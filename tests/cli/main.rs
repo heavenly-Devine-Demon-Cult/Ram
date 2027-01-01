@@ -26,6 +26,7 @@ mod patterns_v2;
 mod projects;
 mod repl;
 mod search_files;
+mod stdlib_regex_datetime;
 mod stdlib_sorting;
 mod stdlib_system;
 mod targets;

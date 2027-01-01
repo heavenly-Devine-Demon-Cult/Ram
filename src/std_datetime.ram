@@ -1,0 +1,394 @@
+// std:datetime - Pure-RAM calendar date/time module (UTC and fixed offsets).
+//
+// Uses exact proleptic Gregorian civil/days conversions (Howard Hinnant's
+// algorithms) over RAM's built-in `now_secs()` / `now_ms()`. No external deps.
+
+pub struct DateTime {
+    year: Int,
+    month: Int,          // 1..=12
+    day: Int,            // 1..=31
+    hour: Int,           // 0..=23
+    minute: Int,         // 0..=59
+    second: Int,         // 0..=59
+    millisecond: Int,    // 0..=999
+    offset_minutes: Int, // 0 for UTC, +330 for +05:30, -480 for -08:00
+}
+
+fn floor_div(a: Int, b: Int) -> Int {
+    let q = a / b
+    let r = a % b
+    if r != 0 && ((r < 0) != (b < 0)) {
+        return q - 1
+    }
+    return q
+}
+
+fn floor_mod(a: Int, b: Int) -> Int {
+    let r = a % b
+    if r < 0 {
+        return r + b
+    }
+    return r
+}
+
+pub fn is_leap_year(year: Int) -> Bool {
+    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+fn cp_of(ch: Str) -> Int {
+    return codepoint(ch, 0)
+}
+
+pub fn days_in_month(year: Int, month: Int) -> Int {
+    if month == 1 || month == 3 || month == 5 || month == 7 || month == 8 || month == 10 || month == 12 {
+        return 31
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 {
+        return 30
+    }
+    if month == 2 {
+        if is_leap_year(year) {
+            return 29
+        }
+        return 28
+    }
+    return 0
+}
+
+// Days since 1970-01-01 (can be negative for pre-epoch dates).
+fn days_from_civil(year: Int, month: Int, day: Int) -> Int {
+    let mut y = year
+    if month <= 2 { y -= 1 }
+    let era = floor_div(y, 400)
+    let yoe = y - era * 400
+    let mut m_adj = month - 3
+    if month <= 2 { m_adj = month + 9 }
+    let doy = (153 * m_adj + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// Return [year, month, day] from days since 1970-01-01.
+fn civil_from_days(days: Int) -> [Int] {
+    let z = days + 719468
+    let era = floor_div(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let mut y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let mut m = mp + 3
+    if mp >= 10 { m = mp - 9 }
+    if m <= 2 { y += 1 }
+    return [y, m, d]
+}
+
+pub fn from_unix_ms(unix_ms: Int) -> DateTime {
+    let secs = floor_div(unix_ms, 1000)
+    let ms = floor_mod(unix_ms, 1000)
+    let days = floor_div(secs, 86400)
+    let sod = floor_mod(secs, 86400)
+    let ymd = civil_from_days(days)
+    let hour = sod / 3600
+    let rem = sod % 3600
+    let minute = rem / 60
+    let second = rem % 60
+    return DateTime {
+        year: ymd[0],
+        month: ymd[1],
+        day: ymd[2],
+        hour: hour,
+        minute: minute,
+        second: second,
+        millisecond: ms,
+        offset_minutes: 0,
+    }
+}
+
+pub fn from_unix_s(unix_s: Int) -> DateTime {
+    return from_unix_ms(unix_s * 1000)
+}
+
+pub fn now_utc() -> DateTime {
+    return from_unix_ms(now_ms())
+}
+
+pub fn to_unix_s(dt: DateTime) -> Int {
+    let days = days_from_civil(dt.year, dt.month, dt.day)
+    let local_s = days * 86400 + dt.hour * 3600 + dt.minute * 60 + dt.second
+    return local_s - dt.offset_minutes * 60
+}
+
+pub fn to_unix_ms(dt: DateTime) -> Int {
+    return to_unix_s(dt) * 1000 + dt.millisecond
+}
+
+pub fn with_offset_minutes(dt: DateTime, offset_minutes: Int) -> DateTime {
+    let utc_ms = to_unix_ms(dt)
+    let shifted = from_unix_ms(utc_ms + offset_minutes * 60000)
+    return DateTime {
+        year: shifted.year,
+        month: shifted.month,
+        day: shifted.day,
+        hour: shifted.hour,
+        minute: shifted.minute,
+        second: shifted.second,
+        millisecond: shifted.millisecond,
+        offset_minutes: offset_minutes,
+    }
+}
+
+pub fn add_seconds(dt: DateTime, seconds: Int) -> DateTime {
+    let next_utc = from_unix_ms(to_unix_ms(dt) + seconds * 1000)
+    return with_offset_minutes(next_utc, dt.offset_minutes)
+}
+
+pub fn add_days(dt: DateTime, days: Int) -> DateTime {
+    return add_seconds(dt, days * 86400)
+}
+
+pub fn diff_seconds(a: DateTime, b: DateTime) -> Int {
+    return to_unix_s(a) - to_unix_s(b)
+}
+
+// 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+pub fn day_of_week(dt: DateTime) -> Int {
+    let days = days_from_civil(dt.year, dt.month, dt.day)
+    return floor_mod(days + 4, 7)
+}
+
+pub fn weekday_name(dt: DateTime) -> Str {
+    let dow = day_of_week(dt)
+    if dow == 0 { return "Sunday" }
+    if dow == 1 { return "Monday" }
+    if dow == 2 { return "Tuesday" }
+    if dow == 3 { return "Wednesday" }
+    if dow == 4 { return "Thursday" }
+    if dow == 5 { return "Friday" }
+    return "Saturday"
+}
+
+pub fn day_of_year(dt: DateTime) -> Int {
+    let mut total = dt.day
+    let mut m = 1
+    while m < dt.month {
+        total += days_in_month(dt.year, m)
+        m += 1
+    }
+    return total
+}
+
+fn pad_num(n: Int, width: Int) -> Str {
+    let mut s = to_str(n)
+    while len(chars(s)) < width {
+        s = "0" + s
+    }
+    return s
+}
+
+pub fn format_date(dt: DateTime) -> Str {
+    let mut yr = ""
+    if dt.year < 0 {
+        yr = "-" + pad_num(-dt.year, 4)
+    } else {
+        yr = pad_num(dt.year, 4)
+    }
+    return yr + "-" + pad_num(dt.month, 2) + "-" + pad_num(dt.day, 2)
+}
+
+pub fn format_time(dt: DateTime) -> Str {
+    return pad_num(dt.hour, 2) + ":" + pad_num(dt.minute, 2) + ":" + pad_num(dt.second, 2)
+}
+
+pub fn format_iso(dt: DateTime) -> Str {
+    let mut base = format_date(dt) + "T" + format_time(dt)
+    if dt.offset_minutes == 0 {
+        return base + "Z"
+    }
+    let mut sign = "+"
+    let mut abs_off = dt.offset_minutes
+    if abs_off < 0 {
+        sign = "-"
+        abs_off = -abs_off
+    }
+    let oh = abs_off / 60
+    let om = abs_off % 60
+    return base + sign + pad_num(oh, 2) + ":" + pad_num(om, 2)
+}
+
+fn parse_digits(s: Str, start: Int, count: Int) -> Result<Int, Str> {
+    if start < 0 || start + count > len(chars(s)) {
+        return Result<Int, Str>.Err("unexpected end of ISO 8601 string")
+    }
+    let part = substr(s, start, count)
+    let gs = chars(part)
+    for g in gs {
+        let cp = cp_of(g)
+        if cp < 48 || cp > 57 {
+            return Result<Int, Str>.Err("expected digits in ISO 8601 string, got `" + part + "`")
+        }
+    }
+    return match try_to_int(part) {
+        Option.Some(v) => Result<Int, Str>.Ok(v),
+        Option.None => Result<Int, Str>.Err("invalid number in ISO 8601 string: `" + part + "`"),
+    }
+}
+
+pub fn parse_iso(text: Str) -> Result<DateTime, Str> {
+    let s = trim(text)
+    let n = len(chars(s))
+    if n < 10 {
+        return Result<DateTime, Str>.Err("ISO 8601 date must be at least 10 characters")
+    }
+    if substr(s, 4, 1) != "-" || substr(s, 7, 1) != "-" {
+        return Result<DateTime, Str>.Err("expected `YYYY-MM-DD` date separator")
+    }
+    let yr_r = parse_digits(s, 0, 4)
+    let mo_r = parse_digits(s, 5, 2)
+    let da_r = parse_digits(s, 8, 2)
+    let mut year = 0
+    let mut month = 0
+    let mut day = 0
+    let mut err = ""
+    match yr_r {
+        Result.Ok(v) => { year = v; "" }
+        Result.Err(e) => { err = e; "" }
+    }
+    if err != "" { return Result<DateTime, Str>.Err(err) }
+    match mo_r {
+        Result.Ok(v) => { month = v; "" }
+        Result.Err(e) => { err = e; "" }
+    }
+    if err != "" { return Result<DateTime, Str>.Err(err) }
+    match da_r {
+        Result.Ok(v) => { day = v; "" }
+        Result.Err(e) => { err = e; "" }
+    }
+    if err != "" { return Result<DateTime, Str>.Err(err) }
+    if month < 1 || month > 12 {
+        return Result<DateTime, Str>.Err("month out of range (1..=12)")
+    }
+    let max_d = days_in_month(year, month)
+    if day < 1 || day > max_d {
+        return Result<DateTime, Str>.Err("day out of range for month")
+    }
+    if n == 10 {
+        return Result<DateTime, Str>.Ok(DateTime {
+            year: year, month: month, day: day,
+            hour: 0, minute: 0, second: 0, millisecond: 0, offset_minutes: 0,
+        })
+    }
+    let sep = substr(s, 10, 1)
+    if sep != "T" && sep != "t" && sep != " " {
+        return Result<DateTime, Str>.Err("expected `T` or space between date and time")
+    }
+    if n < 19 || substr(s, 13, 1) != ":" || substr(s, 16, 1) != ":" {
+        return Result<DateTime, Str>.Err("expected `HH:MM:SS` time component")
+    }
+    let mut hour = 0
+    let mut minute = 0
+    let mut second = 0
+    match parse_digits(s, 11, 2) {
+        Result.Ok(v) => { hour = v; "" }
+        Result.Err(e) => { err = e; "" }
+    }
+    if err != "" { return Result<DateTime, Str>.Err(err) }
+    match parse_digits(s, 14, 2) {
+        Result.Ok(v) => { minute = v; "" }
+        Result.Err(e) => { err = e; "" }
+    }
+    if err != "" { return Result<DateTime, Str>.Err(err) }
+    match parse_digits(s, 17, 2) {
+        Result.Ok(v) => { second = v; "" }
+        Result.Err(e) => { err = e; "" }
+    }
+    if err != "" { return Result<DateTime, Str>.Err(err) }
+    if hour > 23 || minute > 59 || second > 59 {
+        return Result<DateTime, Str>.Err("time component out of range")
+    }
+
+    let mut pos = 19
+    let mut ms = 0
+    if pos < n && substr(s, pos, 1) == "." {
+        pos += 1
+        let mut frac = ""
+        while pos < n {
+            let ch = substr(s, pos, 1)
+            let cp = cp_of(ch)
+            if cp >= 48 && cp <= 57 {
+                frac = frac + ch
+                pos += 1
+            } else {
+                break
+            }
+        }
+        if frac == "" {
+            return Result<DateTime, Str>.Err("expected fractional digits after `.`")
+        }
+        let mut ms_str = frac
+        if len(chars(ms_str)) > 3 {
+            ms_str = substr(ms_str, 0, 3)
+        }
+        while len(chars(ms_str)) < 3 {
+            ms_str = ms_str + "0"
+        }
+        match try_to_int(ms_str) {
+            Option.Some(v) => { ms = v; 0 }
+            Option.None => { 0 }
+        }
+    }
+
+    let mut off_min = 0
+    if pos < n {
+        let tz = substr(s, pos, 1)
+        if tz == "Z" || tz == "z" {
+            if pos + 1 != n {
+                return Result<DateTime, Str>.Err("unexpected trailing characters after `Z`")
+            }
+            off_min = 0
+        } else if tz == "+" || tz == "-" {
+            if pos + 6 != n || substr(s, pos + 3, 1) != ":" {
+                return Result<DateTime, Str>.Err("expected timezone offset `±HH:MM`")
+            }
+            let mut oh = 0
+            let mut om = 0
+            match parse_digits(s, pos + 1, 2) {
+                Result.Ok(v) => { oh = v; "" }
+                Result.Err(e) => { err = e; "" }
+            }
+            if err != "" { return Result<DateTime, Str>.Err(err) }
+            match parse_digits(s, pos + 4, 2) {
+                Result.Ok(v) => { om = v; "" }
+                Result.Err(e) => { err = e; "" }
+            }
+            if err != "" { return Result<DateTime, Str>.Err(err) }
+            if oh > 23 || om > 59 {
+                return Result<DateTime, Str>.Err("timezone offset out of range")
+            }
+            off_min = oh * 60 + om
+            if tz == "-" {
+                off_min = -off_min
+            }
+        } else {
+            return Result<DateTime, Str>.Err("unexpected trailing characters in ISO 8601 string")
+        }
+    }
+
+    return Result<DateTime, Str>.Ok(DateTime {
+        year: year,
+        month: month,
+        day: day,
+        hour: hour,
+        minute: minute,
+        second: second,
+        millisecond: ms,
+        offset_minutes: off_min,
+    })
+}
+
+// Romanized Sanskrit aliases for public entry points.
+pub fn samaya_abhi() -> DateTime { return now_utc() }
+pub fn dinanka(dt: DateTime) -> Str { return format_date(dt) }
+pub fn iso_rachna(dt: DateTime) -> Str { return format_iso(dt) }
+pub fn iso_vishleshan(text: Str) -> Result<DateTime, Str> { return parse_iso(text) }

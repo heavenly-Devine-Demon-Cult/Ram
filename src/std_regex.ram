@@ -1,0 +1,751 @@
+// std:regex - Pure-RAM regular expression engine.
+//
+// Compiles patterns into a compact instruction vector (Thompson/NFA-style
+// bytecode with backtracking execution and cycle-safety budget). Supports:
+//   - literals and `.` (any non-newline char)
+//   - escapes: \d \D \w \W \s \S \n \r \t and escaped metacharacters
+//   - character classes: [abc], [a-z0-9], [^0-9], [\d_]
+//   - anchors: ^ and $
+//   - quantifiers: *, +, ?, *?, +?, ??
+//   - alternation: a|b|c
+//   - capturing groups: (expr) and non-capturing (?:expr)
+
+pub struct Match {
+    text: Str,
+    start: Int,
+    end: Int,
+    groups: [Str],
+}
+
+struct Inst {
+    op: Int,
+    a: Int,
+    b: Int,
+}
+
+struct CharClass {
+    negated: Bool,
+    ranges: [Int], // flat pairs: [lo0, hi0, lo1, hi1, ...]
+}
+
+struct Regex {
+    insts: [Inst],
+    classes: [CharClass],
+    group_count: Int,
+}
+
+struct Frag {
+    start: Int,
+    end: Int,
+}
+
+// Array fields give shared mutable state across parser helpers in both the
+// interpreter and the native C backend (structs are value types in RAM).
+struct Parser {
+    chars: [Str],
+    state: [Int],   // [pos, group_count]
+    insts: [Inst],
+    classes: [CharClass],
+    err_box: [Str], // [error_message]
+}
+
+fn op_char() -> Int { return 1 }
+fn op_any() -> Int { return 2 }
+fn op_class() -> Int { return 3 }
+fn op_bol() -> Int { return 4 }
+fn op_eol() -> Int { return 5 }
+fn op_split() -> Int { return 6 }
+fn op_jmp() -> Int { return 7 }
+fn op_save() -> Int { return 8 }
+fn op_match() -> Int { return 9 }
+
+fn cp_of(ch: Str) -> Int {
+    return codepoint(ch, 0)
+}
+
+fn p_pos(p: Parser) -> Int { return p.state[0] }
+fn p_set_pos(p: Parser, v: Int) -> Unit {
+    let mut st = p.state
+    st[0] = v
+    return
+}
+fn p_groups(p: Parser) -> Int { return p.state[1] }
+fn p_next_group(p: Parser) -> Int {
+    let mut st = p.state
+    let g = st[1] + 1
+    st[1] = g
+    return g
+}
+fn p_err(p: Parser) -> Str { return p.err_box[0] }
+fn p_set_err(p: Parser, msg: Str) -> Unit {
+    let mut eb = p.err_box
+    eb[0] = msg
+    return
+}
+
+fn class_push_range(cc: CharClass, lo: Int, hi: Int) -> CharClass {
+    let mut r = cc.ranges
+    push(r, lo)
+    push(r, hi)
+    return CharClass { negated: cc.negated, ranges: r }
+}
+
+fn class_add_escape(cc: CharClass, esc: Str) -> CharClass {
+    if esc == "d" {
+        return class_push_range(cc, 48, 57)
+    }
+    if esc == "w" {
+        let c1 = class_push_range(cc, 48, 57)
+        let c2 = class_push_range(c1, 65, 90)
+        let c3 = class_push_range(c2, 97, 122)
+        return class_push_range(c3, 95, 95)
+    }
+    if esc == "s" {
+        let c1 = class_push_range(cc, 32, 32)
+        return class_push_range(c1, 9, 13)
+    }
+    if esc == "n" { return class_push_range(cc, 10, 10) }
+    if esc == "r" { return class_push_range(cc, 13, 13) }
+    if esc == "t" { return class_push_range(cc, 9, 9) }
+    let cp = cp_of(esc)
+    return class_push_range(cc, cp, cp)
+}
+
+fn class_matches(cc: CharClass, cp: Int) -> Bool {
+    let n = len(cc.ranges)
+    let mut i = 0
+    let mut hit = false
+    while i + 1 < n {
+        if cp >= cc.ranges[i] && cp <= cc.ranges[i + 1] {
+            hit = true
+            break
+        }
+        i += 2
+    }
+    if cc.negated {
+        return !hit
+    }
+    return hit
+}
+
+fn parser_peek(p: Parser) -> Str {
+    let pos = p_pos(p)
+    if pos >= len(p.chars) {
+        return ""
+    }
+    return p.chars[pos]
+}
+
+fn parser_emit(p: Parser, op: Int, a: Int, b: Int) -> Int {
+    let mut insts = p.insts
+    let idx = len(insts)
+    push(insts, Inst { op: op, a: a, b: b })
+    return idx
+}
+
+fn patch_inst_a(p: Parser, idx: Int, target: Int) -> Unit {
+    let mut insts = p.insts
+    let old = insts[idx]
+    insts[idx] = Inst { op: old.op, a: target, b: old.b }
+    return
+}
+
+fn patch_inst_b(p: Parser, idx: Int, target: Int) -> Unit {
+    let mut insts = p.insts
+    let old = insts[idx]
+    insts[idx] = Inst { op: old.op, a: old.a, b: target }
+    return
+}
+
+fn emit_nop_exit(p: Parser) -> Int {
+    return parser_emit(p, op_jmp(), -1, 0)
+}
+
+fn make_single_class(esc: Str, negated: Bool) -> CharClass {
+    let empty: [Int] = []
+    let cc = CharClass { negated: negated, ranges: empty }
+    if esc == "D" { return class_add_escape(cc, "d") }
+    if esc == "W" { return class_add_escape(cc, "w") }
+    if esc == "S" { return class_add_escape(cc, "s") }
+    return class_add_escape(cc, esc)
+}
+
+fn push_class(p: Parser, cc: CharClass) -> Int {
+    let mut classes = p.classes
+    let cid = len(classes)
+    push(classes, cc)
+    return cid
+}
+
+fn parse_char_class(p: Parser) -> Int {
+    // Assumes '[' was already consumed.
+    let mut neg = false
+    if parser_peek(p) == "^" {
+        neg = true
+        p_set_pos(p, p_pos(p) + 1)
+    }
+    let empty: [Int] = []
+    let mut cc = CharClass { negated: neg, ranges: empty }
+    let mut first = true
+    let total = len(p.chars)
+    while p_pos(p) < total {
+        let pos = p_pos(p)
+        let ch = p.chars[pos]
+        if ch == "]" && !first {
+            p_set_pos(p, pos + 1)
+            let cid = push_class(p, cc)
+            return parser_emit(p, op_class(), cid, 0)
+        }
+        first = false
+        if ch == "\\" {
+            let next_pos = pos + 1
+            if next_pos >= total {
+                p_set_err(p, "trailing backslash in character class")
+                return -1
+            }
+            let esc = p.chars[next_pos]
+            p_set_pos(p, next_pos + 1)
+            cc = class_add_escape(cc, esc)
+        } else {
+            let lo = cp_of(ch)
+            let after_lo = pos + 1
+            if after_lo + 1 < total && p.chars[after_lo] == "-" && p.chars[after_lo + 1] != "]" {
+                let hi_pos = after_lo + 1
+                let hi_ch = p.chars[hi_pos]
+                let mut hi = cp_of(hi_ch)
+                let mut next_pos = hi_pos + 1
+                if hi_ch == "\\" && next_pos < total {
+                    hi = cp_of(p.chars[next_pos])
+                    next_pos += 1
+                }
+                if hi < lo {
+                    p_set_err(p, "invalid character range in class")
+                    return -1
+                }
+                p_set_pos(p, next_pos)
+                cc = class_push_range(cc, lo, hi)
+            } else {
+                p_set_pos(p, after_lo)
+                cc = class_push_range(cc, lo, lo)
+            }
+        }
+    }
+    p_set_err(p, "unclosed character class `[`")
+    return -1
+}
+
+fn parse_atom(p: Parser) -> Frag {
+    let ch = parser_peek(p)
+    if ch == "" {
+        let exit = emit_nop_exit(p)
+        return Frag { start: exit, end: exit }
+    }
+    if ch == "(" {
+        let after_open = p_pos(p) + 1
+        p_set_pos(p, after_open)
+        let mut gid = -1
+        let mut capture = true
+        if after_open + 1 < len(p.chars) && p.chars[after_open] == "?" && p.chars[after_open + 1] == ":" {
+            capture = false
+            p_set_pos(p, after_open + 2)
+        } else {
+            gid = p_next_group(p)
+        }
+        let inner = parse_alt(p)
+        if p_err(p) != "" {
+            return inner
+        }
+        if parser_peek(p) != ")" {
+            p_set_err(p, "unclosed group `(`")
+            return inner
+        }
+        p_set_pos(p, p_pos(p) + 1)
+        if capture {
+            let s_idx = parser_emit(p, op_save(), gid * 2, inner.start)
+            let e_idx = parser_emit(p, op_save(), gid * 2 + 1, 0)
+            let exit = emit_nop_exit(p)
+            patch_inst_a(p, inner.end, e_idx)
+            patch_inst_b(p, e_idx, exit)
+            patch_inst_b(p, s_idx, inner.start)
+            return Frag { start: s_idx, end: exit }
+        }
+        return inner
+    }
+    if ch == "[" {
+        p_set_pos(p, p_pos(p) + 1)
+        let cid_inst = parse_char_class(p)
+        if p_err(p) != "" {
+            return Frag { start: 0, end: 0 }
+        }
+        let exit = emit_nop_exit(p)
+        patch_inst_b(p, cid_inst, exit)
+        return Frag { start: cid_inst, end: exit }
+    }
+    if ch == "." {
+        p_set_pos(p, p_pos(p) + 1)
+        let idx = parser_emit(p, op_any(), 0, 0)
+        let exit = emit_nop_exit(p)
+        patch_inst_b(p, idx, exit)
+        return Frag { start: idx, end: exit }
+    }
+    if ch == "^" {
+        p_set_pos(p, p_pos(p) + 1)
+        let idx = parser_emit(p, op_bol(), 0, 0)
+        let exit = emit_nop_exit(p)
+        patch_inst_b(p, idx, exit)
+        return Frag { start: idx, end: exit }
+    }
+    if ch == "$" {
+        p_set_pos(p, p_pos(p) + 1)
+        let idx = parser_emit(p, op_eol(), 0, 0)
+        let exit = emit_nop_exit(p)
+        patch_inst_b(p, idx, exit)
+        return Frag { start: idx, end: exit }
+    }
+    if ch == "\\" {
+        let next_pos = p_pos(p) + 1
+        if next_pos >= len(p.chars) {
+            p_set_err(p, "trailing backslash in pattern")
+            return Frag { start: 0, end: 0 }
+        }
+        let esc = p.chars[next_pos]
+        p_set_pos(p, next_pos + 1)
+        let mut idx = 0
+        if esc == "d" || esc == "D" || esc == "w" || esc == "W" || esc == "s" || esc == "S" {
+            let neg = esc == "D" || esc == "W" || esc == "S"
+            let cid = push_class(p, make_single_class(esc, neg))
+            idx = parser_emit(p, op_class(), cid, 0)
+        } else if esc == "n" {
+            idx = parser_emit(p, op_char(), 10, 0)
+        } else if esc == "r" {
+            idx = parser_emit(p, op_char(), 13, 0)
+        } else if esc == "t" {
+            idx = parser_emit(p, op_char(), 9, 0)
+        } else {
+            idx = parser_emit(p, op_char(), cp_of(esc), 0)
+        }
+        let exit = emit_nop_exit(p)
+        patch_inst_b(p, idx, exit)
+        return Frag { start: idx, end: exit }
+    }
+    if ch == "*" || ch == "+" || ch == "?" {
+        p_set_err(p, "quantifier `" + ch + "` has nothing to repeat")
+        return Frag { start: 0, end: 0 }
+    }
+    p_set_pos(p, p_pos(p) + 1)
+    let idx = parser_emit(p, op_char(), cp_of(ch), 0)
+    let exit = emit_nop_exit(p)
+    patch_inst_b(p, idx, exit)
+    return Frag { start: idx, end: exit }
+}
+
+fn parse_quantified(p: Parser) -> Frag {
+    let f = parse_atom(p)
+    if p_err(p) != "" {
+        return f
+    }
+    let q = parser_peek(p)
+    if q != "*" && q != "+" && q != "?" {
+        return f
+    }
+    p_set_pos(p, p_pos(p) + 1)
+    let mut lazy = false
+    if parser_peek(p) == "?" {
+        lazy = true
+        p_set_pos(p, p_pos(p) + 1)
+    }
+    let exit = emit_nop_exit(p)
+    let mut split = 0
+    if lazy {
+        split = parser_emit(p, op_split(), exit, f.start)
+    } else {
+        split = parser_emit(p, op_split(), f.start, exit)
+    }
+    if q == "*" {
+        patch_inst_a(p, f.end, split)
+        return Frag { start: split, end: exit }
+    }
+    if q == "+" {
+        patch_inst_a(p, f.end, split)
+        return Frag { start: f.start, end: exit }
+    }
+    patch_inst_a(p, f.end, exit)
+    return Frag { start: split, end: exit }
+}
+
+fn parse_concat(p: Parser) -> Frag {
+    let mut has_first = false
+    let mut first = Frag { start: 0, end: 0 }
+    while p_pos(p) < len(p.chars) {
+        let ch = p.chars[p_pos(p)]
+        if ch == "|" || ch == ")" {
+            break
+        }
+        let next = parse_quantified(p)
+        if p_err(p) != "" {
+            return next
+        }
+        if !has_first {
+            first = next
+            has_first = true
+        } else {
+            patch_inst_a(p, first.end, next.start)
+            first = Frag { start: first.start, end: next.end }
+        }
+    }
+    if !has_first {
+        let exit = emit_nop_exit(p)
+        return Frag { start: exit, end: exit }
+    }
+    return first
+}
+
+fn parse_alt(p: Parser) -> Frag {
+    let mut cur = parse_concat(p)
+    if p_err(p) != "" {
+        return cur
+    }
+    while parser_peek(p) == "|" {
+        p_set_pos(p, p_pos(p) + 1)
+        let right = parse_concat(p)
+        if p_err(p) != "" {
+            return right
+        }
+        let exit = emit_nop_exit(p)
+        let split = parser_emit(p, op_split(), cur.start, right.start)
+        patch_inst_a(p, cur.end, exit)
+        patch_inst_a(p, right.end, exit)
+        cur = Frag { start: split, end: exit }
+    }
+    return cur
+}
+
+fn compile(pattern: Str) -> Result<Regex, Str> {
+    let empty_insts: [Inst] = []
+    let empty_classes: [CharClass] = []
+    let p = Parser {
+        chars: chars(pattern),
+        state: [0, 0],
+        insts: empty_insts,
+        classes: empty_classes,
+        err_box: [""],
+    }
+    let body = parse_alt(p)
+    if p_err(p) != "" {
+        return Result<Regex, Str>.Err(p_err(p))
+    }
+    if p_pos(p) < len(p.chars) {
+        return Result<Regex, Str>.Err("unexpected `)` in pattern")
+    }
+    let _s0 = parser_emit(p, op_save(), 0, body.start)
+    let s1 = parser_emit(p, op_save(), 1, 0)
+    let done = parser_emit(p, op_match(), 0, 0)
+    patch_inst_a(p, body.end, s1)
+    patch_inst_b(p, s1, done)
+    return Result<Regex, Str>.Ok(Regex {
+        insts: p.insts,
+        classes: p.classes,
+        group_count: p_groups(p),
+    })
+}
+
+fn entry_pc(rx: Regex) -> Int {
+    return len(rx.insts) - 3
+}
+
+fn exec_from(rx: Regex, text_cps: [Int], start_pc: Int, start_pos: Int, saves: [Int], steps: [Int]) -> Bool {
+    let total = len(text_cps)
+    let mut pc = start_pc
+    let mut pos = start_pos
+    let mut s = saves
+    let mut st = steps
+    while true {
+        st[0] = st[0] + 1
+        if st[0] > 200000 {
+            return false
+        }
+        let inst = rx.insts[pc]
+        let op = inst.op
+        if op == op_match() {
+            return true
+        }
+        if op == op_jmp() {
+            pc = inst.a
+        } else if op == op_char() {
+            if pos >= total || text_cps[pos] != inst.a {
+                return false
+            }
+            pos += 1
+            pc = inst.b
+        } else if op == op_any() {
+            if pos >= total || text_cps[pos] == 10 {
+                return false
+            }
+            pos += 1
+            pc = inst.b
+        } else if op == op_class() {
+            if pos >= total || !class_matches(rx.classes[inst.a], text_cps[pos]) {
+                return false
+            }
+            pos += 1
+            pc = inst.b
+        } else if op == op_bol() {
+            if pos != 0 && text_cps[pos - 1] != 10 {
+                return false
+            }
+            pc = inst.b
+        } else if op == op_eol() {
+            if pos != total && text_cps[pos] != 10 {
+                return false
+            }
+            pc = inst.b
+        } else if op == op_save() {
+            let slot = inst.a
+            let prev = s[slot]
+            s[slot] = pos
+            let ok = exec_from(rx, text_cps, inst.b, pos, s, st)
+            if ok {
+                return true
+            }
+            s[slot] = prev
+            return false
+        } else if op == op_split() {
+            if exec_from(rx, text_cps, inst.a, pos, s, st) {
+                return true
+            }
+            pc = inst.b
+        } else {
+            return false
+        }
+    }
+    return false
+}
+
+fn text_to_cps(text: Str) -> [Int] {
+    let gs = chars(text)
+    let mut cps: [Int] = []
+    for g in gs {
+        push(cps, cp_of(g))
+    }
+    return cps
+}
+
+fn make_saves(group_count: Int) -> [Int] {
+    let total = (group_count + 1) * 2
+    let mut saves: [Int] = []
+    let mut i = 0
+    while i < total {
+        push(saves, -1)
+        i += 1
+    }
+    return saves
+}
+
+fn find_with_rx(rx: Regex, text: Str, text_cps: [Int], from_pos: Int) -> Option<Match> {
+    let total = len(text_cps)
+    let mut start = from_pos
+    while start <= total {
+        let saves = make_saves(rx.group_count)
+        let steps: [Int] = [0]
+        if exec_from(rx, text_cps, entry_pc(rx), start, saves, steps) {
+            let ms = saves[0]
+            let me = saves[1]
+            let mut groups: [Str] = []
+            let mut g = 1
+            while g <= rx.group_count {
+                let gs = saves[g * 2]
+                let ge = saves[g * 2 + 1]
+                if gs >= 0 && ge >= gs {
+                    push(groups, substr(text, gs, ge - gs))
+                } else {
+                    push(groups, "")
+                }
+                g += 1
+            }
+            return Option<Match>.Some(Match {
+                text: substr(text, ms, me - ms),
+                start: ms,
+                end: me,
+                groups: groups,
+            })
+        }
+        start += 1
+    }
+    return Option<Match>.None
+}
+
+pub fn is_match(pattern: Str, text: Str) -> Result<Bool, Str> {
+    return match compile(pattern) {
+        Result.Err(e) => Result<Bool, Str>.Err(e),
+        Result.Ok(rx) => {
+            let cps = text_to_cps(text)
+            let found = match find_with_rx(rx, text, cps, 0) {
+                Option.Some(_) => true,
+                Option.None => false,
+            }
+            Result<Bool, Str>.Ok(found)
+        }
+    }
+}
+
+pub fn find(pattern: Str, text: Str) -> Result<Option<Match>, Str> {
+    return match compile(pattern) {
+        Result.Err(e) => Result<Option<Match>, Str>.Err(e),
+        Result.Ok(rx) => {
+            let cps = text_to_cps(text)
+            Result<Option<Match>, Str>.Ok(find_with_rx(rx, text, cps, 0))
+        }
+    }
+}
+
+pub fn find_all(pattern: Str, text: Str) -> Result<[Match], Str> {
+    return match compile(pattern) {
+        Result.Err(e) => Result<[Match], Str>.Err(e),
+        Result.Ok(rx) => {
+            let cps = text_to_cps(text)
+            let total = len(cps)
+            let mut out: [Match] = []
+            let mut pos = 0
+            while pos <= total {
+                let m = find_with_rx(rx, text, cps, pos)
+                let mut done = false
+                match m {
+                    Option.None => { done = true; 0 }
+                    Option.Some(hit) => {
+                        push(out, hit)
+                        if hit.end > hit.start {
+                            pos = hit.end
+                        } else {
+                            pos = hit.end + 1
+                        }
+                        0
+                    }
+                }
+                if done {
+                    break
+                }
+            }
+            Result<[Match], Str>.Ok(out)
+        }
+    }
+}
+
+pub fn replace(pattern: Str, text: Str, replacement: Str) -> Result<Str, Str> {
+    return match compile(pattern) {
+        Result.Err(e) => Result<Str, Str>.Err(e),
+        Result.Ok(rx) => {
+            let cps = text_to_cps(text)
+            let total = len(cps)
+            let out = match find_with_rx(rx, text, cps, 0) {
+                Option.None => text,
+                Option.Some(hit) => {
+                    let prefix = substr(text, 0, hit.start)
+                    let suffix = substr(text, hit.end, total - hit.end)
+                    prefix + replacement + suffix
+                }
+            }
+            Result<Str, Str>.Ok(out)
+        }
+    }
+}
+
+pub fn replace_all(pattern: Str, text: Str, replacement: Str) -> Result<Str, Str> {
+    return match compile(pattern) {
+        Result.Err(e) => Result<Str, Str>.Err(e),
+        Result.Ok(rx) => {
+            let cps = text_to_cps(text)
+            let total = len(cps)
+            let mut out = ""
+            let mut last = 0
+            let mut pos = 0
+            while pos <= total {
+                let m = find_with_rx(rx, text, cps, pos)
+                let mut done = false
+                match m {
+                    Option.None => { done = true; 0 }
+                    Option.Some(hit) => {
+                        out = out + substr(text, last, hit.start - last) + replacement
+                        last = hit.end
+                        if hit.end > hit.start {
+                            pos = hit.end
+                        } else {
+                            if hit.end < total {
+                                out = out + substr(text, hit.end, 1)
+                                last = hit.end + 1
+                            }
+                            pos = hit.end + 1
+                        }
+                        0
+                    }
+                }
+                if done {
+                    break
+                }
+            }
+            if last < total {
+                out = out + substr(text, last, total - last)
+            }
+            Result<Str, Str>.Ok(out)
+        }
+    }
+}
+
+pub fn split(pattern: Str, text: Str) -> Result<[Str], Str> {
+    return match compile(pattern) {
+        Result.Err(e) => Result<[Str], Str>.Err(e),
+        Result.Ok(rx) => {
+            let cps = text_to_cps(text)
+            let total = len(cps)
+            let mut out: [Str] = []
+            let mut last = 0
+            let mut pos = 0
+            while pos <= total {
+                let m = find_with_rx(rx, text, cps, pos)
+                let mut done = false
+                match m {
+                    Option.None => { done = true; 0 }
+                    Option.Some(hit) => {
+                        push(out, substr(text, last, hit.start - last))
+                        last = hit.end
+                        if hit.end > hit.start {
+                            pos = hit.end
+                        } else {
+                            pos = hit.end + 1
+                        }
+                        0
+                    }
+                }
+                if done {
+                    break
+                }
+            }
+            push(out, substr(text, last, total - last))
+            Result<[Str], Str>.Ok(out)
+        }
+    }
+}
+
+// Romanized Sanskrit aliases for public entry points.
+pub fn melan_asti(pattern: Str, text: Str) -> Result<Bool, Str> {
+    return is_match(pattern, text)
+}
+
+pub fn anveshan(pattern: Str, text: Str) -> Result<Option<Match>, Str> {
+    return find(pattern, text)
+}
+
+pub fn sab_anveshan(pattern: Str, text: Str) -> Result<[Match], Str> {
+    return find_all(pattern, text)
+}
+
+pub fn pratisthap(pattern: Str, text: Str, replacement: Str) -> Result<Str, Str> {
+    return replace(pattern, text, replacement)
+}
+
+pub fn sab_pratisthap(pattern: Str, text: Str, replacement: Str) -> Result<Str, Str> {
+    return replace_all(pattern, text, replacement)
+}
+
+pub fn vibhaj(pattern: Str, text: Str) -> Result<[Str], Str> {
+    return split(pattern, text)
+}
