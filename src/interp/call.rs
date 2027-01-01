@@ -293,35 +293,58 @@ impl<'a> Interp<'a> {
                         let clo = self.expect_callback(&args[1], &expected, label, line)?;
                         let mut items = arr.borrow().items.clone();
                         let len = items.len();
-                        let mut i = 1usize;
-                        while i < len {
-                            let key = items[i].clone();
-                            let mut j = i;
-                            while j > 0 {
-                                let cmp = self.call_closure(
-                                    clo.clone(),
-                                    vec![items[j - 1].clone(), key.clone()],
-                                    line,
-                                )?;
-                                let c = match cmp {
-                                    Value::Int(c) => c,
-                                    other => {
-                                        return err(format!(
-                                            "{}: `{}` comparator must return Int, found {}",
+                        if len > 1 {
+                            let mut buf = items.clone();
+                            let mut width = 1usize;
+                            while width < len {
+                                let mut left = 0usize;
+                                while left < len {
+                                    let mid = (left + width).min(len);
+                                    let right = (left + width * 2).min(len);
+                                    let mut i = left;
+                                    let mut j = mid;
+                                    let mut dst = left;
+                                    while i < mid && j < right {
+                                        let cmp = self.call_closure(
+                                            clo.clone(),
+                                            vec![items[i].clone(), items[j].clone()],
                                             line,
-                                            label,
-                                            other.ty_name()
-                                        ))
+                                        )?;
+                                        let c = match cmp {
+                                            Value::Int(c) => c,
+                                            other => {
+                                                return err(format!(
+                                                    "{}: `{}` comparator must return Int, found {}",
+                                                    line,
+                                                    label,
+                                                    other.ty_name()
+                                                ))
+                                            }
+                                        };
+                                        if c <= 0 {
+                                            buf[dst] = items[i].clone();
+                                            i += 1;
+                                        } else {
+                                            buf[dst] = items[j].clone();
+                                            j += 1;
+                                        }
+                                        dst += 1;
                                     }
-                                };
-                                if c <= 0 {
-                                    break;
+                                    while i < mid {
+                                        buf[dst] = items[i].clone();
+                                        i += 1;
+                                        dst += 1;
+                                    }
+                                    while j < right {
+                                        buf[dst] = items[j].clone();
+                                        j += 1;
+                                        dst += 1;
+                                    }
+                                    left += width * 2;
                                 }
-                                items[j] = items[j - 1].clone();
-                                j -= 1;
+                                std::mem::swap(&mut items, &mut buf);
+                                width *= 2;
                             }
-                            items[j] = key;
-                            i += 1;
                         }
                         return Ok(Value::Array(Rc::new(RefCell::new(ArrVal { elem, items }))));
                     }

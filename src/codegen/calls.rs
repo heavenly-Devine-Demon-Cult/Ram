@@ -589,13 +589,20 @@ impl Cg {
                     let src = self.fresh("ssrc");
                     let fvar = self.fresh("sfn");
                     let out = self.fresh("sout");
+                    let buf = self.fresh("sbuf");
+                    let n = self.fresh("sn");
+                    let w = self.fresh("sw");
+                    let left = self.fresh("sl");
+                    let mid = self.fresh("sm");
+                    let right = self.fresh("sr");
                     let i = self.fresh("si");
                     let j = self.fresh("sj");
-                    let key = self.fresh("skey");
+                    let dst = self.fresh("sd");
                     let av = self.fresh("sav");
                     let k = self.fresh("sk");
+                    let tmp = self.fresh("stmp");
                     let code = format!(
-                        "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; RamArr* {out} = ram_arr_new({src}->len); for (int64_t {k} = 0; {k} < {src}->len; {k}++) {{ ram_arr_push({out}, {src}->data[{k}]); }} for (int64_t {i} = 1; {i} < {out}->len; {i}++) {{ uint64_t {key} = {out}->data[{i}]; int64_t {j} = {i} - 1; while ({j} >= 0) {{ uint64_t {av}[2]; {av}[0] = {out}->data[{j}]; {av}[1] = {key}; uint64_t __ram_cmp = ram_closure_call({fvar}, 2, {av}); if ((int64_t)__ram_cmp <= 0) break; {out}->data[{j} + 1] = {out}->data[{j}]; {j}--; }} {out}->data[{j} + 1] = {key}; }} {out}; }})"
+                        "({{ RamArr* {src} = {ac}; RamClosure* {fvar} = {fc}; int64_t {n} = {src}->len; RamArr* {out} = ram_arr_new({n}); for (int64_t {k} = 0; {k} < {n}; {k}++) {{ ram_arr_push({out}, {src}->data[{k}]); }} if ({n} > 1) {{ RamArr* {buf} = ram_arr_new({n}); {buf}->len = {n}; for (int64_t {w} = 1; {w} < {n}; {w} *= 2) {{ for (int64_t {left} = 0; {left} < {n}; {left} += {w} * 2) {{ int64_t {mid} = {left} + {w}; if ({mid} > {n}) {mid} = {n}; int64_t {right} = {left} + {w} * 2; if ({right} > {n}) {right} = {n}; int64_t {i} = {left}, {j} = {mid}, {dst} = {left}; while ({i} < {mid} && {j} < {right}) {{ uint64_t {av}[2]; {av}[0] = {out}->data[{i}]; {av}[1] = {out}->data[{j}]; if ((int64_t)ram_closure_call({fvar}, 2, {av}) <= 0) {{ {buf}->data[{dst}++] = {out}->data[{i}++]; }} else {{ {buf}->data[{dst}++] = {out}->data[{j}++]; }} }} while ({i} < {mid}) {{ {buf}->data[{dst}++] = {out}->data[{i}++]; }} while ({j} < {right}) {{ {buf}->data[{dst}++] = {out}->data[{j}++]; }} }} RamArr* {tmp} = {out}; {out} = {buf}; {buf} = {tmp}; }} }} {out}; }})"
                     );
                     return Ok((code, at));
                 }

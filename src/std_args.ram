@@ -1,0 +1,128 @@
+// std:args - Pure-RAM command-line argument parser.
+//
+// Supports:
+//   - long options:   --name value, --name=value, --flag
+//   - short flags:    -v, -abc (grouped flags)
+//   - separator:      -- (everything after is treated as positional)
+//   - positionals:    collected in order
+
+pub struct ParsedArgs {
+    flags: [Str],
+    options: Map<Str>,
+    positionals: [Str],
+}
+
+fn contains_str(xs: [Str], needle: Str) -> Bool {
+    for x in xs {
+        if x == needle { return true }
+    }
+    return false
+}
+
+fn next_starts_with_dash(raw: [Str], idx: Int) -> Bool {
+    if idx >= len(raw) { return true }
+    let s = raw[idx]
+    return s != "-" && starts_with(s, "-")
+}
+
+pub fn parse(raw: [Str]) -> ParsedArgs {
+    let mut flags: [Str] = []
+    let mut options: Map<Str> = Map<Str>()
+    let mut positionals: [Str] = []
+    let mut after_sep = false
+    let n = len(raw)
+    let mut i = 0
+
+    while i < n {
+        let tok = raw[i]
+        if after_sep {
+            push(positionals, tok)
+            i += 1
+        } else if tok == "--" {
+            after_sep = true
+            i += 1
+        } else if starts_with(tok, "--") {
+            let body = substr(tok, 2, len(chars(tok)) - 2)
+            let eq = index_of(body, "=")
+            if eq >= 0 {
+                let key = substr(body, 0, eq)
+                let val = substr(body, eq + 1, len(chars(body)) - eq - 1)
+                map_set(options, key, val)
+                i += 1
+            } else if i + 1 < n && !next_starts_with_dash(raw, i + 1) {
+                map_set(options, body, raw[i + 1])
+                i += 2
+            } else {
+                if !contains_str(flags, body) {
+                    push(flags, body)
+                }
+                i += 1
+            }
+        } else if len(chars(tok)) > 1 && starts_with(tok, "-") {
+            let gs = chars(tok)
+            let mut k = 1
+            while k < len(gs) {
+                let ch = gs[k]
+                if !contains_str(flags, ch) {
+                    push(flags, ch)
+                }
+                k += 1
+            }
+            i += 1
+        } else {
+            push(positionals, tok)
+            i += 1
+        }
+    }
+
+    return ParsedArgs { flags: flags, options: options, positionals: positionals }
+}
+
+pub fn parse_env() -> ParsedArgs {
+    return parse(args())
+}
+
+pub fn has_flag(parsed: ParsedArgs, name: Str) -> Bool {
+    return contains_str(parsed.flags, name) || map_has(parsed.options, name)
+}
+
+pub fn get(parsed: ParsedArgs, name: Str) -> Option<Str> {
+    return map_get(parsed.options, name)
+}
+
+pub fn get_or(parsed: ParsedArgs, name: Str, fallback: Str) -> Str {
+    return match map_get(parsed.options, name) {
+        Option.Some(v) => v,
+        Option.None => fallback,
+    }
+}
+
+pub fn get_int(parsed: ParsedArgs, name: Str) -> Option<Int> {
+    return match map_get(parsed.options, name) {
+        Option.Some(v) => try_to_int(v),
+        Option.None => Option<Int>.None,
+    }
+}
+
+pub fn get_bool(parsed: ParsedArgs, name: Str) -> Bool {
+    if contains_str(parsed.flags, name) {
+        return true
+    }
+    return match map_get(parsed.options, name) {
+        Option.Some(v) => {
+            let low = to_lower(trim(v))
+            low == "true" || low == "1" || low == "yes" || low == "on"
+        }
+        Option.None => false,
+    }
+}
+
+pub fn positionals(parsed: ParsedArgs) -> [Str] {
+    return parsed.positionals
+}
+
+// Romanized Sanskrit aliases.
+pub fn vishleshan(raw: [Str]) -> ParsedArgs { return parse(raw) }
+pub fn dhwaj_asti(parsed: ParsedArgs, name: Str) -> Bool { return has_flag(parsed, name) }
+pub fn man_grah(parsed: ParsedArgs, name: Str) -> Option<Str> { return get(parsed, name) }
+pub fn ank_grah(parsed: ParsedArgs, name: Str) -> Option<Int> { return get_int(parsed, name) }

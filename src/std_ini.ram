@@ -1,0 +1,135 @@
+// std:ini - Pure-RAM INI configuration parser and serializer.
+//
+// Supports [sections], `#` and `;` comments, `key = value` pairs, double-quoted
+// values, global (pre-section) keys under "", and typed getters.
+
+pub struct Ini {
+    sections: Map<Map<Str>>,
+}
+
+pub fn empty() -> Ini {
+    let sections: Map<Map<Str>> = Map<Map<Str>>()
+    return Ini { sections: sections }
+}
+
+fn unquote_value(v: Str) -> Str {
+    let t = trim(v)
+    let n = len(chars(t))
+    if n >= 2 && starts_with(t, "\"") && ends_with(t, "\"") {
+        let inner = substr(t, 1, n - 2)
+        return replace(replace(inner, "\\\"", "\""), "\\n", "\n")
+    }
+    return t
+}
+
+fn escape_value(v: Str) -> Str {
+    if contains(v, "\n") || starts_with(v, " ") || ends_with(v, " ") || contains(v, ";") || contains(v, "#") {
+        return "\"" + replace(replace(v, "\"", "\\\""), "\n", "\\n") + "\""
+    }
+    return v
+}
+
+pub fn parse(text: Str) -> Result<Ini, Str> {
+    let mut sections: Map<Map<Str>> = Map<Map<Str>>()
+    let mut cur_name = ""
+    let mut cur_map: Map<Str> = Map<Str>()
+    let lines = split(replace(text, "\r\n", "\n"), "\n")
+    let mut ln = 0
+
+    for raw_line in lines {
+        ln += 1
+        let line = trim(raw_line)
+        if line == "" || starts_with(line, "#") || starts_with(line, ";") {
+            continue
+        }
+        if starts_with(line, "[") {
+            if !ends_with(line, "]") {
+                return Result<Ini, Str>.Err("unclosed section header at line " + to_str(ln))
+            }
+            if len(map_keys(cur_map)) > 0 || cur_name != "" {
+                map_set(sections, cur_name, cur_map)
+            }
+            cur_name = trim(substr(line, 1, len(chars(line)) - 2))
+            if cur_name == "" {
+                return Result<Ini, Str>.Err("empty section name at line " + to_str(ln))
+            }
+            cur_map = match map_get(sections, cur_name) {
+                Option.Some(existing) => existing,
+                Option.None => Map<Str>(),
+            }
+        } else {
+            let eq = index_of(line, "=")
+            if eq <= 0 {
+                return Result<Ini, Str>.Err("expected `key = value` at line " + to_str(ln))
+            }
+            let key = trim(substr(line, 0, eq))
+            let val = unquote_value(substr(line, eq + 1, len(chars(line)) - eq - 1))
+            if key == "" {
+                return Result<Ini, Str>.Err("empty key at line " + to_str(ln))
+            }
+            map_set(cur_map, key, val)
+        }
+    }
+
+    if len(map_keys(cur_map)) > 0 || cur_name != "" {
+        map_set(sections, cur_name, cur_map)
+    }
+    return Result<Ini, Str>.Ok(Ini { sections: sections })
+}
+
+pub fn get(ini: Ini, section: Str, key: Str) -> Option<Str> {
+    return match map_get(ini.sections, section) {
+        Option.Some(m) => map_get(m, key),
+        Option.None => Option<Str>.None,
+    }
+}
+
+pub fn get_int(ini: Ini, section: Str, key: Str) -> Option<Int> {
+    return match get(ini, section, key) {
+        Option.Some(v) => try_to_int(v),
+        Option.None => Option<Int>.None,
+    }
+}
+
+pub fn get_bool(ini: Ini, section: Str, key: Str) -> Option<Bool> {
+    return match get(ini, section, key) {
+        Option.None => Option<Bool>.None,
+        Option.Some(v) => {
+            let low = to_lower(trim(v))
+            if low == "true" || low == "1" || low == "yes" || low == "on" {
+                Option<Bool>.Some(true)
+            } else if low == "false" || low == "0" || low == "no" || low == "off" {
+                Option<Bool>.Some(false)
+            } else {
+                Option<Bool>.None
+            }
+        }
+    }
+}
+
+pub fn section_names(ini: Ini) -> [Str] {
+    return map_keys(ini.sections)
+}
+
+pub fn stringify(ini: Ini) -> Str {
+    let mut blocks: [Str] = []
+    for pair in ini.sections.iter() {
+        let name: Str = pair.0
+        let sec: Map<Str> = pair.1
+        let mut lines: [Str] = []
+        if name != "" {
+            push(lines, "[" + name + "]")
+        }
+        for kv in sec.iter() {
+            let k: Str = kv.0
+            let v: Str = kv.1
+            push(lines, k + " = " + escape_value(v))
+        }
+        push(blocks, join(lines, "\n"))
+    }
+    return join(blocks, "\n\n")
+}
+
+// Romanized Sanskrit aliases.
+pub fn vishleshan(text: Str) -> Result<Ini, Str> { return parse(text) }
+pub fn rachna(ini: Ini) -> Str { return stringify(ini) }

@@ -238,6 +238,8 @@ fn std_module_source(name: &str) -> Option<&'static str> {
         "regex" => Some(include_str!("std_regex.ram")),
         "datetime" => Some(include_str!("std_datetime.ram")),
         "math" => Some(include_str!("std_math.ram")),
+        "args" => Some(include_str!("std_args.ram")),
+        "ini" => Some(include_str!("std_ini.ram")),
         _ => None,
     }
 }
@@ -289,7 +291,7 @@ impl Loader {
                         if let Some(std_name) = path.strip_prefix("std:") {
                             let Some(source) = std_module_source(std_name) else {
                                 return Err(format!(
-                                    "{}:{}: unknown standard module `{}` (available: std:json, std:url, std:http, std:tui, std:gui, std:csv, std:regex, std:datetime, std:math)",
+                                    "{}:{}: unknown standard module `{}` (available: std:json, std:url, std:http, std:tui, std:gui, std:csv, std:regex, std:datetime, std:math, std:args, std:ini)",
                                     display, line, path
                                 ));
                             };
