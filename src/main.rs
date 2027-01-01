@@ -13,12 +13,14 @@
 //!   ram doc [file.ram]             print Markdown API documentation
 //!   ram lsp                        start the stdio language server
 //!   ram repl                       start an interactive REPL session
+//!   ram bench <file.ram>           benchmark interpreter vs native execution
 //!   ram version                    print version
 //!
 //! RAM is an independent project: Sanskrit-native, English-aliased,
 //! general-purpose and designed for performance and portability.
 
 mod ast;
+mod bench;
 mod builtins;
 mod codegen;
 mod concurrency;
@@ -70,6 +72,7 @@ USAGE:
     ram doc [file.ram]                 Print Markdown API documentation
     ram lsp                            Start the stdio Language Server Protocol server
     ram repl                           Start an interactive REPL session
+    ram bench <file.ram> [options]     Benchmark interpreter vs native (--runs, --json)
     ram version                        Print version
     ram help                           Show this help
 
@@ -319,6 +322,67 @@ fn run_cli() {
             if code != 0 {
                 std::process::exit(code);
             }
+        }
+        "bench" => {
+            let mut file: Option<String> = None;
+            let mut runs: usize = 5;
+            let mut use_interp = false;
+            let mut use_native = false;
+            let mut json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--runs" | "-n" => {
+                        if i + 1 >= args.len() {
+                            die("missing value after --runs");
+                        }
+                        runs = args[i + 1]
+                            .parse::<usize>()
+                            .unwrap_or_else(|_| die("invalid integer for --runs"));
+                        i += 2;
+                    }
+                    "--interp" => {
+                        use_interp = true;
+                        i += 1;
+                    }
+                    "--native" => {
+                        use_native = true;
+                        i += 1;
+                    }
+                    "--json" => {
+                        json = true;
+                        i += 1;
+                    }
+                    a if a.starts_with('-') => {
+                        die(&format!(
+                            "unknown bench option `{}` (usage: ram bench <file.ram> [--runs N] [--interp|--native] [--json])",
+                            a
+                        ));
+                    }
+                    a => {
+                        if file.is_some() {
+                            die("usage: ram bench <file.ram> [--runs N] [--interp|--native] [--json]");
+                        }
+                        file = Some(a.to_string());
+                        i += 1;
+                    }
+                }
+            }
+            let Some(file) = file else {
+                die("usage: ram bench <file.ram> [--runs N] [--interp|--native] [--json]");
+            };
+            if !use_interp && !use_native {
+                use_interp = true;
+                use_native = true;
+            }
+            let opts = bench::BenchOptions {
+                file,
+                runs,
+                interp: use_interp,
+                native: use_native,
+                json,
+            };
+            bench::run(&opts).unwrap_or_else(|e| die(&e));
         }
         "version" | "--version" | "-V" => {
             println!("ram {}", VERSION);

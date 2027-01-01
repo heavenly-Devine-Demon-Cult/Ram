@@ -240,6 +240,8 @@ fn std_module_source(name: &str) -> Option<&'static str> {
         "math" => Some(include_str!("std_math.ram")),
         "args" => Some(include_str!("std_args.ram")),
         "ini" => Some(include_str!("std_ini.ram")),
+        "uuid" => Some(include_str!("std_uuid.ram")),
+        "semver" => Some(include_str!("std_semver.ram")),
         _ => None,
     }
 }
@@ -291,7 +293,7 @@ impl Loader {
                         if let Some(std_name) = path.strip_prefix("std:") {
                             let Some(source) = std_module_source(std_name) else {
                                 return Err(format!(
-                                    "{}:{}: unknown standard module `{}` (available: std:json, std:url, std:http, std:tui, std:gui, std:csv, std:regex, std:datetime, std:math, std:args, std:ini)",
+                                    "{}:{}: unknown standard module `{}` (available: std:json, std:url, std:http, std:tui, std:gui, std:csv, std:regex, std:datetime, std:math, std:args, std:ini, std:uuid, std:semver)",
                                     display, line, path
                                 ));
                             };

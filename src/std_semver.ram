@@ -1,0 +1,188 @@
+// std:semver - Pure-RAM Semantic Versioning (SemVer 2.0) parser, comparator, and range matcher.
+
+pub struct Version {
+    major: Int,
+    minor: Int,
+    patch: Int,
+    pre: Str,
+}
+
+fn parse_uint(s: Str) -> Result<Int, Str> {
+    if s == "" {
+        return Result<Int, Str>.Err("empty version number")
+    }
+    let gs = chars(s)
+    for g in gs {
+        let cp = codepoint(g, 0)
+        if cp < 48 || cp > 57 {
+            return Result<Int, Str>.Err("invalid version number `" + s + "`")
+        }
+    }
+    return match try_to_int(s) {
+        Option.Some(v) => Result<Int, Str>.Ok(v),
+        Option.None => Result<Int, Str>.Err("version number out of range: `" + s + "`"),
+    }
+}
+
+pub fn parse(text: Str) -> Result<Version, Str> {
+    let mut s = trim(text)
+    if starts_with(s, "v") || starts_with(s, "V") {
+        s = substr(s, 1, len(chars(s)) - 1)
+    }
+    // Strip optional build metadata (+build)
+    let plus = index_of(s, "+")
+    if plus >= 0 {
+        s = substr(s, 0, plus)
+    }
+    let mut pre = ""
+    let dash = index_of(s, "-")
+    if dash >= 0 {
+        pre = substr(s, dash + 1, len(chars(s)) - dash - 1)
+        s = substr(s, 0, dash)
+    }
+    let parts = split(s, ".")
+    if len(parts) != 3 {
+        return Result<Version, Str>.Err("expected `major.minor.patch`, got `" + text + "`")
+    }
+    let mut major = 0
+    let mut minor = 0
+    let mut patch = 0
+    let mut err = ""
+    match parse_uint(parts[0]) {
+        Result.Ok(v) => { major = v; 0 }
+        Result.Err(e) => { err = e; 0 }
+    }
+    if err != "" { return Result<Version, Str>.Err(err) }
+    match parse_uint(parts[1]) {
+        Result.Ok(v) => { minor = v; 0 }
+        Result.Err(e) => { err = e; 0 }
+    }
+    if err != "" { return Result<Version, Str>.Err(err) }
+    match parse_uint(parts[2]) {
+        Result.Ok(v) => { patch = v; 0 }
+        Result.Err(e) => { err = e; 0 }
+    }
+    if err != "" { return Result<Version, Str>.Err(err) }
+    return Result<Version, Str>.Ok(Version {
+        major: major,
+        minor: minor,
+        patch: patch,
+        pre: pre,
+    })
+}
+
+pub fn format(v: Version) -> Str {
+    let base = to_str(v.major) + "." + to_str(v.minor) + "." + to_str(v.patch)
+    if v.pre == "" {
+        return base
+    }
+    return base + "-" + v.pre
+}
+
+pub fn compare(a: Version, b: Version) -> Int {
+    if a.major != b.major {
+        if a.major < b.major { return -1 }
+        return 1
+    }
+    if a.minor != b.minor {
+        if a.minor < b.minor { return -1 }
+        return 1
+    }
+    if a.patch != b.patch {
+        if a.patch < b.patch { return -1 }
+        return 1
+    }
+    if a.pre == b.pre { return 0 }
+    if a.pre == "" { return 1 }
+    if b.pre == "" { return -1 }
+    if a.pre < b.pre { return -1 }
+    return 1
+}
+
+pub fn eq(a: Version, b: Version) -> Bool { return compare(a, b) == 0 }
+pub fn lt(a: Version, b: Version) -> Bool { return compare(a, b) < 0 }
+pub fn gt(a: Version, b: Version) -> Bool { return compare(a, b) > 0 }
+
+pub fn bump_major(v: Version) -> Version {
+    return Version { major: v.major + 1, minor: 0, patch: 0, pre: "" }
+}
+
+pub fn bump_minor(v: Version) -> Version {
+    return Version { major: v.major, minor: v.minor + 1, patch: 0, pre: "" }
+}
+
+pub fn bump_patch(v: Version) -> Version {
+    return Version { major: v.major, minor: v.minor, patch: v.patch + 1, pre: "" }
+}
+
+pub fn satisfies(v: Version, req: Str) -> Result<Bool, Str> {
+    let r = trim(req)
+    if r == "" || r == "*" {
+        return Result<Bool, Str>.Ok(true)
+    }
+    let n = len(chars(r))
+    if starts_with(r, ">=") {
+        return match parse(substr(r, 2, n - 2)) {
+            Result.Ok(target) => Result<Bool, Str>.Ok(compare(v, target) >= 0),
+            Result.Err(e) => Result<Bool, Str>.Err(e),
+        }
+    }
+    if starts_with(r, "<=") {
+        return match parse(substr(r, 2, n - 2)) {
+            Result.Ok(target) => Result<Bool, Str>.Ok(compare(v, target) <= 0),
+            Result.Err(e) => Result<Bool, Str>.Err(e),
+        }
+    }
+    if starts_with(r, ">") {
+        return match parse(substr(r, 1, n - 1)) {
+            Result.Ok(target) => Result<Bool, Str>.Ok(compare(v, target) > 0),
+            Result.Err(e) => Result<Bool, Str>.Err(e),
+        }
+    }
+    if starts_with(r, "<") {
+        return match parse(substr(r, 1, n - 1)) {
+            Result.Ok(target) => Result<Bool, Str>.Ok(compare(v, target) < 0),
+            Result.Err(e) => Result<Bool, Str>.Err(e),
+        }
+    }
+    if starts_with(r, "=") {
+        return match parse(substr(r, 1, n - 1)) {
+            Result.Ok(target) => Result<Bool, Str>.Ok(compare(v, target) == 0),
+            Result.Err(e) => Result<Bool, Str>.Err(e),
+        }
+    }
+    if starts_with(r, "^") {
+        return match parse(substr(r, 1, n - 1)) {
+            Result.Err(e) => Result<Bool, Str>.Err(e),
+            Result.Ok(base) => {
+                let upper = if base.major > 0 {
+                    Version { major: base.major + 1, minor: 0, patch: 0, pre: "" }
+                } else if base.minor > 0 {
+                    Version { major: 0, minor: base.minor + 1, patch: 0, pre: "" }
+                } else {
+                    Version { major: 0, minor: 0, patch: base.patch + 1, pre: "" }
+                }
+                Result<Bool, Str>.Ok(compare(v, base) >= 0 && compare(v, upper) < 0)
+            }
+        }
+    }
+    if starts_with(r, "~") {
+        return match parse(substr(r, 1, n - 1)) {
+            Result.Err(e) => Result<Bool, Str>.Err(e),
+            Result.Ok(base) => {
+                let upper = Version { major: base.major, minor: base.minor + 1, patch: 0, pre: "" }
+                Result<Bool, Str>.Ok(compare(v, base) >= 0 && compare(v, upper) < 0)
+            }
+        }
+    }
+    return match parse(r) {
+        Result.Ok(target) => Result<Bool, Str>.Ok(compare(v, target) == 0),
+        Result.Err(e) => Result<Bool, Str>.Err(e),
+    }
+}
+
+// Romanized Sanskrit aliases.
+pub fn vishleshan(text: Str) -> Result<Version, Str> { return parse(text) }
+pub fn rachna(v: Version) -> Str { return format(v) }
+pub fn tulana(a: Version, b: Version) -> Int { return compare(a, b) }
+pub fn anukula(v: Version, req: Str) -> Result<Bool, Str> { return satisfies(v, req) }
