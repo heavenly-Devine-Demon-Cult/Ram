@@ -1209,7 +1209,11 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve_impl(&mut self, im: &ImplDef) -> Result<ImplDef, String> {
-        let trait_name = self.resolve_trait_name(&im.trait_name, im.line)?;
+        let trait_name = if im.trait_name.is_empty() {
+            String::new()
+        } else {
+            self.resolve_trait_name(&im.trait_name, im.line)?
+        };
         let target = self.resolve_type(&im.target, im.line)?;
         let trait_args = im
             .trait_args
@@ -1590,7 +1594,11 @@ impl<'a> Resolver<'a> {
                 fields,
                 line,
             } => {
-                let name = self.resolve_struct_name(name, *line)?;
+                let name = if name == "Self" {
+                    "Self".to_string()
+                } else {
+                    self.resolve_struct_name(name, *line)?
+                };
                 let type_args = type_args
                     .iter()
                     .map(|t| self.resolve_type(t, *line))

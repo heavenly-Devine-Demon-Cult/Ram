@@ -943,15 +943,35 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
             type_args,
             fields,
             line,
-        } => Expr::StructLit {
-            name: name.clone(),
-            type_args: type_args.iter().map(|t| subst_type(t, map)).collect(),
-            fields: fields
+        } => {
+            let new_fields = fields
                 .iter()
                 .map(|(n, x)| (n.clone(), subst_expr(x, map)))
-                .collect(),
-            line: *line,
-        },
+                .collect();
+            let mut new_name = name.clone();
+            let mut new_type_args: Vec<Type> =
+                type_args.iter().map(|t| subst_type(t, map)).collect();
+            if let Some(target_ty) = map.get(name) {
+                match target_ty {
+                    Type::Struct(real_name) => {
+                        new_name = real_name.clone();
+                    }
+                    Type::Generic(real_name, real_args) => {
+                        new_name = real_name.clone();
+                        if new_type_args.is_empty() {
+                            new_type_args = real_args.clone();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Expr::StructLit {
+                name: new_name,
+                type_args: new_type_args,
+                fields: new_fields,
+                line: *line,
+            }
+        }
         Expr::EnumInit {
             enum_name,
             type_args,

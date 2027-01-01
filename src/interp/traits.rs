@@ -442,25 +442,30 @@ pub(crate) fn validate_traits<'p>(
     }
 
     // Bound trait names must exist. (Full satisfaction is checked per call/impl.)
-    let check_bounds =
-        |bounds: &[(String, Vec<TraitRef>)], owner: &str, line: usize| -> Result<(), String> {
-            for (param, refs) in bounds {
-                for tr in refs {
-                    if !traits.contains_key(&tr.name) {
-                        return Err(format!(
-                            "{}: unknown trait `{}` in bound for type parameter `{}` of {}",
-                            line,
-                            strip_module_prefixes(&tr.name),
-                            param,
-                            owner
-                        ));
-                    }
+    fn check_bounds(
+        traits: &HashMap<String, TraitDef>,
+        bounds: &[(String, Vec<TraitRef>)],
+        owner: &str,
+        line: usize,
+    ) -> Result<(), String> {
+        for (param, refs) in bounds {
+            for tr in refs {
+                if !traits.contains_key(&tr.name) {
+                    return Err(format!(
+                        "{}: unknown trait `{}` in bound for type parameter `{}` of {}",
+                        line,
+                        strip_module_prefixes(&tr.name),
+                        param,
+                        owner
+                    ));
                 }
             }
-            Ok(())
-        };
+        }
+        Ok(())
+    }
     for td in traits.values() {
         check_bounds(
+            &traits,
             &td.bounds,
             &format!("trait `{}`", strip_module_prefixes(&td.name)),
             td.line,
@@ -478,6 +483,7 @@ pub(crate) fn validate_traits<'p>(
             }
         }
         check_bounds(
+            &traits,
             &f.bounds,
             &format!("function `{}`", strip_module_prefixes(&f.name)),
             f.line,
@@ -498,8 +504,60 @@ pub(crate) fn validate_traits<'p>(
         }
     }
     let mut impl_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut inherent_idx = 0usize;
     for s in prog {
-        let Stmt::ImplDef(im) = s else { continue };
+        let Stmt::ImplDef(orig_im) = s else { continue };
+        let mut owned_im: Option<ImplDef> = None;
+        if orig_im.trait_name.is_empty() {
+            let synth_name = format!("__inherent_{}", inherent_idx);
+            inherent_idx += 1;
+            let mut seen_methods: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            let mut sigs = Vec::with_capacity(orig_im.methods.len());
+            for m in &orig_im.methods {
+                if !seen_methods.insert(m.name.clone()) {
+                    return Err(format!(
+                        "{}: duplicate inherent method `{}` for `{}`",
+                        m.line,
+                        m.name,
+                        orig_im.target.display()
+                    ));
+                }
+                if m.params.is_empty() || m.params[0].name != "self" {
+                    return Err(format!(
+                        "{}: inherent method `{}` on `{}` must take `self` or `mut self` as its first parameter",
+                        m.line,
+                        m.name,
+                        orig_im.target.display()
+                    ));
+                }
+                let mut params = m.params.clone();
+                if params[0].ty.is_none() {
+                    params[0].ty = Some(orig_im.target.clone());
+                }
+                sigs.push(TraitMethodSig {
+                    name: m.name.clone(),
+                    params,
+                    ret: m.ret.clone(),
+                    body: None,
+                    line: m.line,
+                });
+            }
+            let synth_trait = TraitDef {
+                name: synth_name.clone(),
+                is_pub: true,
+                type_params: Vec::new(),
+                bounds: Vec::new(),
+                assoc_types: Vec::new(),
+                methods: sigs,
+                line: orig_im.line,
+            };
+            traits.insert(synth_name.clone(), synth_trait);
+            let mut cloned = orig_im.clone();
+            cloned.trait_name = synth_name;
+            owned_im = Some(cloned);
+        }
+        let im = owned_im.as_ref().unwrap_or(orig_im);
         let tname = strip_module_prefixes(&im.trait_name).to_string();
         let trait_def = traits.get(&im.trait_name).cloned().ok_or_else(|| {
             format!(
@@ -541,7 +599,7 @@ pub(crate) fn validate_traits<'p>(
                 ));
             }
         }
-        check_bounds(&im.bounds, "impl block", im.line)?;
+        check_bounds(&traits, &im.bounds, "impl block", im.line)?;
 
         // Associated type binding validation.
         let mut seen_assoc: std::collections::HashSet<String> = std::collections::HashSet::new();

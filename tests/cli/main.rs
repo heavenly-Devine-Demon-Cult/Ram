@@ -14,6 +14,7 @@ mod ffi;
 mod functions;
 mod generic_data_types;
 mod gui;
+mod inherent_impl;
 mod input_env;
 mod io_strings;
 mod iterators;

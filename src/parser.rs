@@ -1041,39 +1041,32 @@ impl Parser {
         outer.push("Self".to_string());
         let saved = std::mem::replace(&mut self.type_params, outer);
         let parsed = (|| -> Result<ImplDef, String> {
-            let mut trait_name = self.expect_ident("trait name after `impl`")?;
-            while self.eat(&Tok::Dot) {
-                let part = self.expect_ident("trait name after `.`")?;
-                trait_name.push('.');
-                trait_name.push_str(&part);
-            }
-            let mut trait_args = Vec::new();
-            if self.eat(&Tok::Lt) {
-                if self.is(&Tok::Gt) {
-                    return self.err("generic trait impl needs at least one type argument");
-                }
-                loop {
-                    trait_args.push(self.parse_type()?);
-                    if self.eat(&Tok::Comma) {
-                        if self.is(&Tok::Gt) {
-                            break;
-                        }
-                        continue;
+            let first_ty = self.parse_type()?;
+            let (trait_name, trait_args, target, inherent) = if self.eat(&Tok::For) {
+                let (tname, targs) = match first_ty {
+                    Type::Struct(n) => (n, Vec::new()),
+                    Type::Generic(n, args) => (n, args),
+                    other => {
+                        return Err(format!(
+                            "{}: expected trait name before `for` in impl block, found `{}`",
+                            line,
+                            other.display()
+                        ));
                     }
-                    break;
-                }
-                self.expect(&Tok::Gt, "`>`")?;
-            }
-            if !self.eat(&Tok::For) {
+                };
+                let target = self.parse_type()?;
+                (tname, targs, target, false)
+            } else if self.is(&Tok::LBrace) {
+                (String::new(), Vec::new(), first_ty, true)
+            } else {
                 let t = self.peek().clone();
                 return Err(format!(
-                    "{}:{}: expected `for` after trait name in impl block, found {}",
+                    "{}:{}: expected `for` or `{{` after type in impl block, found {}",
                     t.line,
                     t.col,
                     describe(&t.kind)
                 ));
-            }
-            let target = self.parse_type()?;
+            };
             self.expect(&Tok::LBrace, "`{` after impl target type")?;
             let mut trait_assoc = Vec::new();
             let mut methods = Vec::new();
@@ -1082,6 +1075,9 @@ impl Parser {
                     return self.err("unexpected end of file: missing `}` after impl block");
                 }
                 if self.is_contextual("type") {
+                    if inherent {
+                        return self.err("associated type bindings (`type Name = Type`) are only allowed in trait impl blocks");
+                    }
                     let aline = self.peek().line;
                     self.advance();
                     let aname = self.expect_ident("associated type name after `type`")?;
