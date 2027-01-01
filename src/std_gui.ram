@@ -926,3 +926,288 @@ pub fn button_accent(canvas: Canvas, theme: Theme, r: Rect, text: Str, scale: In
     button_impl(canvas, theme, r, text, scale, focused, hovered, pressed, true)
     return
 }
+
+// ---------------------------------------------------------------------------
+// Toolkit Stage 2: progress_bar, checkbox, toggle, slider, text_input, scrollbar
+// ---------------------------------------------------------------------------
+
+pub fn progress_percent(value: Int, max_value: Int) -> Int {
+    if max_value <= 0 || value <= 0 {
+        return 0
+    }
+    if value >= max_value {
+        return 100
+    }
+    return (value * 100) / max_value
+}
+
+pub fn progress_bar(canvas: Canvas, theme: Theme, r: Rect, value: Int, max_value: Int) -> Unit {
+    if r.width <= 0 || r.height <= 0 {
+        return
+    }
+    canvas_fill_rect(canvas, r.x, r.y, r.width, r.height, theme.panel)
+    if max_value > 0 && value > 0 && r.width > 2 && r.height > 2 {
+        let mut v = value
+        if v > max_value { v = max_value }
+        let inner_w = r.width - 2
+        let inner_h = r.height - 2
+        let fill_w = (inner_w * v) / max_value
+        if fill_w > 0 {
+            canvas_fill_rect(canvas, r.x + 1, r.y + 1, fill_w, inner_h, theme.accent)
+        }
+    }
+    canvas_rect(canvas, r.x, r.y, r.width, r.height, theme.border)
+    return
+}
+
+pub fn progress_bar_labeled(canvas: Canvas, theme: Theme, r: Rect, value: Int, max_value: Int, text: Str, scale: Int) -> Unit {
+    progress_bar(canvas, theme, r, value, max_value)
+    if text != "" {
+        let mut ink = theme.text
+        if max_value > 0 && value * 2 >= max_value {
+            ink = theme.accent_text
+        }
+        draw_text(canvas, r, text, ink, scale, align_center(), valign_middle())
+    }
+    return
+}
+
+pub fn checkbox(canvas: Canvas, theme: Theme, r: Rect, checked: Bool, text: Str, scale: Int, focused: Bool, hovered: Bool) -> Unit {
+    if r.width <= 0 || r.height <= 0 {
+        return
+    }
+    let mut box_size = r.height - 4
+    if box_size > 20 { box_size = 20 }
+    if box_size < 10 { box_size = r.height }
+    if box_size > r.width { box_size = r.width }
+    let by = r.y + (r.height - box_size) / 2
+    let bx = r.x
+    if checked {
+        canvas_fill_rect(canvas, bx, by, box_size, box_size, theme.accent)
+    } else {
+        let mut fill = theme.panel
+        if hovered { fill = theme.button_hover }
+        canvas_fill_rect(canvas, bx, by, box_size, box_size, fill)
+    }
+    if focused {
+        canvas_frame(canvas, bx, by, box_size, box_size, 2, theme.focus)
+    } else {
+        canvas_rect(canvas, bx, by, box_size, box_size, theme.border)
+    }
+    if checked && box_size >= 8 {
+        let x1 = bx + box_size / 4
+        let y1 = by + box_size / 2
+        let x2 = bx + (box_size * 2) / 5
+        let y2 = by + (box_size * 3) / 4
+        let x3 = bx + (box_size * 3) / 4
+        let y3 = by + box_size / 4
+        canvas_line(canvas, x1, y1, x2, y2, theme.accent_text)
+        canvas_line(canvas, x2, y2, x3, y3, theme.accent_text)
+    }
+    if text != "" && r.width > box_size + 8 {
+        let label_r = Rect { x: bx + box_size + 8, y: r.y, width: r.width - box_size - 8, height: r.height }
+        draw_text(canvas, label_r, text, theme.text, scale, align_left(), valign_middle())
+    }
+    return
+}
+
+pub fn toggle(canvas: Canvas, theme: Theme, r: Rect, on: Bool, text: Str, scale: Int, focused: Bool, hovered: Bool) -> Unit {
+    if r.width <= 0 || r.height <= 0 {
+        return
+    }
+    let mut track_h = r.height - 4
+    if track_h > 22 { track_h = 22 }
+    if track_h < 10 { track_h = r.height }
+    let mut track_w = track_h * 2
+    if track_w > r.width { track_w = r.width }
+    let tx = r.x
+    let ty = r.y + (r.height - track_h) / 2
+    let mut track_col = theme.button
+    if hovered && !on { track_col = theme.button_hover }
+    if on { track_col = theme.accent }
+    canvas_fill_rect(canvas, tx, ty, track_w, track_h, track_col)
+    if focused {
+        canvas_frame(canvas, tx, ty, track_w, track_h, 2, theme.focus)
+    } else {
+        canvas_rect(canvas, tx, ty, track_w, track_h, theme.border)
+    }
+    if track_h >= 6 && track_w >= 8 {
+        let pad = 2
+        let thumb_s = track_h - 2 * pad
+        let mut thumb_x = tx + pad
+        if on {
+            thumb_x = tx + track_w - pad - thumb_s
+        }
+        let mut thumb_col = theme.text
+        if on { thumb_col = theme.accent_text }
+        canvas_fill_rect(canvas, thumb_x, ty + pad, thumb_s, thumb_s, thumb_col)
+    }
+    if text != "" && r.width > track_w + 8 {
+        let label_r = Rect { x: tx + track_w + 8, y: r.y, width: r.width - track_w - 8, height: r.height }
+        draw_text(canvas, label_r, text, theme.text, scale, align_left(), valign_middle())
+    }
+    return
+}
+
+pub fn slider_value_at(r: Rect, x: Int, min_value: Int, max_value: Int) -> Int {
+    if max_value <= min_value {
+        return min_value
+    }
+    if r.width <= 1 || x <= r.x {
+        return min_value
+    }
+    let right = r.x + r.width - 1
+    if x >= right {
+        return max_value
+    }
+    let span = max_value - min_value
+    let rel = x - r.x
+    return min_value + (rel * span) / (r.width - 1)
+}
+
+pub fn slider(canvas: Canvas, theme: Theme, r: Rect, value: Int, min_value: Int, max_value: Int, focused: Bool, hovered: Bool) -> Unit {
+    if r.width <= 0 || r.height <= 0 {
+        return
+    }
+    let mut track_h = 6
+    if track_h > r.height { track_h = r.height }
+    let track_y = r.y + (r.height - track_h) / 2
+    canvas_fill_rect(canvas, r.x, track_y, r.width, track_h, theme.panel)
+    canvas_rect(canvas, r.x, track_y, r.width, track_h, theme.border)
+
+    let mut v = value
+    if v < min_value { v = min_value }
+    if v > max_value { v = max_value }
+    let mut thumb_x = r.x
+    if max_value > min_value && r.width > 1 {
+        let span = max_value - min_value
+        let fill_w = ((v - min_value) * r.width) / span
+        if fill_w > 0 {
+            canvas_fill_rect(canvas, r.x, track_y, fill_w, track_h, theme.accent)
+        }
+        thumb_x = r.x + ((v - min_value) * (r.width - 1)) / span
+    }
+
+    let mut thumb_w = 10
+    if thumb_w > r.width { thumb_w = r.width }
+    let mut thumb_h = r.height - 2
+    if thumb_h > 20 { thumb_h = 20 }
+    if thumb_h < track_h { thumb_h = track_h }
+    let mut tx = thumb_x - thumb_w / 2
+    if tx < r.x { tx = r.x }
+    if tx + thumb_w > r.x + r.width { tx = r.x + r.width - thumb_w }
+    let ty = r.y + (r.height - thumb_h) / 2
+    let mut thumb_col = theme.button
+    if hovered { thumb_col = theme.button_hover }
+    canvas_fill_rect(canvas, tx, ty, thumb_w, thumb_h, thumb_col)
+    if focused {
+        canvas_frame(canvas, tx, ty, thumb_w, thumb_h, 2, theme.focus)
+    } else {
+        canvas_rect(canvas, tx, ty, thumb_w, thumb_h, theme.border)
+    }
+    return
+}
+
+// Return the trailing substring of `text` that fits inside `max_width` pixels.
+pub fn text_tail_fit(text: Str, max_width: Int, scale: Int) -> Str {
+    if max_width <= 0 || text == "" {
+        return ""
+    }
+    if text_width(text, scale) <= max_width {
+        return text
+    }
+    let mut s = scale
+    if s < 1 { s = 1 }
+    if s > 16 { s = 16 }
+    let max_chars = (max_width + s) / (7 * s)
+    if max_chars <= 0 {
+        return ""
+    }
+    let glyphs = chars(text)
+    let total = len(glyphs)
+    let mut start = total - max_chars
+    if start < 0 { start = 0 }
+    let mut out = ""
+    let mut i = start
+    while i < total {
+        out = out + glyphs[i]
+        i += 1
+    }
+    return out
+}
+
+pub fn text_input(canvas: Canvas, theme: Theme, r: Rect, text: Str, placeholder: Str, scale: Int, focused: Bool, cursor_visible: Bool) -> Unit {
+    if r.width <= 0 || r.height <= 0 {
+        return
+    }
+    canvas_fill_rect(canvas, r.x, r.y, r.width, r.height, theme.panel)
+    if focused {
+        canvas_frame(canvas, r.x, r.y, r.width, r.height, 2, theme.focus)
+    } else {
+        canvas_rect(canvas, r.x, r.y, r.width, r.height, theme.border)
+    }
+    let pad = 6
+    if r.width <= pad * 2 || r.height <= 4 {
+        return
+    }
+    let inner = Rect { x: r.x + pad, y: r.y + 2, width: r.width - pad * 2, height: r.height - 4 }
+    let mut shown = ""
+    let mut ink = theme.text
+    if text == "" {
+        shown = text_fit(placeholder, inner.width, scale)
+        ink = theme.muted
+    } else {
+        shown = text_tail_fit(text, inner.width, scale)
+    }
+    let tx = inner.x
+    let ty = text_y(inner, scale, valign_middle())
+    if shown != "" {
+        canvas_text(canvas, tx, ty, shown, ink, scale)
+    }
+    if focused && cursor_visible {
+        let mut cx = tx
+        if text != "" {
+            cx = tx + text_width(shown, scale) + 1
+        }
+        let max_cx = inner.x + inner.width - 1
+        if cx > max_cx { cx = max_cx }
+        let ch = text_height(scale)
+        canvas_fill_rect(canvas, cx, ty, 2, ch, theme.text)
+    }
+    return
+}
+
+pub fn scroll_clamp(total_items: Int, visible_items: Int, offset: Int) -> Int {
+    if total_items <= 0 || visible_items <= 0 || total_items <= visible_items {
+        return 0
+    }
+    let max_offset = total_items - visible_items
+    if offset < 0 { return 0 }
+    if offset > max_offset { return max_offset }
+    return offset
+}
+
+pub fn scrollbar(canvas: Canvas, theme: Theme, r: Rect, total_items: Int, visible_items: Int, offset: Int) -> Unit {
+    if r.width <= 0 || r.height <= 0 {
+        return
+    }
+    canvas_fill_rect(canvas, r.x, r.y, r.width, r.height, theme.panel)
+    canvas_rect(canvas, r.x, r.y, r.width, r.height, theme.border)
+    if total_items <= 0 || visible_items <= 0 || r.height <= 4 || r.width <= 2 {
+        return
+    }
+    if total_items <= visible_items {
+        canvas_fill_rect(canvas, r.x + 1, r.y + 1, r.width - 2, r.height - 2, theme.button)
+        return
+    }
+    let clamped = scroll_clamp(total_items, visible_items, offset)
+    let track_h = r.height - 2
+    let mut thumb_h = (track_h * visible_items) / total_items
+    if thumb_h < 8 { thumb_h = 8 }
+    if thumb_h > track_h { thumb_h = track_h }
+    let max_offset = total_items - visible_items
+    let travel = track_h - thumb_h
+    let thumb_y = r.y + 1 + (clamped * travel) / max_offset
+    canvas_fill_rect(canvas, r.x + 1, thumb_y, r.width - 2, thumb_h, theme.accent)
+    return
+}

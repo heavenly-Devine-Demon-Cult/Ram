@@ -808,3 +808,67 @@ fn gui_x11_lifecycle_stress_under_display() {
     );
     assert_eq!(stdout, "platform=x11\npassed=1333332\n");
 }
+
+#[test]
+fn gui_stage2_widgets_match_across_interpreter_and_native() {
+    let src = r#"agama "std:gui" as gui
+let theme = gui.theme_dark()
+let c = match gui.canvas_new(240, 200) {
+    Result.Ok(c) => c,
+    Result.Err(e) => gui.Canvas { width: 1, height: 1, pixels: [0] }
+}
+gui.canvas_clear(c, theme.background)
+
+// Progress bar + ratio helper
+gui.progress_bar_labeled(c, theme, gui.rect(10, 10, 180, 22), 75, 100, "75%", 1)
+println("percent=", gui.progress_percent(50, 100))
+
+// Checkbox (checked and unchecked)
+gui.checkbox(c, theme, gui.rect(10, 42, 180, 24), true, "Enable logs", 1, true, false)
+gui.checkbox(c, theme, gui.rect(10, 72, 180, 24), false, "Auto update", 1, false, true)
+
+// Toggle switch (on and off)
+gui.toggle(c, theme, gui.rect(10, 102, 180, 24), true, "Dark mode", 1, false, false)
+gui.toggle(c, theme, gui.rect(10, 132, 180, 24), false, "Sound", 1, true, false)
+
+// Slider + value mapping
+let sr = gui.rect(10, 162, 101, 20)
+let sv = gui.slider_value_at(sr, 60, 0, 100)
+gui.slider(c, theme, sr, sv, 0, 100, true, false)
+println("slider=", sv)
+println("slider_min=", gui.slider_value_at(sr, -20, 0, 100))
+println("slider_max=", gui.slider_value_at(sr, 999, 0, 100))
+
+// Text input + tail fit
+println("tail=", gui.text_tail_fit("abcdefghij", 35, 1))
+gui.text_input(c, theme, gui.rect(120, 162, 80, 24), "hello world", "Search...", 1, true, true)
+
+// Scrollbar + clamp
+println("scroll_lo=", gui.scroll_clamp(20, 5, -3))
+println("scroll_ok=", gui.scroll_clamp(20, 5, 7))
+println("scroll_hi=", gui.scroll_clamp(20, 5, 99))
+gui.scrollbar(c, theme, gui.rect(212, 10, 14, 176), 20, 5, 7)
+
+println("checksum=", gui.canvas_checksum(c))
+"#;
+    let dir = workdir("gui_stage2_widgets");
+    let file = dir.join("stage2.ram");
+    fs::write(&file, src).unwrap();
+
+    let (ok, out, err) = run_with_headless(&file);
+    assert!(ok, "interpreter stage2 failed: {err}");
+    assert!(out.contains("percent=50\n"), "out: {out}");
+    assert!(out.contains("slider=50\n"), "out: {out}");
+    assert!(out.contains("slider_min=0\n"), "out: {out}");
+    assert!(out.contains("slider_max=100\n"), "out: {out}");
+    assert!(out.contains("scroll_lo=0\n"), "out: {out}");
+    assert!(out.contains("scroll_ok=7\n"), "out: {out}");
+    assert!(out.contains("scroll_hi=15\n"), "out: {out}");
+    assert!(out.contains("checksum="), "out: {out}");
+
+    if let Some((ok, native, err)) = build_and_run_headless("stage2_widgets", &file) {
+        assert!(ok, "native stage2 failed: {err}");
+        assert_eq!(native, out, "interpreter vs native mismatch");
+    }
+}
+
