@@ -12,6 +12,7 @@ mod destructuring_v2;
 mod developer_tools;
 mod enums_patterns;
 mod ergonomics_v70;
+mod ergonomics_v71;
 mod ffi;
 mod functions;
 mod generic_data_types;

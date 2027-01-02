@@ -99,6 +99,31 @@ impl Cg {
             Pattern::Wildcard { .. } => Ok("1".to_string()),
             Pattern::Binding { name, .. } => Ok(format!("(({}) = ({}), 1)", c_var(name), val_expr)),
             Pattern::Literal { value, .. } => literal_cond(ty, value, val_expr),
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+                line,
+            } => {
+                let cmp = if *inclusive { "<=" } else { "<" };
+                match (ty, start, end) {
+                    (CType::Int, LiteralPattern::Int(a), LiteralPattern::Int(b)) => Ok(format!(
+                        "((({}) >= INT64_C({})) && (({}) {} INT64_C({})))",
+                        val_expr, a, val_expr, cmp, b
+                    )),
+                    (CType::Float, LiteralPattern::Float(a), LiteralPattern::Float(b)) => {
+                        Ok(format!(
+                            "((({}) >= ({:?})) && (({}) {} ({:?})))",
+                            val_expr, a, val_expr, cmp, b
+                        ))
+                    }
+                    _ => Err(format!(
+                        "{}: range pattern does not match value of type {}",
+                        line,
+                        ty.name()
+                    )),
+                }
+            }
             Pattern::Tuple { elems, .. } => {
                 let elem_tys = match ty {
                     CType::Tuple(ts) => ts,

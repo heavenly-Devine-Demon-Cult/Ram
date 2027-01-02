@@ -115,6 +115,13 @@ pub enum Pattern {
     Binding { name: String, line: usize },
     /// Scalar literal: `0`, `-1.5`, `"ok"`, `true` or `false`.
     Literal { value: LiteralPattern, line: usize },
+    /// Numeric range pattern: `0..=9`, `10..20`, `-5.0..=5.0`.
+    Range {
+        start: LiteralPattern,
+        end: LiteralPattern,
+        inclusive: bool,
+        line: usize,
+    },
     /// Tuple pattern: `(a, Some(x), _)`.
     Tuple { elems: Vec<Pattern>, line: usize },
     /// Struct pattern: `Point { x, y: py }` or `Box<Int> { value }`.

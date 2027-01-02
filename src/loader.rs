@@ -931,7 +931,7 @@ fn collect_binding_names_checked(
 
 fn pattern_binding_names(p: &Pattern, out: &mut HashSet<String>) {
     match p {
-        Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
+        Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Range { .. } => {}
         Pattern::Binding { name, .. } => {
             out.insert(name.clone());
         }
@@ -1519,6 +1519,17 @@ impl<'a> Resolver<'a> {
             },
             Pattern::Literal { value, line } => Pattern::Literal {
                 value: value.clone(),
+                line: *line,
+            },
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+                line,
+            } => Pattern::Range {
+                start: start.clone(),
+                end: end.clone(),
+                inclusive: *inclusive,
                 line: *line,
             },
             Pattern::Tuple { elems, line } => Pattern::Tuple {
@@ -2320,7 +2331,8 @@ fn shift_pattern_lines(p: &mut Pattern, base: usize) {
     match p {
         Pattern::Wildcard { line }
         | Pattern::Binding { line, .. }
-        | Pattern::Literal { line, .. } => shift_line(line, base),
+        | Pattern::Literal { line, .. }
+        | Pattern::Range { line, .. } => shift_line(line, base),
         Pattern::Tuple { elems, line } => {
             shift_line(line, base);
             for e in elems {

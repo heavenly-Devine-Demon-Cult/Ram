@@ -100,6 +100,28 @@ impl<'a> Interp<'a> {
                 true
             }
             Pattern::Literal { value, .. } => literal_matches(value, val),
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+                ..
+            } => match (start, end, val) {
+                (LiteralPattern::Int(a), LiteralPattern::Int(b), Value::Int(v)) => {
+                    if *inclusive {
+                        v >= a && v <= b
+                    } else {
+                        v >= a && v < b
+                    }
+                }
+                (LiteralPattern::Float(a), LiteralPattern::Float(b), Value::Float(v)) => {
+                    if *inclusive {
+                        v >= a && v <= b
+                    } else {
+                        v >= a && v < b
+                    }
+                }
+                _ => false,
+            },
             Pattern::Tuple { elems, .. } => match (val, ty) {
                 (Value::Tuple(vals), Type::Tuple(ts)) if vals.len() == elems.len() => {
                     let mut ok = true;

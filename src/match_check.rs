@@ -43,6 +43,7 @@ pub fn pattern_line(pattern: &Pattern) -> usize {
         Pattern::Wildcard { line }
         | Pattern::Binding { line, .. }
         | Pattern::Literal { line, .. }
+        | Pattern::Range { line, .. }
         | Pattern::Tuple { line, .. }
         | Pattern::Struct { line, .. }
         | Pattern::Variant { line, .. }
@@ -70,7 +71,7 @@ fn pattern_scalar_kind(lit: &LiteralPattern) -> ScalarKind {
 
 fn pattern_has_literal(pattern: &Pattern) -> bool {
     match pattern {
-        Pattern::Literal { .. } => true,
+        Pattern::Literal { .. } | Pattern::Range { .. } => true,
         Pattern::Wildcard { .. } | Pattern::Binding { .. } => false,
         Pattern::Tuple { elems, .. } => elems.iter().any(pattern_has_literal),
         Pattern::Struct { fields, .. } => fields.iter().any(|(_, p)| pattern_has_literal(p)),
@@ -96,6 +97,8 @@ enum CtorKind {
     Bool(bool),
     Int(i64),
     Float(f64),
+    IntRange(i64, i64, bool),
+    FloatRange(f64, f64, bool),
     Str(String),
 }
 
@@ -108,6 +111,12 @@ impl PartialEq for CtorKind {
             (CtorKind::Bool(a), CtorKind::Bool(b)) => a == b,
             (CtorKind::Int(a), CtorKind::Int(b)) => a == b,
             (CtorKind::Float(a), CtorKind::Float(b)) => a == b,
+            (CtorKind::IntRange(a1, b1, i1), CtorKind::IntRange(a2, b2, i2)) => {
+                a1 == a2 && b1 == b2 && i1 == i2
+            }
+            (CtorKind::FloatRange(a1, b1, i1), CtorKind::FloatRange(a2, b2, i2)) => {
+                a1 == a2 && b1 == b2 && i1 == i2
+            }
             (CtorKind::Str(a), CtorKind::Str(b)) => a == b,
             _ => false,
         }
@@ -187,6 +196,45 @@ fn normalize_pattern<V: MatchTypes>(
                 LiteralPattern::Float(f) => CtorKind::Float(*f),
                 LiteralPattern::Bool(b) => CtorKind::Bool(*b),
                 LiteralPattern::Str(s) => CtorKind::Str(s.clone()),
+            };
+            Ok((vec![NPat::Ctor(ctor, Vec::new())], Vec::new()))
+        }
+        Pattern::Range {
+            start,
+            end,
+            inclusive,
+            line,
+        } => {
+            let expected = match view.shape(ty) {
+                TypeKind::Scalar(kind) => kind,
+                _ => ScalarKind::Other,
+            };
+            let sk = pattern_scalar_kind(start);
+            let ek = pattern_scalar_kind(end);
+            if sk != ek || !matches!(sk, ScalarKind::Int | ScalarKind::Float) {
+                return Err(format!(
+                    "{}: range pattern endpoints must both be Int or both be Float",
+                    line
+                ));
+            }
+            if expected != sk {
+                let where_ctx = ctx.unwrap_or("pattern");
+                return Err(format!(
+                    "{}: {} has type {}, found {} range pattern",
+                    line,
+                    where_ctx,
+                    view.type_name(ty),
+                    literal_name(start)
+                ));
+            }
+            let ctor = match (start, end) {
+                (LiteralPattern::Int(a), LiteralPattern::Int(b)) => {
+                    CtorKind::IntRange(*a, *b, *inclusive)
+                }
+                (LiteralPattern::Float(a), LiteralPattern::Float(b)) => {
+                    CtorKind::FloatRange(*a, *b, *inclusive)
+                }
+                _ => unreachable!(),
             };
             Ok((vec![NPat::Ctor(ctor, Vec::new())], Vec::new()))
         }

@@ -1599,7 +1599,7 @@ impl Parser {
     }
 
     fn parse_assign(&mut self) -> Result<Expr, String> {
-        let lhs = self.parse_or()?;
+        let lhs = self.parse_pipe()?;
         let t = self.peek().clone();
         let op = match t.kind {
             Tok::Eq => Some(None),
@@ -1664,6 +1664,71 @@ impl Parser {
         } else {
             Ok(lhs)
         }
+    }
+
+    fn parse_pipe(&mut self) -> Result<Expr, String> {
+        let mut lhs = self.parse_or()?;
+        loop {
+            let t = self.peek().clone();
+            if self.eat(&Tok::PipeGt) {
+                let rhs = self.parse_or()?;
+                lhs = match rhs {
+                    Expr::Call {
+                        name,
+                        type_args,
+                        mut args,
+                        line,
+                    } => {
+                        args.insert(0, lhs);
+                        Expr::Call {
+                            name,
+                            type_args,
+                            args,
+                            line,
+                        }
+                    }
+                    Expr::MethodCall {
+                        receiver,
+                        method,
+                        mut args,
+                        line,
+                    } => {
+                        args.insert(0, lhs);
+                        Expr::MethodCall {
+                            receiver,
+                            method,
+                            args,
+                            line,
+                        }
+                    }
+                    Expr::Ident { name, line } => Expr::Call {
+                        name,
+                        type_args: Vec::new(),
+                        args: vec![lhs],
+                        line,
+                    },
+                    Expr::Field {
+                        target,
+                        field,
+                        line,
+                    } => Expr::MethodCall {
+                        receiver: target,
+                        method: field,
+                        args: vec![lhs],
+                        line,
+                    },
+                    _ => {
+                        return Err(format!(
+                            "{}:{}: right-hand side of `|>` must be a function or call expression",
+                            t.line, t.col
+                        ))
+                    }
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(lhs)
     }
 
     fn parse_or(&mut self) -> Result<Expr, String> {
@@ -1957,7 +2022,8 @@ impl Parser {
         }
         let a = self.toks.get(self.pos + 1).map(|t| &t.kind);
         let b = self.toks.get(self.pos + 2).map(|t| &t.kind);
-        (matches!(a, Some(Tok::Ident(_))) && matches!(b, Some(Tok::Colon)))
+        (matches!(a, Some(Tok::Ident(_)))
+            && matches!(b, Some(Tok::Colon) | Some(Tok::Comma)))
             || matches!(a, Some(Tok::DotDot))
     }
 
@@ -1983,7 +2049,8 @@ impl Parser {
         let b = self.toks.get(pos + 1).map(|t| &t.kind);
         let c = self.toks.get(pos + 2).map(|t| &t.kind);
         if matches!(a, Some(Tok::LBrace))
-            && ((matches!(b, Some(Tok::Ident(_))) && matches!(c, Some(Tok::Colon)))
+            && ((matches!(b, Some(Tok::Ident(_)))
+                && matches!(c, Some(Tok::Colon) | Some(Tok::Comma)))
                 || matches!(b, Some(Tok::DotDot)))
         {
             Some(count)
@@ -2011,9 +2078,16 @@ impl Parser {
                 }
                 break;
             }
+            let fline = self.peek().line;
             let fname = self.expect_ident("field name")?;
-            self.expect(&Tok::Colon, "`:`")?;
-            let fval = self.parse_expr()?;
+            let fval = if self.eat(&Tok::Colon) {
+                self.parse_expr()?
+            } else {
+                Expr::Ident {
+                    name: fname.clone(),
+                    line: fline,
+                }
+            };
             fields.push((fname, fval));
             if self.eat(&Tok::Comma) {
                 continue;
@@ -2540,6 +2614,7 @@ impl Parser {
             Pattern::Wildcard { line }
             | Pattern::Binding { line, .. }
             | Pattern::Literal { line, .. }
+            | Pattern::Range { line, .. }
             | Pattern::Tuple { line, .. }
             | Pattern::Struct { line, .. }
             | Pattern::Variant { line, .. }
@@ -2556,13 +2631,63 @@ impl Parser {
         }
     }
 
+    fn parse_scalar_number_literal(&mut self) -> Result<LiteralPattern, String> {
+        let t = self.peek().clone();
+        match t.kind {
+            Tok::Int(n) => {
+                self.advance();
+                Ok(LiteralPattern::Int(n))
+            }
+            Tok::Float(f) => {
+                self.advance();
+                Ok(LiteralPattern::Float(f))
+            }
+            Tok::Minus => {
+                self.advance();
+                let nt = self.peek().clone();
+                let value = match nt.kind {
+                    Tok::Int(n) => LiteralPattern::Int(n.wrapping_neg()),
+                    Tok::Float(f) => LiteralPattern::Float(-f),
+                    _ => return self.err("expected a number after `-` in a range pattern"),
+                };
+                self.advance();
+                Ok(value)
+            }
+            _ => self.err("expected a numeric literal for range pattern end"),
+        }
+    }
+
     fn parse_pattern_literal(&mut self, t: &Token) -> Result<Option<Pattern>, String> {
         let lit = match &t.kind {
-            Tok::Int(n) => LiteralPattern::Int(*n),
-            Tok::Float(f) => LiteralPattern::Float(*f),
-            Tok::Str(st) => LiteralPattern::Str(st.clone()),
-            Tok::True => LiteralPattern::Bool(true),
-            Tok::False => LiteralPattern::Bool(false),
+            Tok::Int(n) => {
+                self.advance();
+                LiteralPattern::Int(*n)
+            }
+            Tok::Float(f) => {
+                self.advance();
+                LiteralPattern::Float(*f)
+            }
+            Tok::Str(st) => {
+                self.advance();
+                return Ok(Some(Pattern::Literal {
+                    value: LiteralPattern::Str(st.clone()),
+                    line: t.line,
+                }));
+            }
+            Tok::True => {
+                self.advance();
+                return Ok(Some(Pattern::Literal {
+                    value: LiteralPattern::Bool(true),
+                    line: t.line,
+                }));
+            }
+            Tok::False => {
+                self.advance();
+                return Ok(Some(Pattern::Literal {
+                    value: LiteralPattern::Bool(false),
+                    line: t.line,
+                }));
+            }
             Tok::Minus => {
                 self.advance();
                 let nt = self.peek().clone();
@@ -2572,14 +2697,28 @@ impl Parser {
                     _ => return self.err("expected a number after `-` in a pattern literal"),
                 };
                 self.advance();
-                return Ok(Some(Pattern::Literal {
-                    value,
-                    line: t.line,
-                }));
+                value
             }
             _ => return Ok(None),
         };
-        self.advance();
+        if self.eat(&Tok::DotDotEq) {
+            let end = self.parse_scalar_number_literal()?;
+            return Ok(Some(Pattern::Range {
+                start: lit,
+                end,
+                inclusive: true,
+                line: t.line,
+            }));
+        }
+        if self.eat(&Tok::DotDot) {
+            let end = self.parse_scalar_number_literal()?;
+            return Ok(Some(Pattern::Range {
+                start: lit,
+                end,
+                inclusive: false,
+                line: t.line,
+            }));
+        }
         Ok(Some(Pattern::Literal {
             value: lit,
             line: t.line,
