@@ -6,6 +6,7 @@ pub enum Tok {
     Int(i64),
     Float(f64),
     Str(String),
+    FStr(String),
     Ident(String),
 
     // keywords (canonical token kinds; lexed from English or Sanskrit)
@@ -57,6 +58,7 @@ pub enum Tok {
     Arrow,
     FatArrow,
     DotDot,
+    DotDotEq,
     Dot,
 
     Plus,
@@ -100,6 +102,7 @@ pub fn describe(k: &Tok) -> String {
         Tok::Int(v) => format!("integer `{}`", v),
         Tok::Float(v) => format!("float `{}`", v),
         Tok::Str(_) => "string literal".to_string(),
+        Tok::FStr(_) => "a formatted string literal".to_string(),
         Tok::Ident(s) => format!("identifier `{}`", s),
         Tok::Fn => "`fn`/`kriya`".into(),
         Tok::Async => "`async`/`asamakalik`".into(),
@@ -145,6 +148,7 @@ pub fn describe(k: &Tok) -> String {
         Tok::Arrow => "`->`".into(),
         Tok::FatArrow => "`=>`".into(),
         Tok::DotDot => "`..`".into(),
+        Tok::DotDotEq => "`..=`".into(),
         Tok::Dot => "`.`".into(),
         Tok::Plus => "`+`".into(),
         Tok::Minus => "`-`".into(),

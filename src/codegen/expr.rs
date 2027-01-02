@@ -146,6 +146,7 @@ impl Cg {
                 name,
                 type_args,
                 fields,
+                base,
                 line: line_no,
             } => {
                 let specialized: String;
@@ -155,7 +156,7 @@ impl Cg {
                         &specialized
                     } else if let Some(CType::Struct(n)) = expected {
                         match self.origins.get(n) {
-                            Some(Type::Generic(base, _)) if base == name => n,
+                            Some(Type::Generic(base_name, _)) if base_name == name => n,
                             _ => {
                                 return Err(format!(
                                     "{}: cannot infer type arguments for struct `{}`; write `{}<...> {{ ... }}` or add a type annotation",
@@ -204,12 +205,14 @@ impl Cg {
                     }
                     seen.push(fname.as_str());
                 }
-                for (dname, _) in &info.fields {
-                    if !seen.contains(&dname.as_str()) {
-                        return Err(format!(
-                            "{}: missing field `{}` in `{}` literal",
-                            line_no, dname, name
-                        ));
+                if base.is_none() {
+                    for (dname, _) in &info.fields {
+                        if !seen.contains(&dname.as_str()) {
+                            return Err(format!(
+                                "{}: missing field `{}` in `{}` literal",
+                                line_no, dname, name
+                            ));
+                        }
                     }
                 }
                 // Evaluate values in source order, then assemble the struct.
@@ -237,18 +240,34 @@ impl Cg {
                     decls.push_str(&format!("{} {} = {}; ", dt.c_name(), tmp, code));
                     vals.push((fname.clone(), tmp));
                 }
+                let st_ty = struct_tag(name);
+                let init_expr = if let Some(bexpr) = base {
+                    let (bcode, bty) = self.emit_expr_expected(bexpr, Some(st_ty))?;
+                    if bty != st_ty {
+                        return Err(format!(
+                            "{}: struct update `..` expects {}, found {}",
+                            line_no,
+                            st_ty.name(),
+                            bty.name()
+                        ));
+                    }
+                    bcode
+                } else {
+                    "{0}".to_string()
+                };
                 let stmp = self.fresh("st");
                 let mut s = format!(
-                    "({{ {}{} {} = {{0}}; ",
+                    "({{ {}{} {} = {}; ",
                     decls,
-                    struct_tag(name).c_name(),
-                    stmp
+                    st_ty.c_name(),
+                    stmp,
+                    init_expr
                 );
                 for (fname, tmp) in &vals {
                     s.push_str(&format!("{} = {}; ", c_field(&stmp, fname), tmp));
                 }
                 s.push_str(&format!("{}; }})", stmp));
-                Ok((s, struct_tag(name)))
+                Ok((s, st_ty))
             }
             Expr::MapNew {
                 value_ty,

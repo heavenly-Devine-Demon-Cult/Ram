@@ -1045,7 +1045,10 @@ pub(crate) fn expr_has_return(e: &Expr) -> bool {
                 || start.as_deref().map(expr_has_return).unwrap_or(false)
                 || end.as_deref().map(expr_has_return).unwrap_or(false)
         }
-        Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_has_return(e)),
+        Expr::StructLit { fields, base, .. } => {
+            fields.iter().any(|(_, e)| expr_has_return(e))
+                || base.as_ref().is_some_and(|b| expr_has_return(b))
+        }
         Expr::EnumInit { args, .. } => args.iter().any(expr_has_return),
         Expr::Match {
             scrutinee, arms, ..

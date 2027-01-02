@@ -1592,6 +1592,7 @@ impl<'a> Resolver<'a> {
                 name,
                 type_args,
                 fields,
+                base,
                 line,
             } => {
                 let name = if name == "Self" {
@@ -1607,10 +1608,15 @@ impl<'a> Resolver<'a> {
                     .iter()
                     .map(|(n, v)| Ok((n.clone(), self.resolve_expr(v)?)))
                     .collect::<Result<Vec<_>, String>>()?;
+                let base = base
+                    .as_ref()
+                    .map(|b| self.resolve_expr(b).map(Box::new))
+                    .transpose()?;
                 Expr::StructLit {
                     name,
                     type_args,
                     fields,
+                    base,
                     line: *line,
                 }
             }
@@ -2350,10 +2356,18 @@ fn shift_expr_lines(e: &mut Expr, base: usize) {
                 shift_expr_lines(x, base);
             }
         }
-        Expr::StructLit { fields, line, .. } => {
+        Expr::StructLit {
+            fields,
+            base: base_expr,
+            line,
+            ..
+        } => {
             shift_line(line, base);
             for (_, v) in fields {
                 shift_expr_lines(v, base);
+            }
+            if let Some(b) = base_expr {
+                shift_expr_lines(b, base);
             }
         }
         Expr::EnumInit { args, line, .. } => {

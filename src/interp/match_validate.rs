@@ -301,9 +301,12 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 }
                 Ok(())
             }
-            Expr::StructLit { fields, .. } => {
+            Expr::StructLit { fields, base, .. } => {
                 for (_, e) in fields {
                     self.validate_expr(e, env)?;
+                }
+                if let Some(b) = base {
+                    self.validate_expr(b, env)?;
                 }
                 Ok(())
             }

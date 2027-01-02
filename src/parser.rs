@@ -1522,6 +1522,18 @@ impl Parser {
         let iter = if self.eat(&Tok::DotDot) {
             let end = self.parse_expr()?;
             ForIter::Range { start: first, end }
+        } else if self.eat(&Tok::DotDotEq) {
+            let end = self.parse_expr()?;
+            let inclusive_end = Expr::Binary {
+                op: BinOp::Add,
+                lhs: Box::new(end),
+                rhs: Box::new(Expr::Int(1)),
+                line,
+            };
+            ForIter::Range {
+                start: first,
+                end: inclusive_end,
+            }
         } else {
             // `for x in array` (an array expression, not a range)
             ForIter::Array(first)
@@ -1945,7 +1957,8 @@ impl Parser {
         }
         let a = self.toks.get(self.pos + 1).map(|t| &t.kind);
         let b = self.toks.get(self.pos + 2).map(|t| &t.kind);
-        matches!(a, Some(Tok::Ident(_))) && matches!(b, Some(Tok::Colon))
+        (matches!(a, Some(Tok::Ident(_))) && matches!(b, Some(Tok::Colon)))
+            || matches!(a, Some(Tok::DotDot))
     }
 
     /// Number of `.Name` segments in `Name.Name... { field:`, when the current
@@ -1970,8 +1983,8 @@ impl Parser {
         let b = self.toks.get(pos + 1).map(|t| &t.kind);
         let c = self.toks.get(pos + 2).map(|t| &t.kind);
         if matches!(a, Some(Tok::LBrace))
-            && matches!(b, Some(Tok::Ident(_)))
-            && matches!(c, Some(Tok::Colon))
+            && ((matches!(b, Some(Tok::Ident(_))) && matches!(c, Some(Tok::Colon)))
+                || matches!(b, Some(Tok::DotDot)))
         {
             Some(count)
         } else {
@@ -1979,11 +1992,23 @@ impl Parser {
         }
     }
 
-    /// Parse struct-literal fields after the opening `{` has been consumed.
-    fn parse_struct_fields_after_brace(&mut self) -> Result<Vec<(String, Expr)>, String> {
+    /// Parse struct-literal fields (and optional trailing `..base`) after `{`.
+    fn parse_struct_fields_after_brace(
+        &mut self,
+    ) -> Result<(Vec<(String, Expr)>, Option<Box<Expr>>), String> {
         let mut fields = Vec::new();
+        let mut base: Option<Box<Expr>> = None;
         loop {
             if self.is(&Tok::RBrace) {
+                break;
+            }
+            if self.eat(&Tok::DotDot) {
+                let expr = self.parse_expr()?;
+                base = Some(Box::new(expr));
+                self.eat(&Tok::Comma);
+                if !self.is(&Tok::RBrace) {
+                    return self.err("expected `}` after struct update `..base`");
+                }
                 break;
             }
             let fname = self.expect_ident("field name")?;
@@ -2002,7 +2027,120 @@ impl Parser {
             return self.err("expected `,`, a newline or `}` after struct field");
         }
         self.expect(&Tok::RBrace, "`}`")?;
-        Ok(fields)
+        Ok((fields, base))
+    }
+
+    fn parse_fstr(&self, raw: &str, line: usize, col: usize) -> Result<Expr, String> {
+        let chars: Vec<char> = raw.chars().collect();
+        let mut i = 0usize;
+        let mut lit = String::new();
+        let mut parts: Vec<Expr> = Vec::new();
+        while i < chars.len() {
+            let ch = chars[i];
+            if ch == '{' {
+                if i + 1 < chars.len() && chars[i + 1] == '{' {
+                    lit.push('{');
+                    i += 2;
+                    continue;
+                }
+                if !lit.is_empty() {
+                    parts.push(Expr::Str(std::mem::take(&mut lit)));
+                }
+                i += 1;
+                let expr_start = i;
+                let mut depth = 1usize;
+                while i < chars.len() && depth > 0 {
+                    let c = chars[i];
+                    if c == '"' {
+                        i += 1;
+                        while i < chars.len() {
+                            let sc = chars[i];
+                            i += 1;
+                            if sc == '\\' && i < chars.len() {
+                                i += 1;
+                            } else if sc == '"' {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    if c == '{' {
+                        depth += 1;
+                    } else if c == '}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+                if depth != 0 {
+                    return Err(format!("{}:{}: unclosed `{{` in f-string literal", line, col));
+                }
+                let expr_src: String = chars[expr_start..i].iter().collect();
+                i += 1; // skip closing `}`
+                if expr_src.trim().is_empty() {
+                    return Err(format!(
+                        "{}:{}: empty interpolation `{{}}` in f-string literal",
+                        line, col
+                    ));
+                }
+                let sub_toks = crate::lexer::lex(&expr_src).map_err(|e| {
+                    format!("{}:{}: invalid f-string expression: {}", line, col, e)
+                })?;
+                let mut sub_parser = Parser {
+                    toks: sub_toks,
+                    pos: 0,
+                    type_params: self.type_params.clone(),
+                };
+                let expr = sub_parser.parse_expr().map_err(|e| {
+                    format!("{}:{}: invalid f-string expression: {}", line, col, e)
+                })?;
+                if !sub_parser.at_eof() {
+                    return Err(format!(
+                        "{}:{}: unexpected token {} in f-string expression",
+                        line,
+                        col,
+                        crate::token::describe(&sub_parser.peek().kind)
+                    ));
+                }
+                parts.push(Expr::Call {
+                    name: "to_str".to_string(),
+                    type_args: Vec::new(),
+                    args: vec![expr],
+                    line,
+                });
+            } else if ch == '}' {
+                if i + 1 < chars.len() && chars[i + 1] == '}' {
+                    lit.push('}');
+                    i += 2;
+                    continue;
+                }
+                return Err(format!(
+                    "{}:{}: unmatched `}}` in f-string literal (use `}}}}` for a literal brace)",
+                    line, col
+                ));
+            } else {
+                lit.push(ch);
+                i += 1;
+            }
+        }
+        if !lit.is_empty() {
+            parts.push(Expr::Str(lit));
+        }
+        let mut iter = parts.into_iter();
+        let Some(mut acc) = iter.next() else {
+            return Ok(Expr::Str(String::new()));
+        };
+        for part in iter {
+            acc = Expr::Binary {
+                op: BinOp::Add,
+                lhs: Box::new(acc),
+                rhs: Box::new(part),
+                line,
+            };
+        }
+        Ok(acc)
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
@@ -2019,6 +2157,10 @@ impl Parser {
             Tok::Str(s) => {
                 self.advance();
                 Ok(Expr::Str(s))
+            }
+            Tok::FStr(raw) => {
+                self.advance();
+                self.parse_fstr(&raw, t.line, t.col)
             }
             Tok::True => {
                 self.advance();
@@ -2059,11 +2201,12 @@ impl Parser {
                     self.expect(&Tok::Gt, "`>`")?;
                     if self.is(&Tok::LBrace) {
                         self.advance();
-                        let fields = self.parse_struct_fields_after_brace()?;
+                        let (fields, base_expr) = self.parse_struct_fields_after_brace()?;
                         return Ok(Expr::StructLit {
                             name: base,
                             type_args,
                             fields,
+                            base: base_expr,
                             line: t.line,
                         });
                     }
@@ -2126,11 +2269,12 @@ impl Parser {
                         full.push_str(&part);
                     }
                     self.expect(&Tok::LBrace, "`{`")?;
-                    let fields = self.parse_struct_fields_after_brace()?;
+                    let (fields, base) = self.parse_struct_fields_after_brace()?;
                     return Ok(Expr::StructLit {
                         name: full,
                         type_args: Vec::new(),
                         fields,
+                        base,
                         line: t.line,
                     });
                 }
@@ -2239,11 +2383,12 @@ impl Parser {
                     // `Point { x: 3, y: 4 }`: distinguished from `if flag { ... }`
                     // by requiring `{ ident :` immediately after the name.
                     self.advance(); // `{`
-                    let fields = self.parse_struct_fields_after_brace()?;
+                    let (fields, base) = self.parse_struct_fields_after_brace()?;
                     Ok(Expr::StructLit {
                         name,
                         type_args: Vec::new(),
                         fields,
+                        base,
                         line: t.line,
                     })
                 } else {

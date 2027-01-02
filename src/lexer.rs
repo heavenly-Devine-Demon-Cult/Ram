@@ -151,6 +151,120 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
+        // f"..." formatted / interpolated string literal (must run before identifier lexing)
+        if c == 'f' && i + 1 < chars.len() && chars[i + 1] == '"' {
+            let (sl, sc) = (line, col);
+            i += 2;
+            col += 2;
+            let mut s = String::new();
+            let mut closed = false;
+            let mut brace_depth = 0usize;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '"' && brace_depth == 0 {
+                    i += 1;
+                    col += 1;
+                    closed = true;
+                    break;
+                }
+                if brace_depth == 0 && ch == '\\' {
+                    let (el, ec) = (line, col);
+                    i += 1;
+                    col += 1;
+                    if i >= chars.len() {
+                        break;
+                    }
+                    let esc = chars[i];
+                    let out = match esc {
+                        'n' => '\n',
+                        't' => '\t',
+                        'r' => '\r',
+                        '0' => '\0',
+                        '\\' => '\\',
+                        '"' => '"',
+                        other => {
+                            return Err(format!(
+                                "{}:{}: unknown escape sequence `\\{}`",
+                                el, ec, other
+                            ))
+                        }
+                    };
+                    s.push(out);
+                    i += 1;
+                    col += 1;
+                } else {
+                    if ch == '{' {
+                        if brace_depth == 0 && i + 1 < chars.len() && chars[i + 1] == '{' {
+                            s.push('{');
+                            s.push('{');
+                            i += 2;
+                            col += 2;
+                            continue;
+                        }
+                        brace_depth += 1;
+                    } else if ch == '}' {
+                        if brace_depth == 0 && i + 1 < chars.len() && chars[i + 1] == '}' {
+                            s.push('}');
+                            s.push('}');
+                            i += 2;
+                            col += 2;
+                            continue;
+                        }
+                        if brace_depth > 0 {
+                            brace_depth -= 1;
+                        }
+                    } else if ch == '"' && brace_depth > 0 {
+                        // Copy nested string literal inside {...} verbatim.
+                        s.push(ch);
+                        i += 1;
+                        col += 1;
+                        while i < chars.len() {
+                            let sc_ch = chars[i];
+                            s.push(sc_ch);
+                            if sc_ch == '\n' {
+                                line += 1;
+                                col = 1;
+                            } else {
+                                col += 1;
+                            }
+                            i += 1;
+                            if sc_ch == '\\' && i < chars.len() {
+                                let esc_ch = chars[i];
+                                s.push(esc_ch);
+                                if esc_ch == '\n' {
+                                    line += 1;
+                                    col = 1;
+                                } else {
+                                    col += 1;
+                                }
+                                i += 1;
+                            } else if sc_ch == '"' {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    if ch == '\n' {
+                        line += 1;
+                        col = 1;
+                    } else {
+                        col += 1;
+                    }
+                    s.push(ch);
+                    i += 1;
+                }
+            }
+            if !closed {
+                return Err(format!("{}:{}: unterminated f-string literal", sl, sc));
+            }
+            toks.push(Token {
+                kind: Tok::FStr(s),
+                line: sl,
+                col: sc,
+            });
+            continue;
+        }
+
         // identifier / keyword (bilingual lookup)
         if is_ident_start(c) {
             let start = i;
@@ -229,14 +343,20 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
-        // operators / punctuation (two-char first)
+        // operators / punctuation (three- and two-char first)
         let next = if i + 1 < chars.len() {
             Some(chars[i + 1])
         } else {
             None
         };
+        let next2 = if i + 2 < chars.len() {
+            Some(chars[i + 2])
+        } else {
+            None
+        };
         let (kind, len): (Tok, usize) = match (c, next) {
             ('-', Some('>')) => (Tok::Arrow, 2),
+            ('.', Some('.')) if next2 == Some('=') => (Tok::DotDotEq, 3),
             ('.', Some('.')) => (Tok::DotDot, 2),
             ('.', _) => (Tok::Dot, 1),
             ('=', Some('=')) => (Tok::EqEq, 2),

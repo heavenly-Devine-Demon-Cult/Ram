@@ -509,13 +509,14 @@ impl<'a> Interp<'a> {
                 name,
                 type_args,
                 fields,
+                base,
                 line,
             } => {
                 let concrete_args: Vec<Type> = if self.generic_structs.contains_key(name.as_str()) {
                     if !type_args.is_empty() {
                         type_args.clone()
-                    } else if let Some(Type::Generic(base, args)) = expected {
-                        if base == name {
+                    } else if let Some(Type::Generic(base_name, args)) = expected {
+                        if base_name == name {
                             args.clone()
                         } else {
                             return err(format!(
@@ -570,12 +571,14 @@ impl<'a> Interp<'a> {
                     }
                     seen.push(fname.as_str());
                 }
-                for (dname, _) in &sd.fields {
-                    if !seen.contains(&dname.as_str()) {
-                        return err(format!(
-                            "{}: missing field `{}` in `{}` literal",
-                            line, dname, name
-                        ));
+                if base.is_none() {
+                    for (dname, _) in &sd.fields {
+                        if !seen.contains(&dname.as_str()) {
+                            return err(format!(
+                                "{}: missing field `{}` in `{}` literal",
+                                line, dname, name
+                            ));
+                        }
                     }
                 }
                 // Evaluate values in source order, using each declared field
@@ -586,14 +589,41 @@ impl<'a> Interp<'a> {
                     let v = self.eval_expected(fexpr, expected_fty)?;
                     given.push((fname.clone(), v));
                 }
+                let base_fields = if let Some(bexpr) = base {
+                    let expected_struct_ty = if concrete_args.is_empty() {
+                        Type::Struct(name.clone())
+                    } else {
+                        Type::Generic(name.clone(), concrete_args.clone())
+                    };
+                    let bval = self.eval_expected(bexpr, Some(&expected_struct_ty))?;
+                    let bty = bval.type_of();
+                    match bval {
+                        Value::Struct(sv) if bty == expected_struct_ty => Some(sv.fields),
+                        _ => {
+                            return err(format!(
+                                "{}: struct update `..` expects {}, found {}",
+                                line,
+                                type_name(&expected_struct_ty),
+                                type_name(&bty)
+                            ))
+                        }
+                    }
+                } else {
+                    None
+                };
                 // Store in definition order and check field types.
                 let mut out_fields = Vec::new();
                 for (dname, dty) in &sd.fields {
-                    let v = given
-                        .iter()
-                        .find(|(n, _)| n == dname)
-                        .map(|(_, v)| v.clone())
-                        .unwrap();
+                    let v = if let Some((_, v)) = given.iter().find(|(n, _)| n == dname) {
+                        v.clone()
+                    } else if let Some(bf) = &base_fields {
+                        bf.iter()
+                            .find(|(n, _)| n == dname)
+                            .map(|(_, v)| v.clone())
+                            .unwrap()
+                    } else {
+                        unreachable!("missing field checked above")
+                    };
                     let vt = v.type_of();
                     if vt != *dty {
                         return err(format!(

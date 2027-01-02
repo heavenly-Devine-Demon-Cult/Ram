@@ -402,11 +402,12 @@ pub enum Expr {
     Array(Vec<Expr>),
     /// Tuple literal: `(a, b)` or one-element `(a,)`.
     Tuple(Vec<Expr>),
-    /// Struct literal: `Point { x: 3, y: 4 }`
+    /// Struct literal: `Point { x: 3, y: 4 }` or `Point { x: 3, ..other }`
     StructLit {
         name: String,
         type_args: Vec<Type>,
         fields: Vec<(String, Expr)>,
+        base: Option<Box<Expr>>,
         line: usize,
     },
     /// Enum variant with payload: `Shape.Circle(2.0)`.
@@ -942,12 +943,14 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
             name,
             type_args,
             fields,
+            base,
             line,
         } => {
             let new_fields = fields
                 .iter()
                 .map(|(n, x)| (n.clone(), subst_expr(x, map)))
                 .collect();
+            let new_base = base.as_ref().map(|b| Box::new(subst_expr(b, map)));
             let mut new_name = name.clone();
             let mut new_type_args: Vec<Type> =
                 type_args.iter().map(|t| subst_type(t, map)).collect();
@@ -969,6 +972,7 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
                 name: new_name,
                 type_args: new_type_args,
                 fields: new_fields,
+                base: new_base,
                 line: *line,
             }
         }
@@ -1464,6 +1468,7 @@ fn normalize_assoc_expr(e: &Expr, impls: &[ImplDef]) -> Result<Expr, String> {
             name,
             type_args,
             fields,
+            base,
             line,
         } => Expr::StructLit {
             name: name.clone(),
@@ -1477,6 +1482,10 @@ fn normalize_assoc_expr(e: &Expr, impls: &[ImplDef]) -> Result<Expr, String> {
                     Ok((n.clone(), normalize_assoc_expr(x, impls)?))
                 })
                 .collect::<Result<Vec<_>, String>>()?,
+            base: base
+                .as_ref()
+                .map(|b| normalize_assoc_expr(b, impls).map(Box::new))
+                .transpose()?,
             line: *line,
         },
         Expr::EnumInit {
@@ -1833,9 +1842,12 @@ fn rewrite_bound_expr(
                 rewrite_bound_expr(x, scopes, bounds, traits);
             }
         }
-        Expr::StructLit { fields, .. } => {
+        Expr::StructLit { fields, base, .. } => {
             for (_, x) in fields {
                 rewrite_bound_expr(x, scopes, bounds, traits);
+            }
+            if let Some(b) = base {
+                rewrite_bound_expr(b, scopes, bounds, traits);
             }
         }
         Expr::EnumInit { args, .. }
