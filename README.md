@@ -8,7 +8,7 @@ RAM is an independent, general-purpose programming language written in Rust. Its
 
 There is a tree-walking interpreter for quick runs and a C backend that emits C11 and builds a native binary with clang or gcc. The compiler has no external crates.
 
-**Version 0.66.0** — Open-ended slicing (`a[..n]`, `a[n..]`, `a[..]`). Arrays and Unicode strings now support optional start and/or end slice bounds across the parser, AST, loader, interpreter, and native C11 backend, with single target evaluation and identical bounds checking in both modes. Builds on 0.65.0 inherent `impl Type` blocks and `Self { ... }` struct literals, 15 embedded pure-RAM standard modules, `ram repl`, `ram bench`, `ram clean`, `ram test --list/--json/--fail-fast`, O(n log n) stable merge `sort_by`, and LSP hover/definition/documentSymbol/references. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
+**Version 0.67.0** — `Map` index syntax (`m[k]`, `m[k] = v`, `m[k] += v`). Maps now support subscript reads returning `Option<V>` (no panic on missing keys), mutable subscript writes `m[k] = v`, and compound updates `m[k] += v` on existing keys across the type checker, interpreter, and native C11 backend. Builds on 0.66.0 open-ended slicing (`a[..n]`, `a[n..]`, `a[..]`), 0.65.0 inherent `impl Type` blocks and `Self { ... }` struct literals, 15 embedded pure-RAM standard modules, `ram repl`, `ram bench`, `ram clean`, `ram test --list/--json/--fail-fast`, O(n log n) stable merge `sort_by`, and LSP hover/definition/documentSymbol/references. See [GitHub Releases](https://github.com/heavenly-Devine-Demon-Cult/Ram/releases) for detailed per-version notes and downloadable archives.
 
 ## Quick start
 

@@ -1505,6 +1505,34 @@ impl<'a> Interp<'a> {
             } => {
                 let target_val = self.eval(target)?;
                 let idx = self.eval(index)?;
+                if let Value::Map(m) = target_val {
+                    let key = match idx {
+                        Value::Str(s) => s,
+                        other => {
+                            return err(format!(
+                                "{}: map key must be Str, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    };
+                    let b = m.borrow();
+                    let val_ty = b.val.clone();
+                    return Ok(match b.get(&key) {
+                        Some(v) => Value::Enum(EnumVal {
+                            name: "Option".to_string(),
+                            type_args: vec![val_ty],
+                            variant: "Some".to_string(),
+                            fields: vec![v.clone()],
+                        }),
+                        None => Value::Enum(EnumVal {
+                            name: "Option".to_string(),
+                            type_args: vec![val_ty],
+                            variant: "None".to_string(),
+                            fields: Vec::new(),
+                        }),
+                    });
+                }
                 let i = match idx {
                     Value::Int(i) => i,
                     other => {
@@ -1650,6 +1678,46 @@ impl<'a> Interp<'a> {
                 }
                 let arr = match binding.value {
                     Value::Array(a) => a,
+                    Value::Map(m) => {
+                        let key = match self.eval(index)? {
+                            Value::Str(s) => s,
+                            other => {
+                                return err(format!(
+                                    "{}: map key must be Str, found {}",
+                                    line,
+                                    other.ty_name()
+                                ))
+                            }
+                        };
+                        let val_ty = m.borrow().val.clone();
+                        let newv = match op {
+                            None => self.eval_expected(value, Some(&val_ty))?,
+                            Some(bop) => {
+                                let old = match m.borrow().get(&key).cloned() {
+                                    Some(v) => v,
+                                    None => {
+                                        return err(format!(
+                                            "{}: map key `{}` not found for compound assignment",
+                                            line, key
+                                        ))
+                                    }
+                                };
+                                let rhs = self.eval(value)?;
+                                self.apply_binary_op(*bop, old, rhs, *line)?
+                            }
+                        };
+                        let nty = newv.type_of();
+                        if nty != val_ty {
+                            return err(format!(
+                                "{}: cannot store {} in map of {}",
+                                line,
+                                type_name(&nty),
+                                type_name(&val_ty)
+                            ));
+                        }
+                        m.borrow_mut().set(key, newv.clone());
+                        return Ok(newv);
+                    }
                     other => {
                         return err(format!(
                             "{}: cannot index-assign a value of type {}",

@@ -1136,6 +1136,28 @@ impl Cg {
             } => {
                 let (tc, tt) = self.emit_expr(target)?;
                 let (ic, it) = self.emit_expr(index)?;
+                if let CType::Map(inner) = tt {
+                    if it != CType::Str {
+                        return Err(format!(
+                            "{}: map key must be Str, found {}",
+                            line_no,
+                            it.name()
+                        ));
+                    }
+                    let et = self.builtin_enum_ct("Option", &[*inner]);
+                    let etn = et.c_name();
+                    let mtmp = self.fresh("m");
+                    let ktmp = self.fresh("k");
+                    let otmp = self.fresh("opt");
+                    let raw = self.fresh("raw");
+                    return Ok((
+                        format!(
+                            "({{ RamMap* {} = {}; const char* {} = {}; {} {} = {{0}}; uint64_t {} = 0; if (ram_map_lookup({}, {}, &{})) {{ {}.tag = 0; {}.p0 = {}; }} else {{ {}.tag = 1; }} {}; }})",
+                            mtmp, tc, ktmp, ic, etn, otmp, raw, mtmp, ktmp, raw, otmp, otmp, raw, otmp, otmp
+                        ),
+                        et,
+                    ));
+                }
                 if it != CType::Int {
                     return Err(format!(
                         "{}: index must be Int, found {}",
@@ -1293,6 +1315,93 @@ impl Cg {
                         "{}: cannot assign to immutable variable `{}` (declare it with `let mut`/`cara`)",
                         line_no, name
                     ));
+                }
+                if let CType::Map(inner) = var.ty {
+                    let val_ty = *inner;
+                    let (kc, kt) = self.emit_expr(index)?;
+                    if kt != CType::Str {
+                        return Err(format!(
+                            "{}: map key must be Str, found {}",
+                            line_no,
+                            kt.name()
+                        ));
+                    }
+                    let (vc, vt) = match op {
+                        None => self.emit_expr_expected(value, Some(val_ty))?,
+                        Some(_) => self.emit_expr(value)?,
+                    };
+                    let mtmp = self.fresh("m");
+                    let ktmp = self.fresh("k");
+                    let vtmp = self.fresh("v");
+                    match op {
+                        None => {
+                            if vt != val_ty {
+                                return Err(format!(
+                                    "{}: cannot store {} in map of {}",
+                                    line_no,
+                                    vt.name(),
+                                    val_ty.name()
+                                ));
+                            }
+                            return Ok((
+                                format!(
+                                    "({{ RamMap* {} = {}; const char* {} = {}; {} {} = {}; ram_map_set({}, {}, {}); {}; }})",
+                                    mtmp,
+                                    c_var(name),
+                                    ktmp,
+                                    kc,
+                                    val_ty.c_name(),
+                                    vtmp,
+                                    vc,
+                                    mtmp,
+                                    ktmp,
+                                    store_u64(val_ty, &vtmp),
+                                    vtmp
+                                ),
+                                val_ty,
+                            ));
+                        }
+                        Some(bop) => {
+                            let raw = self.fresh("raw");
+                            let old = self.fresh("old");
+                            let (combined, res_ty) =
+                                self.binop_code(*bop, val_ty, &old, vt, &vc, *line_no)?;
+                            if res_ty != val_ty {
+                                return Err(format!(
+                                    "{}: cannot store {} in map of {}",
+                                    line_no,
+                                    res_ty.name(),
+                                    val_ty.name()
+                                ));
+                            }
+                            return Ok((
+                                format!(
+                                    "({{ RamMap* {} = {}; const char* {} = {}; uint64_t {} = 0; if (!ram_map_lookup({}, {}, &{})) {{ fprintf(stderr, \"error: %d: map key `%s` not found for compound assignment\\n\", {}, {}); exit(1); }} {} {} = {}; {} {} = {}; ram_map_set({}, {}, {}); {}; }})",
+                                    mtmp,
+                                    c_var(name),
+                                    ktmp,
+                                    kc,
+                                    raw,
+                                    mtmp,
+                                    ktmp,
+                                    raw,
+                                    line_no,
+                                    ktmp,
+                                    val_ty.c_name(),
+                                    old,
+                                    decode_u64(val_ty, &raw),
+                                    val_ty.c_name(),
+                                    vtmp,
+                                    combined,
+                                    mtmp,
+                                    ktmp,
+                                    store_u64(val_ty, &vtmp),
+                                    vtmp
+                                ),
+                                val_ty,
+                            ));
+                        }
+                    }
                 }
                 let elem = var.ty.elem().ok_or_else(|| {
                     format!(

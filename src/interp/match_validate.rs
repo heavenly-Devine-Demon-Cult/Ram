@@ -783,6 +783,7 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
             }
             Expr::Index { target, .. } => match self.infer_type(target, env)? {
                 Type::Array(inner) => Some(*inner),
+                Type::Map(inner) => Some(Type::Option(inner)),
                 Type::Str => Some(Type::Str),
                 _ => None,
             },
