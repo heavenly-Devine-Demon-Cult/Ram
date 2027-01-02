@@ -8,6 +8,7 @@ mod clean_and_stdlib_v4;
 mod collections_text;
 mod common;
 mod concurrency;
+mod destructuring_v2;
 mod developer_tools;
 mod enums_patterns;
 mod ffi;

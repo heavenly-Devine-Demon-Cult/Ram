@@ -1041,32 +1041,65 @@ impl Parser {
         outer.push("Self".to_string());
         let saved = std::mem::replace(&mut self.type_params, outer);
         let parsed = (|| -> Result<ImplDef, String> {
-            let first_ty = self.parse_type()?;
-            let (trait_name, trait_args, target, inherent) = if self.eat(&Tok::For) {
-                let (tname, targs) = match first_ty {
-                    Type::Struct(n) => (n, Vec::new()),
-                    Type::Generic(n, args) => (n, args),
-                    other => {
+            let saved_pos = self.pos;
+            let mut try_trait: Option<(String, Vec<Type>)> = None;
+            if let Some(Tok::Ident(_)) = self.toks.get(self.pos).map(|t| &t.kind) {
+                let mut tname = self.expect_ident("trait name after `impl`")?;
+                while self.eat(&Tok::Dot) {
+                    let part = self.expect_ident("trait name after `.`")?;
+                    tname.push('.');
+                    tname.push_str(&part);
+                }
+                let mut targs = Vec::new();
+                let mut valid = true;
+                if self.eat(&Tok::Lt) {
+                    if self.is(&Tok::Gt) {
+                        valid = false;
+                    } else {
+                        loop {
+                            match self.parse_type() {
+                                Ok(ty) => targs.push(ty),
+                                Err(_) => {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                            if self.eat(&Tok::Comma) {
+                                if self.is(&Tok::Gt) {
+                                    break;
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                        if valid && !self.eat(&Tok::Gt) {
+                            valid = false;
+                        }
+                    }
+                }
+                if valid && self.eat(&Tok::For) {
+                    try_trait = Some((tname, targs));
+                } else {
+                    self.pos = saved_pos;
+                }
+            }
+            let (trait_name, trait_args, target, inherent) =
+                if let Some((tname, targs)) = try_trait {
+                    let target = self.parse_type()?;
+                    (tname, targs, target, false)
+                } else {
+                    let target = self.parse_type()?;
+                    if !self.is(&Tok::LBrace) {
+                        let t = self.peek().clone();
                         return Err(format!(
-                            "{}: expected trait name before `for` in impl block, found `{}`",
-                            line,
-                            other.display()
+                            "{}:{}: expected `for` or `{{` after type in impl block, found {}",
+                            t.line,
+                            t.col,
+                            describe(&t.kind)
                         ));
                     }
+                    (String::new(), Vec::new(), target, true)
                 };
-                let target = self.parse_type()?;
-                (tname, targs, target, false)
-            } else if self.is(&Tok::LBrace) {
-                (String::new(), Vec::new(), first_ty, true)
-            } else {
-                let t = self.peek().clone();
-                return Err(format!(
-                    "{}:{}: expected `for` or `{{` after type in impl block, found {}",
-                    t.line,
-                    t.col,
-                    describe(&t.kind)
-                ));
-            };
             self.expect(&Tok::LBrace, "`{` after impl target type")?;
             let mut trait_assoc = Vec::new();
             let mut methods = Vec::new();
@@ -1482,7 +1515,8 @@ impl Parser {
     }
 
     fn parse_for(&mut self, label: Option<String>, line: usize) -> Result<Stmt, String> {
-        let var = self.expect_ident("loop variable name")?;
+        let pat_pos = self.pos;
+        let pattern = self.parse_binding_pattern()?;
         self.expect(&Tok::In, "`in`")?;
         let first = self.parse_expr()?;
         let iter = if self.eat(&Tok::DotDot) {
@@ -1492,7 +1526,26 @@ impl Parser {
             // `for x in array` (an array expression, not a range)
             ForIter::Array(first)
         };
-        let body = self.parse_block()?;
+        let mut body = self.parse_block()?;
+        let var = match pattern {
+            BindingPattern::Name(name) => name,
+            BindingPattern::Wildcard => format!("__for_wc_{}_{}", line, pat_pos),
+            other => {
+                let tmp = format!("__for_pat_{}_{}", line, pat_pos);
+                let let_stmt = Stmt::LetPat {
+                    pattern: other,
+                    mutable: false,
+                    ty: None,
+                    value: Expr::Ident {
+                        name: tmp.clone(),
+                        line,
+                    },
+                    line,
+                };
+                body.insert(0, let_stmt);
+                tmp
+            }
+        };
         Ok(Stmt::For {
             label,
             var,
@@ -2264,14 +2317,36 @@ impl Parser {
     fn parse_lambda_expr(&mut self, line: usize) -> Result<Expr, String> {
         self.expect(&Tok::LParen, "`(` after `fn` in an anonymous function")?;
         let mut params = Vec::new();
+        let mut prelude: Vec<Stmt> = Vec::new();
+        let mut p_idx = 0usize;
         if !self.is(&Tok::RParen) {
             loop {
-                let pname = self.expect_ident("parameter name")?;
+                let p_pos = self.pos;
+                let pattern = self.parse_binding_pattern()?;
                 let ty = if self.eat(&Tok::Colon) {
                     Some(self.parse_type()?)
                 } else {
                     None
                 };
+                let pname = match pattern {
+                    BindingPattern::Name(name) => name,
+                    BindingPattern::Wildcard => format!("__lam_wc_{}_{}_{}", line, p_pos, p_idx),
+                    other => {
+                        let tmp = format!("__lam_pat_{}_{}_{}", line, p_pos, p_idx);
+                        prelude.push(Stmt::LetPat {
+                            pattern: other,
+                            mutable: false,
+                            ty: None,
+                            value: Expr::Ident {
+                                name: tmp.clone(),
+                                line,
+                            },
+                            line,
+                        });
+                        tmp
+                    }
+                };
+                p_idx += 1;
                 params.push(Param {
                     name: pname,
                     pattern: None,
@@ -2293,7 +2368,11 @@ impl Parser {
         } else {
             None
         };
-        let body = self.parse_block()?;
+        let mut body = self.parse_block()?;
+        if !prelude.is_empty() {
+            prelude.extend(body);
+            body = prelude;
+        }
         Ok(Expr::Lambda {
             params,
             ret,
