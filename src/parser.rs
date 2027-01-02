@@ -1749,23 +1749,44 @@ impl Parser {
             if self.is(&Tok::LBracket) {
                 let t = self.peek().clone();
                 self.advance();
-                let start = self.parse_expr()?;
                 if self.eat(&Tok::DotDot) {
-                    let end = self.parse_expr()?;
-                    self.expect(&Tok::RBracket, "`]`")?;
+                    let end = if self.eat(&Tok::RBracket) {
+                        None
+                    } else {
+                        let e = self.parse_expr()?;
+                        self.expect(&Tok::RBracket, "`]`")?;
+                        Some(Box::new(e))
+                    };
                     expr = Expr::Slice {
                         target: Box::new(expr),
-                        start: Box::new(start),
-                        end: Box::new(end),
+                        start: None,
+                        end,
                         line: t.line,
                     };
                 } else {
-                    self.expect(&Tok::RBracket, "`]`")?;
-                    expr = Expr::Index {
-                        target: Box::new(expr),
-                        index: Box::new(start),
-                        line: t.line,
-                    };
+                    let start = self.parse_expr()?;
+                    if self.eat(&Tok::DotDot) {
+                        let end = if self.eat(&Tok::RBracket) {
+                            None
+                        } else {
+                            let e = self.parse_expr()?;
+                            self.expect(&Tok::RBracket, "`]`")?;
+                            Some(Box::new(e))
+                        };
+                        expr = Expr::Slice {
+                            target: Box::new(expr),
+                            start: Some(Box::new(start)),
+                            end,
+                            line: t.line,
+                        };
+                    } else {
+                        self.expect(&Tok::RBracket, "`]`")?;
+                        expr = Expr::Index {
+                            target: Box::new(expr),
+                            index: Box::new(start),
+                            line: t.line,
+                        };
+                    }
                 }
             } else if self.is(&Tok::Dot) {
                 let t = self.peek().clone();

@@ -2082,8 +2082,14 @@ impl<'a> Resolver<'a> {
                 line,
             } => Expr::Slice {
                 target: Box::new(self.resolve_expr(target)?),
-                start: Box::new(self.resolve_expr(start)?),
-                end: Box::new(self.resolve_expr(end)?),
+                start: match start {
+                    Some(e) => Some(Box::new(self.resolve_expr(e)?)),
+                    None => None,
+                },
+                end: match end {
+                    Some(e) => Some(Box::new(self.resolve_expr(e)?)),
+                    None => None,
+                },
                 line: *line,
             },
             Expr::Assign {
@@ -2457,8 +2463,12 @@ fn shift_expr_lines(e: &mut Expr, base: usize) {
         } => {
             shift_line(line, base);
             shift_expr_lines(target, base);
-            shift_expr_lines(start, base);
-            shift_expr_lines(end, base);
+            if let Some(s) = start {
+                shift_expr_lines(s, base);
+            }
+            if let Some(e) = end {
+                shift_expr_lines(e, base);
+            }
         }
         Expr::Assign { value, line, .. } => {
             shift_line(line, base);

@@ -1177,24 +1177,43 @@ impl Cg {
                 line: line_no,
             } => {
                 let (tc, tt) = self.emit_expr(target)?;
-                let (sc, st) = self.emit_expr(start)?;
-                let (ec, et) = self.emit_expr(end)?;
-                if st != CType::Int || et != CType::Int {
-                    return Err(format!(
-                        "{}: slice bounds must be Int, found {} and {}",
-                        line_no,
-                        st.name(),
-                        et.name()
-                    ));
-                }
+                let start_code = match start {
+                    Some(s_expr) => {
+                        let (sc, st) = self.emit_expr(s_expr)?;
+                        if st != CType::Int {
+                            return Err(format!(
+                                "{}: slice bounds must be Int, found {}",
+                                line_no,
+                                st.name()
+                            ));
+                        }
+                        sc
+                    }
+                    None => "0".to_string(),
+                };
+                let end_code = match end {
+                    Some(e_expr) => {
+                        let (ec, et) = self.emit_expr(e_expr)?;
+                        if et != CType::Int {
+                            return Err(format!(
+                                "{}: slice bounds must be Int, found {}",
+                                line_no,
+                                et.name()
+                            ));
+                        }
+                        Some(ec)
+                    }
+                    None => None,
+                };
                 let stmp = self.fresh("sl");
                 let etmp = self.fresh("el");
                 if tt == CType::Str {
                     let ttmp = self.fresh("str");
+                    let ec = end_code.unwrap_or_else(|| format!("ram_str_len({})", ttmp));
                     return Ok((
                         format!(
                             "({{ const char* {} = {}; int64_t {} = {}; int64_t {} = {}; ram_str_slice({}, {}, {}); }})",
-                            ttmp, tc, stmp, sc, etmp, ec, ttmp, stmp, etmp
+                            ttmp, tc, stmp, start_code, etmp, ec, ttmp, stmp, etmp
                         ),
                         CType::Str,
                     ));
@@ -1206,12 +1225,13 @@ impl Cg {
                 let ntmp = self.fresh("n");
                 let rtmp = self.fresh("res");
                 let jtmp = self.fresh("j");
+                let ec = end_code.unwrap_or_else(|| ntmp.clone());
                 let pushed = store_u64(elem, &load_from(elem, &atmp, &jtmp));
                 let mut code = String::from("({ ");
                 code.push_str(&format!("RamArr* {} = {}; ", atmp, tc));
-                code.push_str(&format!("int64_t {} = {}; ", stmp, sc));
-                code.push_str(&format!("int64_t {} = {}; ", etmp, ec));
                 code.push_str(&format!("int64_t {} = {}->len; ", ntmp, atmp));
+                code.push_str(&format!("int64_t {} = {}; ", stmp, start_code));
+                code.push_str(&format!("int64_t {} = {}; ", etmp, ec));
                 code.push_str(&format!("ram_slice_check({}, {}, {}); ", stmp, etmp, ntmp));
                 code.push_str(&format!(
                     "RamArr* {} = ram_arr_new({} - {}); ",

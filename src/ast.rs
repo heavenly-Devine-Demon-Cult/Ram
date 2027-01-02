@@ -519,11 +519,11 @@ pub enum Expr {
         index: Box<Expr>,
         line: usize,
     },
-    /// Half-open slicing: `s[start..end]` or `arr[start..end]`
+    /// Half-open slicing: `s[start..end]`, `s[..end]`, `s[start..]`, `s[..]`
     Slice {
         target: Box<Expr>,
-        start: Box<Expr>,
-        end: Box<Expr>,
+        start: Option<Box<Expr>>,
+        end: Option<Box<Expr>>,
         line: usize,
     },
     Assign {
@@ -1127,8 +1127,8 @@ pub fn subst_expr(e: &Expr, map: &HashMap<String, Type>) -> Expr {
             line,
         } => Expr::Slice {
             target: Box::new(subst_expr(target, map)),
-            start: Box::new(subst_expr(start, map)),
-            end: Box::new(subst_expr(end, map)),
+            start: start.as_ref().map(|e| Box::new(subst_expr(e, map))),
+            end: end.as_ref().map(|e| Box::new(subst_expr(e, map))),
             line: *line,
         },
         Expr::Assign {
@@ -1560,8 +1560,14 @@ fn normalize_assoc_expr(e: &Expr, impls: &[ImplDef]) -> Result<Expr, String> {
             line,
         } => Expr::Slice {
             target: Box::new(normalize_assoc_expr(target, impls)?),
-            start: Box::new(normalize_assoc_expr(start, impls)?),
-            end: Box::new(normalize_assoc_expr(end, impls)?),
+            start: match start {
+                Some(e) => Some(Box::new(normalize_assoc_expr(e, impls)?)),
+                None => None,
+            },
+            end: match end {
+                Some(e) => Some(Box::new(normalize_assoc_expr(e, impls)?)),
+                None => None,
+            },
             line: *line,
         },
         Expr::Assign {
@@ -1898,8 +1904,12 @@ fn rewrite_bound_expr(
             target, start, end, ..
         } => {
             rewrite_bound_expr(target, scopes, bounds, traits);
-            rewrite_bound_expr(start, scopes, bounds, traits);
-            rewrite_bound_expr(end, scopes, bounds, traits);
+            if let Some(s) = start {
+                rewrite_bound_expr(s, scopes, bounds, traits);
+            }
+            if let Some(e) = end {
+                rewrite_bound_expr(e, scopes, bounds, traits);
+            }
         }
         Expr::Match {
             scrutinee, arms, ..

@@ -1554,29 +1554,35 @@ impl<'a> Interp<'a> {
                 line,
             } => {
                 let target_val = self.eval(target)?;
-                let sv = self.eval(start)?;
-                let ev = self.eval(end)?;
-                let a = match sv {
-                    Value::Int(i) => i,
-                    other => {
-                        return err(format!(
-                            "{}: slice bounds must be Int, found {}",
-                            line,
-                            other.ty_name()
-                        ))
-                    }
+                let a_opt = match start {
+                    Some(s_expr) => match self.eval(s_expr)? {
+                        Value::Int(i) => Some(i),
+                        other => {
+                            return err(format!(
+                                "{}: slice bounds must be Int, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    },
+                    None => None,
                 };
-                let b = match ev {
-                    Value::Int(i) => i,
-                    other => {
-                        return err(format!(
-                            "{}: slice bounds must be Int, found {}",
-                            line,
-                            other.ty_name()
-                        ))
-                    }
+                let b_opt = match end {
+                    Some(e_expr) => match self.eval(e_expr)? {
+                        Value::Int(i) => Some(i),
+                        other => {
+                            return err(format!(
+                                "{}: slice bounds must be Int, found {}",
+                                line,
+                                other.ty_name()
+                            ))
+                        }
+                    },
+                    None => None,
                 };
                 let check = |len: usize| -> Result<(usize, usize), EvalErr> {
+                    let a = a_opt.unwrap_or(0);
+                    let b = b_opt.unwrap_or(len as i64);
                     if a < 0 || b < a || b > len as i64 {
                         return err(format!(
                             "{}: slice range out of bounds: {}..{}, length {}",

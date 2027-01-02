@@ -30,6 +30,7 @@ mod projects;
 mod repl;
 mod runtime_v2;
 mod search_files;
+mod slices_open;
 mod stdlib_regex_datetime;
 mod stdlib_sorting;
 mod stdlib_system;

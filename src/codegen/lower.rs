@@ -1040,7 +1040,11 @@ pub(crate) fn expr_has_return(e: &Expr) -> bool {
         Expr::Index { target, index, .. } => expr_has_return(target) || expr_has_return(index),
         Expr::Slice {
             target, start, end, ..
-        } => expr_has_return(target) || expr_has_return(start) || expr_has_return(end),
+        } => {
+            expr_has_return(target)
+                || start.as_deref().map(expr_has_return).unwrap_or(false)
+                || end.as_deref().map(expr_has_return).unwrap_or(false)
+        }
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_has_return(e)),
         Expr::EnumInit { args, .. } => args.iter().any(expr_has_return),
         Expr::Match {

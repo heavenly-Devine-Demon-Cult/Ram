@@ -439,8 +439,13 @@ impl<'p, 'm> MatchValidator<'p, 'm> {
                 target, start, end, ..
             } => {
                 self.validate_expr(target, env)?;
-                self.validate_expr(start, env)?;
-                self.validate_expr(end, env)
+                if let Some(s) = start {
+                    self.validate_expr(s, env)?;
+                }
+                if let Some(e) = end {
+                    self.validate_expr(e, env)?;
+                }
+                Ok(())
             }
             Expr::Assign { value, .. } => self.validate_expr(value, env),
             Expr::FieldAssign { value, .. } => self.validate_expr(value, env),
