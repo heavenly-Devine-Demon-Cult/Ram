@@ -127,6 +127,7 @@ fn standard_builtin_traits() -> Vec<TraitDef> {
         binary_op("Sub", "sub"),
         binary_op("Mul", "mul"),
         binary_op("Div", "div"),
+        binary_op("Rem", "rem"),
         simple_trait(
             "Neg",
             vec![TraitMethodSig {
@@ -180,6 +181,7 @@ pub(crate) fn is_builtin_prelude_trait(name: &str) -> bool {
             | "Sub"
             | "Mul"
             | "Div"
+            | "Rem"
             | "Neg"
             | "Eq"
             | "Ord"
@@ -568,7 +570,7 @@ pub(crate) fn validate_traits<'p>(
         })?;
         if matches!(
             tname.as_str(),
-            "Add" | "Sub" | "Mul" | "Div" | "Neg" | "Eq" | "Ord"
+            "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg" | "Eq" | "Ord"
         ) {
             let nominal = match &im.target {
                 Type::Struct(n) => user_types.contains(n),
@@ -1111,13 +1113,14 @@ impl<'a> Interp<'a> {
             Sub => ("Sub", "sub", 0),
             Mul => ("Mul", "mul", 0),
             Div => ("Div", "div", 0),
+            Mod => ("Rem", "rem", 0),
             Eq => ("Eq", "eq", 1),
             Ne => ("Eq", "eq", 2),
             Lt => ("Ord", "cmp", 3),
             Le => ("Ord", "cmp", 4),
             Gt => ("Ord", "cmp", 5),
             Ge => ("Ord", "cmp", 6),
-            Mod | And | Or => return apply_binary(op, l, r, line),
+            And | Or => return apply_binary(op, l, r, line),
         };
         let lty = l.type_of();
         let tref = TraitRef {

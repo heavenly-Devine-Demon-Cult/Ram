@@ -1719,7 +1719,7 @@ impl Cg {
             }
         }
 
-        // Tuples: equality is deep/structural; no ordering or arithmetic.
+        // Tuples: deep/structural equality and lexicographical ordering on orderable elements.
         if matches!(lt, CType::Tuple(_)) || matches!(rt, CType::Tuple(_)) {
             if lt != rt {
                 return Err(format!(
@@ -1730,10 +1730,28 @@ impl Cg {
                     rt.name()
                 ));
             }
-            let eq = self.eq_code(lt, lc, rc);
             return match op {
-                Eq => Ok((eq, CType::Bool)),
-                Ne => Ok((format!("(!({}))", eq), CType::Bool)),
+                Eq => Ok((self.eq_code(lt, lc, rc), CType::Bool)),
+                Ne => Ok((format!("(!({}))", self.eq_code(lt, lc, rc)), CType::Bool)),
+                Lt | Le | Gt | Ge => {
+                    let Some(cmp_expr) = self.tuple_cmp_code(lt, lc, rc) else {
+                        return Err(format!(
+                            "{}: cannot apply `{}` to {} and {}",
+                            line_no,
+                            op.symbol(),
+                            lt.name(),
+                            rt.name()
+                        ));
+                    };
+                    let sym = match op {
+                        Lt => "< 0",
+                        Le => "<= 0",
+                        Gt => "> 0",
+                        Ge => ">= 0",
+                        _ => unreachable!(),
+                    };
+                    Ok((format!("(({}) {})", cmp_expr, sym), CType::Bool))
+                }
                 _ => Err(format!(
                     "{}: cannot apply `{}` to {} and {}",
                     line_no,
@@ -1957,21 +1975,64 @@ impl Cg {
                 }
             }
             Mod => {
-                if num_ty != CType::Int {
-                    return Err(format!(
-                        "{}: `%` requires Int operands, found {} and {}",
-                        line_no,
-                        lt.name(),
-                        rt.name()
-                    ));
+                if num_ty == CType::Int {
+                    Ok((format!("ram_div({}, {}, 1)", l2, r2), CType::Int))
+                } else {
+                    Ok((format!("fmod({}, {})", l2, r2), CType::Float))
                 }
-                Ok((format!("ram_div({}, {}, 1)", l2, r2), CType::Int))
             }
             Eq | Ne | Lt | Le | Gt | Ge => {
                 Ok((format!("({} {} {})", l2, op.symbol(), r2), CType::Bool))
             }
             And | Or => unreachable!("logical ops are handled in emit_expr"),
         }
+    }
+
+    pub(crate) fn tuple_cmp_code(&mut self, ty: CType, lc: &str, rc: &str) -> Option<String> {
+        let CType::Tuple(elems) = ty else {
+            return None;
+        };
+        let lt_var = self.fresh("tl");
+        let rt_var = self.fresh("tr");
+        let res_var = self.fresh("tcmp");
+        let mut body = format!(
+            "({{ RamTuple* {lt_var} = {lc}; RamTuple* {rt_var} = {rc}; int {res_var} = 0; "
+        );
+        for (i, &et) in elems.iter().enumerate() {
+            let lv = self.fresh("te");
+            let rv = self.fresh("te");
+            let lraw = format!("ram_tuple_get({lt_var}, {i})");
+            let rraw = format!("ram_tuple_get({rt_var}, {i})");
+            let cmp_step = match et {
+                CType::Int | CType::Bool => format!(
+                    "if ({res_var} == 0) {{ {} {lv} = {}; {} {rv} = {}; if ({lv} < {rv}) {res_var} = -1; else if ({lv} > {rv}) {res_var} = 1; }} ",
+                    et.c_name(), decode_u64(et, &lraw),
+                    et.c_name(), decode_u64(et, &rraw)
+                ),
+                CType::Float => format!(
+                    "if ({res_var} == 0) {{ double {lv} = {}; double {rv} = {}; if ({lv} < {rv}) {res_var} = -1; else if ({lv} > {rv}) {res_var} = 1; }} ",
+                    decode_u64(et, &lraw),
+                    decode_u64(et, &rraw)
+                ),
+                CType::Str => format!(
+                    "if ({res_var} == 0) {{ const char* {lv} = {}; const char* {rv} = {}; int __sc = strcmp({lv}, {rv}); if (__sc < 0) {res_var} = -1; else if (__sc > 0) {res_var} = 1; }} ",
+                    decode_u64(et, &lraw),
+                    decode_u64(et, &rraw)
+                ),
+                CType::Tuple(_) => {
+                    let inner = self.tuple_cmp_code(
+                        et,
+                        &decode_u64(et, &lraw),
+                        &decode_u64(et, &rraw),
+                    )?;
+                    format!("if ({res_var} == 0) {{ {res_var} = {inner}; }} ")
+                }
+                _ => return None,
+            };
+            body.push_str(&cmp_step);
+        }
+        body.push_str(&format!("{res_var}; }})"));
+        Some(body)
     }
 
     pub(crate) fn emit_named_function_value(

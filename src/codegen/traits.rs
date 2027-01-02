@@ -10,13 +10,14 @@ pub(crate) fn operator_trait_info(op: BinOp) -> Option<(&'static str, &'static s
         Sub => ("Sub", "sub", 0),
         Mul => ("Mul", "mul", 0),
         Div => ("Div", "div", 0),
+        Mod => ("Rem", "rem", 0),
         Eq => ("Eq", "eq", 1),
         Ne => ("Eq", "eq", 2),
         Lt => ("Ord", "cmp", 3),
         Le => ("Ord", "cmp", 4),
         Gt => ("Ord", "cmp", 5),
         Ge => ("Ord", "cmp", 6),
-        Mod | And | Or => return None,
+        And | Or => return None,
     })
 }
 

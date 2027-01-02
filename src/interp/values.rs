@@ -80,6 +80,27 @@ pub(crate) fn enum_values_equal(a: &EnumVal, b: &EnumVal) -> bool {
         .all(|(x, y)| values_equal(x, y))
 }
 
+pub(crate) fn compare_value_ord(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Some(x.cmp(y)),
+        (Value::Float(x), Value::Float(y)) => x.partial_cmp(y),
+        (Value::Bool(x), Value::Bool(y)) => Some(x.cmp(y)),
+        (Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
+        (Value::Tuple(xs), Value::Tuple(ys)) => compare_tuple_elements(xs, ys),
+        _ => None,
+    }
+}
+
+pub(crate) fn compare_tuple_elements(xs: &[Value], ys: &[Value]) -> Option<std::cmp::Ordering> {
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        let ord = compare_value_ord(x, y)?;
+        if ord != std::cmp::Ordering::Equal {
+            return Some(ord);
+        }
+    }
+    Some(xs.len().cmp(&ys.len()))
+}
+
 pub(crate) fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalResult {
     use BinOp::*;
     use Value::*;
@@ -139,7 +160,7 @@ pub(crate) fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalRe
                 Sub => Float(a - b),
                 Mul => Float(a * b),
                 Div => Float(a / b),
-                Mod => return type_error(op, &l, &r, line),
+                Mod => Float(a % b),
                 Eq => Bool(a == b),
                 Ne => Bool(a != b),
                 Lt => Bool(a < b),
@@ -190,14 +211,23 @@ pub(crate) fn apply_binary(op: BinOp, l: Value, r: Value, line: usize) -> EvalRe
                 _ => type_error(op, &l, &r, line),
             };
         }
-        (Tuple(_), Tuple(_)) => {
+        (Tuple(xs), Tuple(ys)) => {
             if l.type_of() != r.type_of() {
                 return type_error(op, &l, &r, line);
             }
-            let equal = values_equal(&l, &r);
             return match op {
-                Eq => Ok(Bool(equal)),
-                Ne => Ok(Bool(!equal)),
+                Eq => Ok(Bool(values_equal(&l, &r))),
+                Ne => Ok(Bool(!values_equal(&l, &r))),
+                Lt | Le | Gt | Ge => match compare_tuple_elements(xs, ys) {
+                    Some(ord) => Ok(Bool(match op {
+                        Lt => ord == std::cmp::Ordering::Less,
+                        Le => ord != std::cmp::Ordering::Greater,
+                        Gt => ord == std::cmp::Ordering::Greater,
+                        Ge => ord != std::cmp::Ordering::Less,
+                        _ => unreachable!(),
+                    })),
+                    None => type_error(op, &l, &r, line),
+                },
                 _ => type_error(op, &l, &r, line),
             };
         }

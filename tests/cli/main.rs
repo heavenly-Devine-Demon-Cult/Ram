@@ -25,6 +25,7 @@ mod maps_destructuring;
 mod modules_formatting;
 mod named_modules;
 mod networking;
+mod operators_v2;
 mod package;
 mod patterns_v2;
 mod projects;

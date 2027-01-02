@@ -105,10 +105,9 @@ fn static_checks_reject_bad_programs() {
         err
     );
 
-    // Float remainder is rejected.
+    // Float remainder is supported (since 0.68.0).
     let (ok, _, err) = check_src("float_mod", "likh_pankti(5.0 % 2.0)\n");
-    assert!(!ok);
-    assert!(err.contains("requires Int"), "unexpected error: {}", err);
+    assert!(ok, "float_mod unexpectedly failed: {}", err);
 
     // Undefined variable.
     let (ok, _, err) = check_src("undef", "likh_pankti(ghost)\n");

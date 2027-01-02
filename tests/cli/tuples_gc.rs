@@ -84,8 +84,8 @@ fn tuple_errors_are_rejected_in_both_modes() {
         ),
         (
             "ordering",
-            "let t = (1, 2)\nprintln(t < (1, 3))\n",
-            "cannot apply `<` to (Int, Int) and (Int, Int)",
+            "let t = (1, 2)\nprintln(t < (1, \"a\"))\n",
+            "cannot apply `<` to (Int, Int) and (Int, Str)",
         ),
         (
             "arithmetic",
